@@ -111,6 +111,12 @@ MUTATION = r"""<!doctype html><meta charset="UTF-8"><title>Browser API test</tit
 <script src="data:application/x-javascript; charset=utf-8;base64,d2luZG93LmNvZGVkPXRydWU="></script>
 <script>
 const statusNode=document.getElementById('state');
+const locals=Array.from({length:336},(_,i)=>'n'+i).join(',');
+const descend=Function('return function call(depth,'+locals+'){return depth?1+call(depth-1):0}')();
+if(descend(56)!==56) throw new Error('call stack');
+let limited=false;
+try { descend(280); } catch (e) { limited=e instanceof RangeError; }
+if(!limited || descend(8)!==8) throw new Error('stack recovery');
 const payload='class A { name() { return "東京"; } }'+ ' '.repeat(19000)
     +'globalThis.reflected=()=>[A,A.prototype.name,()=>5];';
 (0,eval)(payload);

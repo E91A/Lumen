@@ -254,7 +254,7 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     const size_t limit =
         heap > 5u * 1024u * 1024u ? (heap - 1536u * 1024u) * 4u / 5u : 3200u * 1024u;
     JS_SetMemoryLimit(runtime, limit);
-    JS_SetMaxStackSize(runtime, 384u * 1024u);
+    JS_SetMaxStackSize(runtime, 768u * 1024u);
     JS_SetInterruptHandler(runtime, check_time, NULL);
     JSContext *ctx = JS_NewContext(runtime);
     if (!ctx)
