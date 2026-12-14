@@ -62,10 +62,20 @@ impl BrowserService {
             return Ok(());
         }
         if let Some(ticket) = self.ticket.take() {
-            if native && kind == "SHEET" && field == "1" && !delivery.packed.is_empty() {
-                let header = text!(64, "SHEET\t{}\n", ticket);
+            if native
+                && matches!(kind, "SHEET" | "SCRIPT")
+                && field == "1"
+                && !delivery.packed.is_empty()
+            {
+                let header = text!(64, "{}\t{}\n", kind, ticket);
                 self.inbox.put(arena, header.as_str(), delivery.packed)?;
-                log!("WEB subresource=packed");
+                if cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
+                    log!(
+                        "WEB subresource=packed type={} bytes={}",
+                        kind,
+                        delivery.packed.len()
+                    );
+                }
                 return Ok(());
             }
             let ok = kind == "RESOURCE" && field == "1";

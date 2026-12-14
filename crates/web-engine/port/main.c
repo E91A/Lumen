@@ -1,10 +1,12 @@
 #include "channel.h"
 #include <stdlib.h>
+#include <string.h>
 #include "quickjs.h"
 #include "modules.h"
 #include "bootstrap.h"
 
 #define MAX_INPUT (400u * 1024u)
+#define MAX_SCRIPT (2u * 1024u * 1024u)
 #define MAX_TREE (1024u * 1024u)
 
 static uint8_t input[512];
@@ -32,6 +34,7 @@ extern size_t web_css(const char *text, size_t length, const char *names, size_t
                       char *out);
 extern size_t web_packed_css(const uint8_t *data, size_t length, const char *names,
                              size_t name_length, char *out, size_t capacity);
+extern size_t web_packed_script(const uint8_t *input, size_t length, uint8_t *out, size_t capacity);
 extern int web_render(void *state, const char *text, size_t length, int batch);
 extern uint32_t web_decode(void *images, const char *encoded, size_t length, int inline_svg);
 
@@ -145,9 +148,9 @@ static JSValue page_execute(JSContext *ctx, JSValueConst self, int argc, JSValue
     const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
     if (!text)
         return JS_EXCEPTION;
-    JSValue result = length <= MAX_INPUT
+    JSValue result = length <= MAX_SCRIPT
                          ? JS_Eval(ctx, text, length, "page.js", JS_EVAL_TYPE_GLOBAL)
-                         : JS_UNDEFINED;
+                         : JS_ThrowRangeError(ctx, "Script exceeds the page limit");
     JS_FreeCString(ctx, text);
     return result;
 }
@@ -174,8 +177,64 @@ static void bind(JSContext *ctx, JSValue object, const char *name, JSCFunction *
         web_stop(1);
 }
 
-static void dispatch(JSContext *ctx, JSValue handler, JSValue value, int flush) {
-    JSValue result = JS_Call(ctx, handler, JS_UNDEFINED, flush ? 0 : 1, &value);
+static JSValue read_script(JSContext *ctx, const uint8_t *body, size_t length) {
+    if (length < 18)
+        return JS_UNDEFINED;
+    const uint8_t *tail = body + length - 4;
+    uint32_t size = (uint32_t)tail[0] | ((uint32_t)tail[1] << 8) | ((uint32_t)tail[2] << 16) |
+                    ((uint32_t)tail[3] << 24);
+    if (!size || size > MAX_SCRIPT)
+        return JS_UNDEFINED;
+    uint8_t *source = malloc(size + 1);
+    if (!source)
+        return JS_UNDEFINED;
+    size_t written = web_packed_script(body, length, source, size + 1);
+    JSValue result =
+        written == size ? JS_NewStringLen(ctx, (const char *)source, size) : JS_UNDEFINED;
+    free(source);
+    if (JS_IsException(result)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return JS_UNDEFINED;
+    }
+    return result;
+}
+
+static JSValue read_message(JSContext *ctx, uint8_t *message, size_t used, JSValue *script) {
+    int sheet = used >= 8 && !memcmp(message, "SHEET\t", 6);
+    int packed = used >= 9 && !memcmp(message, "SCRIPT\t", 7);
+    int resource = used >= 12 && !memcmp(message, "RESOURCE\t", 9);
+    if (used > 128u * 1024u || packed)
+        JS_RunGC(JS_GetRuntime(ctx));
+    if (packed) {
+        size_t end = 7;
+        while (end < used && end < 17 && message[end] >= '0' && message[end] <= '9')
+            ++end;
+        if (end == 7 || end >= used || message[end] != '\n')
+            return JS_ThrowTypeError(ctx, "Invalid script header");
+        *script = read_script(ctx, message + end + 1, used - end - 1);
+        return JS_NewStringLen(ctx, (const char *)message, end);
+    }
+    JSValue text = sheet ? JS_NewArrayBufferCopy(ctx, message, used)
+                         : JS_NewStringLen(ctx, (const char *)message, used);
+    if ((sheet || resource) && JS_IsException(text)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_RunGC(JS_GetRuntime(ctx));
+        size_t end = sheet ? 6 : 9;
+        while (end < used && end < 19 && message[end] >= '0' && message[end] <= '9')
+            ++end;
+        text = JS_NewStringLen(ctx, (const char *)message, end);
+    }
+    return text;
+}
+
+static void dispatch(JSContext *ctx, JSValue handler, JSValue value, JSValue script, int flush) {
+    JSValue argv[] = {value, script};
+    JSValue result = JS_Call(ctx, handler, JS_UNDEFINED,
+                             flush                    ? 0
+                             : JS_IsUndefined(script) ? 1
+                                                      : 2,
+                             argv);
+    JS_FreeValue(ctx, script);
     JS_FreeValue(ctx, value);
     if (expired)
         web_stop(64 + stage);
@@ -238,22 +297,13 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
                 web_stop(4);
         }
         deadline = web_milliseconds() + 3500;
-        int sheet = used >= 8 && message[0] == 'S' && message[1] == 'H' && message[2] == 'E' &&
-                    message[3] == 'E' && message[4] == 'T' && message[5] == '\t';
-        JSValue text = sheet ? JS_NewArrayBufferCopy(ctx, message, used)
-                             : JS_NewStringLen(ctx, (const char *)message, used);
-        if (sheet && JS_IsException(text)) {
-            JS_FreeValue(ctx, JS_GetException(ctx));
-            size_t end = 6;
-            while (end < used && end < 17 && message[end] != '\n')
-                ++end;
-            text = JS_NewStringLen(ctx, (const char *)message, end);
-        }
+        JSValue script = JS_UNDEFINED;
+        JSValue text = read_message(ctx, message, used, &script);
         if (message != input)
             free(message);
         if (JS_IsException(text))
             web_stop(1);
-        dispatch(ctx, handler, text, 0);
+        dispatch(ctx, handler, text, script, 0);
 
         JSContext *job = NULL;
         for (int i = 0; i < 256; ++i) {
@@ -267,6 +317,6 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
         }
 
         deadline = web_milliseconds() + 3500;
-        dispatch(ctx, handler, JS_UNDEFINED, 1);
+        dispatch(ctx, handler, JS_UNDEFINED, JS_UNDEFINED, 1);
     }
 }

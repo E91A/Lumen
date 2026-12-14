@@ -9,10 +9,41 @@ const WINDOW: usize = 32768;
 const LIMIT: usize = 2 * 1024 * 1024;
 type Result<T> = core::result::Result<T, &'static str>;
 const INVALID: &str = "Malformed gzip member";
-const TOO_LARGE: &str = "Stylesheet limit exceeded";
+const TOO_LARGE: &str = "Resource limit exceeded";
 
 #[path = "../../internet/src/http/member.rs"]
 mod member;
+
+pub fn script(bytes: &[u8], destination: &mut [u8]) -> Option<usize> {
+    use miniz_oxide::inflate::core::inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+    if bytes.len() > 384 * 1024 {
+        return None;
+    }
+    let input = member::member(bytes, LIMIT).ok()?;
+    if input.size == 0 || destination.len() != input.size + 1 {
+        return None;
+    }
+    let mut decoder = DecompressorOxide::new();
+    let (status, used, written) = decompress(
+        &mut decoder,
+        input.deflated,
+        destination,
+        0,
+        TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+    );
+    if status != TINFLStatus::Done || used != input.deflated.len() || written != input.size {
+        return None;
+    }
+    let source = &destination[..written];
+    if source.contains(&0)
+        || crc32fast::hash(source) != input.crc
+        || core::str::from_utf8(source).is_err()
+    {
+        return None;
+    }
+    destination[written] = 0;
+    Some(written)
+}
 
 pub fn filter(bytes: &[u8], keys: &str) -> Option<String> {
     if bytes.len() > 384 * 1024 {
@@ -60,6 +91,28 @@ mod tests {
         v.extend_from_slice(&crc32fast::hash(bytes).to_le_bytes());
         v.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
         v
+    }
+
+    #[test]
+    fn javascript_requires_exact_length_utf8_complete_input_and_crc() {
+        let mut output = alloc::vec![0; LIMIT+1];
+        let mut input = alloc::vec![b' '; LIMIT];
+        input[..9].copy_from_slice(b"let x=1; ");
+        let member = gzip(&input);
+        assert_eq!(script(&member, &mut output), Some(LIMIT));
+        assert_eq!(&output[..LIMIT], input);
+        assert_eq!(output[LIMIT], 0);
+        assert!(script(&member, &mut output[..LIMIT]).is_none());
+        let mut corrupt = member.clone();
+        corrupt[member.len() - 8] ^= 0x80;
+        assert!(script(&corrupt, &mut output).is_none());
+        let mut extra = member.clone();
+        extra.insert(member.len() - 8, 0x12);
+        assert!(script(&extra, &mut output).is_none());
+        assert!(script(&[member.clone(), member].concat(), &mut output).is_none());
+        for body in [b"hi\0!".as_slice(), b"\xfe\xff", b""] {
+            assert!(script(&gzip(body), &mut output[..body.len() + 1]).is_none());
+        }
     }
 
     #[test]

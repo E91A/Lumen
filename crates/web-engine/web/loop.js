@@ -198,7 +198,7 @@
     }
 
     let rejected = false;
-    return function dispatch(input) {
+    return function dispatch(input, script) {
         if (input === undefined) {
             if (rejected) throw new RangeError('This document could not be loaded');
             draw();
@@ -257,6 +257,9 @@
                 break;
             case 'TIMER':
                 runTimers();
+                break;
+            case 'SCRIPT':
+                resourceReady(Number(fields[1]), typeof script === 'string', script);
                 break;
             case 'SHEET':
                 resourceReady(Number(fields[1]), false, '');

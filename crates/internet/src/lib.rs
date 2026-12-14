@@ -86,48 +86,48 @@ impl Visit {
                 tcp::State::SynSent | tcp::State::SynReceived => (),
                 _ => return Err("The site refused the connection."),
             },
-            Phase::Reading(exchange) => match exchange.poll(
-                &self.url,
-                stack.socket(),
-                self.origin.as_deref(),
-                self.kind == Kind::Style,
-            )? {
-                Some(Response::Next(url)) => {
-                    if self.origin.is_some() {
-                        return Err("External asset redirects are disabled.");
-                    }
-                    if self.redirects >= 3 {
-                        return Err("Too many redirects.");
-                    }
-                    if !self.kind.allows(&self.url, &url) {
-                        return Err("Cross-site resource redirect denied.");
-                    }
-                    stack.cancel();
-                    self.redirects += 1;
-                    self.url = url;
-                    self.phase = Phase::Resolving;
-                }
-                Some(Response::PackedStyle(data)) => {
-                    if self.kind != Kind::Style {
-                        return Err("Unexpected stylesheet.");
-                    }
-                    *packed = data;
-                    return Ok(Some("SHEET\t1".into()));
-                }
-                Some(Response::Text(data, mime)) => {
-                    if self.kind == Kind::Document && matches!(mime, http::Media::Protected(_)) {
-                        *assets = exchange.sources();
-                    }
-                    return match self.kind.render(&self.url, data, mime) {
-                        Ok(packet) => Ok(Some(packet)),
-                        Err(reason) if self.kind != Kind::Document => {
-                            Ok(Some(format!("ERROR\t{reason}")))
+            Phase::Reading(exchange) => {
+                match exchange.poll(&self.url, stack.socket(), self.origin.as_deref(), self.kind)? {
+                    Some(Response::Next(url)) => {
+                        if self.origin.is_some() {
+                            return Err("External asset redirects are disabled.");
                         }
-                        Err(reason) => Err(reason),
-                    };
+                        if self.redirects >= 3 {
+                            return Err("Too many redirects.");
+                        }
+                        if !self.kind.allows(&self.url, &url) {
+                            return Err("Cross-site resource redirect denied.");
+                        }
+                        stack.cancel();
+                        self.redirects += 1;
+                        self.url = url;
+                        self.phase = Phase::Resolving;
+                    }
+                    Some(Response::Packed(data, mime)) => {
+                        let header = match (self.kind, mime) {
+                            (Kind::Style, http::Media::Css) => "SHEET\t1",
+                            (Kind::Script, http::Media::Script) => "SCRIPT\t1",
+                            _ => return Err("Unexpected packed resource."),
+                        };
+                        *packed = data;
+                        return Ok(Some(header.into()));
+                    }
+                    Some(Response::Text(data, mime)) => {
+                        if self.kind == Kind::Document && matches!(mime, http::Media::Protected(_))
+                        {
+                            *assets = exchange.sources();
+                        }
+                        return match self.kind.render(&self.url, data, mime) {
+                            Ok(packet) => Ok(Some(packet)),
+                            Err(reason) if self.kind != Kind::Document => {
+                                Ok(Some(format!("ERROR\t{reason}")))
+                            }
+                            Err(reason) => Err(reason),
+                        };
+                    }
+                    None => (),
                 }
-                None => (),
-            },
+            }
         }
         Ok(None)
     }

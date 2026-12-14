@@ -1,6 +1,6 @@
 mod coding;
 mod member;
-use super::address::Url;
+use super::{address::Url, resource::Kind};
 use alloc::{format, string::String, vec::Vec};
 use coding::Coding;
 
@@ -80,7 +80,7 @@ fn content_type(value: &str) -> Media {
 pub enum Response {
     Next(Url),
     Text(Vec<u8>, Media),
-    PackedStyle(Vec<u8>),
+    Packed(Vec<u8>, Media),
 }
 type Result<T> = core::result::Result<T, &'static str>;
 
@@ -123,7 +123,7 @@ struct Body {
 
 #[derive(Default)]
 pub struct Reader {
-    pub stylesheet: bool,
+    pub requested: Option<Kind>,
     pub assets: crate::AssetPolicy,
     pub origin: Option<String>,
     input: Vec<u8>,
@@ -325,13 +325,16 @@ impl Reader {
         let mut bytes = core::mem::take(&mut self.input);
         bytes.truncate(size);
 
-        if self.stylesheet
-            && body.media == Media::Css
+        let pack = matches!(
+            (self.requested, body.media),
+            (Some(Kind::Style), Media::Css) | (Some(Kind::Script), Media::Script)
+        );
+        if pack
             && body.coding == Coding::Gzip
             && member::member(&bytes, 2 * 1024 * 1024)?.size > 160 * 1024
         {
             self.finished = true;
-            return Ok(Some(Response::PackedStyle(bytes)));
+            return Ok(Some(Response::Packed(bytes, body.media)));
         }
         let decoded = body.coding.decode(bytes)?;
         self.finished = true;
@@ -548,10 +551,10 @@ mod tests {
     }
 
     #[test]
-    fn packed_styles_require_a_requested_css_response_and_bounded_trailer() {
+    fn packed_sources_require_matching_requests_mime_types_and_bounded_trailers() {
         use miniz_oxide::deflate::compress_to_vec;
         let url = Url::parse("https://example.org/theme.css").unwrap();
-        let reply = |requested: bool, mime: &str, size: usize| {
+        let reply = |requested: Kind, mime: &str, size: usize| {
             let data = alloc::vec![b'a';size];
             let mut member = b"\x1f\x8b\x08\0\0\0\0\0\0\xff".to_vec();
             member.extend_from_slice(&compress_to_vec(&data, 6));
@@ -560,22 +563,30 @@ mod tests {
             let mut input=format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",member.len()).into_bytes();
             input.extend_from_slice(&member);
             let mut reader = Reader {
-                stylesheet: requested,
+                requested: Some(requested),
                 ..Default::default()
             };
             reader.feed(&url, &input, false)
         };
         assert!(matches!(
-            reply(true, "text/css", 160 * 1024),
+            reply(Kind::Style, "text/css", 160 * 1024),
             Ok(Some(Response::Text(_, Media::Css)))
         ));
         assert!(matches!(
-            reply(true, "text/css", BODY_LIMIT + 1),
-            Ok(Some(Response::PackedStyle(_)))
+            reply(Kind::Style, "text/css", BODY_LIMIT + 1),
+            Ok(Some(Response::Packed(_, Media::Css)))
         ));
-        assert!(reply(false, "text/css", BODY_LIMIT + 1).is_err());
-        assert!(reply(true, "text/html", BODY_LIMIT + 1).is_err());
-        assert!(reply(true, "text/css", 2 * 1024 * 1024 + 1).is_err());
+        assert!(matches!(
+            reply(Kind::Script, "application/x-javascript", 2 * 1024 * 1024),
+            Ok(Some(Response::Packed(_, Media::Script)))
+        ));
+        assert!(reply(Kind::Document, "text/css", BODY_LIMIT + 1).is_err());
+        assert!(reply(Kind::Script, "text/css", BODY_LIMIT + 1).is_err());
+        assert!(reply(Kind::Style, "text/javascript", BODY_LIMIT + 1).is_err());
+        assert!(reply(Kind::Fetch, "text/javascript", BODY_LIMIT + 1).is_err());
+        assert!(reply(Kind::Script, "text/javascript", 2 * 1024 * 1024 + 1).is_err());
+        assert!(reply(Kind::Style, "text/html", BODY_LIMIT + 1).is_err());
+        assert!(reply(Kind::Style, "text/css", 2 * 1024 * 1024 + 1).is_err());
     }
 
     #[test]

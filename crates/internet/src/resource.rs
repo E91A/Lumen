@@ -34,7 +34,11 @@ impl Kind {
     }
 
     pub fn render(self, url: &Url, data: Vec<u8>, mime: Media) -> Result<String> {
-        const LIMIT: usize = 160 * 1024;
+        let limit = if self == Self::Script {
+            crate::http::BODY_LIMIT
+        } else {
+            160 * 1024
+        };
         let failure = "The reply does not match the requested resource.";
         match self {
             Self::Picture => {
@@ -95,7 +99,7 @@ impl Kind {
             Self::Script if mime != Media::Script => Err(failure),
             Self::Fetch if !matches!(mime, Media::Plain | Media::Json) => Err(failure),
             _ => {
-                if data.len() > LIMIT || data.contains(&0) {
+                if data.len() > limit || data.contains(&0) {
                     return Err(failure);
                 }
                 let text = core::str::from_utf8(&data).map_err(|_| failure)?;
@@ -195,6 +199,19 @@ mod tests {
         )
         .unwrap()
         .starts_with("PAGE\t"));
-        assert!(run(Kind::Script, Media::Script, &vec![b'a'; 160 * 1024 + 1]).is_err());
+        assert!(run(
+            Kind::Script,
+            Media::Script,
+            &vec![b'a'; crate::http::BODY_LIMIT]
+        )
+        .is_ok());
+        assert!(run(
+            Kind::Script,
+            Media::Script,
+            &vec![b'a'; crate::http::BODY_LIMIT + 1]
+        )
+        .is_err());
+        assert!(run(Kind::Fetch, Media::Json, &vec![b'a'; 160 * 1024 + 1]).is_err());
+        assert!(run(Kind::Style, Media::Css, &vec![b'a'; 160 * 1024 + 1]).is_err());
     }
 }

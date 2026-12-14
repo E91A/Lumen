@@ -142,3 +142,16 @@ unsafe extern "C" fn web_packed_css(
     }
     result.len()
 }
+
+#[cfg(not(test))]
+#[no_mangle]
+unsafe extern "C" fn web_packed_script(
+    input: *const u8,
+    len: usize,
+    out: *mut u8,
+    cap: usize,
+) -> usize {
+    let source = unsafe { core::slice::from_raw_parts(input, len) };
+    let output = unsafe { core::slice::from_raw_parts_mut(out, cap) };
+    packed::script(source, output).unwrap_or(0)
+}

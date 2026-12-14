@@ -149,22 +149,28 @@
         for (const script of scripts) {
             if (script.defer !== defer) continue;
             const el = script.el;
-            const parent = document.currentScript || null;
+            let large = false;
             try {
                 if (script.module) await runModule(el, script.index);
                 else {
                     const text =
                         typeof script.source === 'string' ? script.source : await script.source;
+                    script.source = null;
                     if (text == null) {
                         stats.missing++;
                         el.dispatchEvent(new Event('error'));
                         continue;
                     }
+                    large = text.length >= 65536;
+                    const parent = document.currentScript || null;
                     document.currentScript = el;
-                    if (text) port.execute(text);
+                    try {
+                        if (text) port.execute(text);
+                    } finally {
+                        document.currentScript = parent;
+                    }
                 }
                 stats.ready++;
-                document.currentScript = parent;
                 if (el.hasAttribute('src')) el.dispatchEvent(new Event('load'));
             } catch (reason) {
                 if (!stats.failed) {
@@ -199,8 +205,11 @@
                 if (reason instanceof ReferenceError) stats.reference++;
                 else if (reason instanceof TypeError) stats.type++;
                 else stats.other++;
-                document.currentScript = parent;
                 el.dispatchEvent(new Event('error'));
+            } finally {
+                script.source = null;
+                if (large) port.collect();
+                if (page.loaded && !page.local && el.hasAttribute('src')) assetReport();
             }
         }
     }

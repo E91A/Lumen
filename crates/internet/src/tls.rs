@@ -89,7 +89,7 @@ impl Exchange {
         url: &Url,
         socket: &mut tcp::Socket<'_>,
         origin: Option<&str>,
-        stylesheet: bool,
+        requested: crate::resource::Kind,
     ) -> Result<Option<Response>> {
         if self.filled < self.incoming.len() && socket.can_recv() {
             self.filled += socket
@@ -134,7 +134,7 @@ impl Exchange {
                 ConnectionState::BlockedHandshake => needs_input = true,
                 ConnectionState::WriteTraffic(mut w) if !self.requested => {
                     self.reader.origin = origin.map(alloc::string::String::from);
-                    self.reader.stylesheet = stylesheet;
+                    self.reader.requested = Some(requested);
                     let request = http::request(url, origin);
                     self.encoded = w
                         .encrypt(request.as_bytes(), &mut self.outgoing)
