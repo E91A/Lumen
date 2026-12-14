@@ -147,6 +147,7 @@ impl Reader {
         if data.len() > MAX_WIRE.saturating_sub(old) {
             return Err(TOO_LARGE);
         }
+        self.input.try_reserve(data.len()).map_err(|_| TOO_LARGE)?;
         self.input.extend_from_slice(data);
         if self.body.is_none() {
             let start = old.saturating_sub(3);
@@ -277,13 +278,20 @@ impl Reader {
             if mime == Media::Html {
                 mime = policy.unwrap_or(mime);
             }
+            let coding = Coding::parse(coding.unwrap_or("identity"))?;
+            if let Some(size) = length {
+                let remaining = (end + 4 + size).saturating_sub(self.input.len());
+                self.input
+                    .try_reserve_exact(remaining)
+                    .map_err(|_| TOO_LARGE)?;
+            }
             self.keep = persistent && (chunked || length.is_some());
             self.body = Some(Body {
                 start: end + 4,
                 length,
                 chunked,
                 media: mime,
-                coding: Coding::parse(coding.unwrap_or("identity"))?,
+                coding,
             });
         }
         let body = self.body.as_ref().ok_or(INVALID)?;

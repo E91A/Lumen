@@ -68,6 +68,12 @@ impl Visit {
         if elapsed >= MAX_TIME {
             return Err("The connection timed out.");
         }
+        if matches!(self.phase, Phase::Connecting)
+            && stack.socket().state() == tcp::State::Established
+        {
+            let time = self.time.saturating_add(elapsed / 1000);
+            self.phase = Phase::Reading(Box::new(Exchange::new(&self.url, time)?));
+        }
         match &mut self.phase {
             Phase::Resolving => {
                 let port =
@@ -78,10 +84,6 @@ impl Visit {
             }
             Phase::Connecting => match stack.socket().state() {
                 tcp::State::SynSent | tcp::State::SynReceived => (),
-                tcp::State::Established => {
-                    let time = self.time.saturating_add(elapsed / 1000);
-                    self.phase = Phase::Reading(Box::new(Exchange::new(&self.url, time)?));
-                }
                 _ => return Err("The site refused the connection."),
             },
             Phase::Reading(exchange) => match exchange.poll(
@@ -116,7 +118,13 @@ impl Visit {
                     if self.kind == Kind::Document && matches!(mime, http::Media::Protected(_)) {
                         *assets = exchange.sources();
                     }
-                    return self.kind.render(&self.url, data, mime).map(Some);
+                    return match self.kind.render(&self.url, data, mime) {
+                        Ok(packet) => Ok(Some(packet)),
+                        Err(reason) if self.kind != Kind::Document => {
+                            Ok(Some(format!("ERROR\t{reason}")))
+                        }
+                        Err(reason) => Err(reason),
+                    };
                 }
                 None => (),
             },
@@ -363,7 +371,10 @@ impl Client {
         let response = link.and_then(|_| visit.poll(stack, ms, &mut self.assets, &mut self.packed));
         let (reply, complete) = match response {
             Ok(Some(page)) => (page, true),
-            Ok(None) => return None,
+            Ok(None) => {
+                stack.flush(now(ms), nic);
+                return None;
+            }
             Err(reason) => (format!("ERROR\t{reason}"), false),
         };
         self.reply = reply;

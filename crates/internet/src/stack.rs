@@ -41,6 +41,7 @@ impl Stack {
             tcp::SocketBuffer::new(vec![0; 16 * 1024]),
         );
         tcp.set_timeout(Some(Duration::from_secs(12)));
+        tcp.set_nagle_enabled(false);
         let stream = sockets.add(tcp);
         Self {
             iface,
@@ -66,6 +67,17 @@ impl Stack {
         }
         self.socket().abort();
         self.buffers = Buffers::new();
+    }
+
+    pub fn flush(&mut self, now: Instant, nic: &mut dyn Hardware) {
+        if self
+            .iface
+            .poll_at(now, &self.sockets)
+            .is_some_and(|due| due <= now)
+        {
+            self.iface
+                .poll_egress(now, &mut self.buffers.borrow(nic), &mut self.sockets);
+        }
     }
 
     pub fn poll(&mut self, now: Instant, nic: &mut dyn Hardware) -> Result<()> {
