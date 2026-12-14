@@ -1,0 +1,160 @@
+    const observers = new Set();
+    class MutationObserver {
+        constructor(callback) {
+            if (typeof callback !== 'function') throw new TypeError('Expected observer callback');
+            this._notify = callback;
+            this._targets = new Map();
+            this._records = [];
+        }
+
+        observe(target, settings = {}) {
+            if (!(target instanceof Node)) throw new TypeError('Expected a node');
+            const attrs =
+                settings.attributeFilter !== undefined || settings.attributeOldValue !== undefined;
+            const options = {
+                childList: !!settings.childList,
+                subtree: !!settings.subtree,
+                attributes: settings.attributes ?? attrs,
+                characterData: settings.characterData ?? settings.characterDataOldValue !== undefined,
+                attributeOldValue: !!settings.attributeOldValue,
+                characterDataOldValue: !!settings.characterDataOldValue,
+                filter:
+                    settings.attributeFilter === undefined
+                        ? null
+                        : new Set(Array.from(settings.attributeFilter, String)),
+            };
+            if (
+                !(options.attributes || options.characterData || options.childList) ||
+                (!options.attributes && (options.filter || options.attributeOldValue)) ||
+                (!options.characterData && options.characterDataOldValue)
+            )
+                throw new TypeError('Invalid mutation options');
+            if (
+                (observers.size >= 32 && !observers.has(this)) ||
+                (this._targets.size >= 64 && !this._targets.has(target))
+            )
+                throw new RangeError('Observer limit');
+            this._targets.set(target, options);
+            observers.add(this);
+        }
+
+        takeRecords() {
+            const result = this._records;
+            this._records = [];
+            return result;
+        }
+
+        disconnect() {
+            this._targets.clear();
+            this._records = [];
+            observers.delete(this);
+        }
+    }
+
+    function mutation(
+        target,
+        type,
+        name = null,
+        previous = null,
+        added = [],
+        removed = [],
+        before = null,
+        after = null
+    ) {
+        if (!page.parsed) return;
+        ++page.version;
+        dirty();
+        for (const observer of observers) {
+            if (observer._records.length >= 128) continue;
+            let interested = false,
+                oldValue = null;
+            for (
+                let node = target, depth = 0;
+                node && depth < LIMIT.depth + 2;
+                node = node.parentNode, depth++
+            ) {
+                const opt = observer._targets.get(node);
+                if (
+                    !opt ||
+                    !opt[type] ||
+                    (node !== target && !opt.subtree) ||
+                    (type === 'attributes' && opt.filter && !opt.filter.has(name))
+                )
+                    continue;
+                interested = true;
+                if (
+                    (type === 'attributes' && opt.attributeOldValue) ||
+                    (type === 'characterData' && opt.characterDataOldValue)
+                )
+                    oldValue = previous;
+            }
+            if (!interested) continue;
+            observer._records.push({
+                type,
+                target,
+                attributeName: name,
+                attributeNamespace: null,
+                oldValue,
+                addedNodes: NodeList.from(added),
+                removedNodes: NodeList.from(removed),
+                previousSibling: before,
+                nextSibling: after,
+            });
+            if (observer._records.length === 1)
+                Promise.resolve().then(() => {
+                    if (observer._records.length) observer._notify(observer.takeRecords(), observer);
+                });
+        }
+        if (!page.scripts) return;
+        if (
+            (type === 'attributes' && (name === 'id' || name === 'class')) ||
+            (type === 'childList' &&
+                (added.some(n => n.nodeType === 1) || removed.some(n => n.nodeType === 1)))
+        )
+            styleKeysChanged();
+        if (type === 'attributes') {
+            if (name === 'src' && target.localName === 'img') updateImage(target);
+            if (target.localName === 'script' && name === 'src') connectedScript(target);
+            if (
+                ['link', 'style'].includes(target.localName) &&
+                ['href', 'rel', 'media', 'disabled'].includes(name)
+            )
+                sheetChanged(target);
+        } else {
+            const el = target.nodeType === 3 ? target.parentElement : target;
+            if (el?.localName === 'style') sheetChanged(el);
+            if (el?.localName === 'script') connectedScript(el);
+            for (const child of removed)
+                if (child.nodeType === 1) {
+                    if (
+                        child.localName === 'style' ||
+                        child.localName === 'link' ||
+                        child.querySelector('style,link')
+                    )
+                        page.sheetsChanged = true;
+                }
+            for (const child of added)
+                if (child.nodeType === 1 && child.isConnected) {
+                    inserted(child);
+                    if (child.childNodes.length) walk(child, inserted);
+                }
+        }
+    }
+
+    function inserted(el) {
+        if (el.nodeType !== 1) return;
+        switch (el.localName) {
+            case 'script':
+                connectedScript(el);
+                break;
+            case 'link':
+            case 'style':
+                sheetChanged(el);
+                break;
+            case 'img':
+                updateImage(el);
+                break;
+        }
+    }
+
+    define('MutationObserver', MutationObserver);

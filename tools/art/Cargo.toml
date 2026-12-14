@@ -1,0 +1,12 @@
+[package]
+name = "lumen-art"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "lumen-art"
+path = "main.rs"
+
+[dependencies]
+resvg = { version = "=0.49.0", default-features = false }

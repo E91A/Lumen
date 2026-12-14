@@ -1,0 +1,208 @@
+    const information = { links: [], examined: 0, seen: new Set(), index: -1, visible: false };
+
+    function publicLabel(value, max = 90) {
+        if (
+            typeof value !== 'string' ||
+            value.length > max ||
+            /[<>\x00-\x08\x0b-\x1f\u202a-\u202e\u2066-\u2069]/.test(value)
+        )
+            return '';
+        return clean(value).replace(/\s+/g, ' ').trim();
+    }
+
+    function addPublicLink(text, href) {
+        const label = publicLabel(text);
+
+        if (
+            !label ||
+            /[@=]|[a-zA-Z0-9_]{24}/.test(label) ||
+            information.links.length >= 24 ||
+            typeof href !== 'string' ||
+            href.length > 192 ||
+            href.startsWith('//') ||
+            !/^(?:https:\/\/[a-z0-9.-]+)?\/[a-z0-9_./-]*$/i.test(href)
+        )
+            return;
+        const url = attempt(() => new URL(href, page.location.href));
+        if (
+            !url ||
+            url.protocol !== 'https:' ||
+            !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname) ||
+            /[a-z0-9_-]{32}|\/(?:auth|logout|signout|token|password|session|reset)(?:\/|$)/i.test(
+                url.pathname
+            ) ||
+            information.seen.has(url.href)
+        )
+            return;
+        information.seen.add(url.href);
+        information.links.push({ url: url.href, label });
+    }
+
+    function structuredData(el, source) {
+        if (page.local || source.length > 131072 || el.hasAttribute('src') || el.closest('template'))
+            return;
+        const type = el.type.trim().toLowerCase();
+        if (type === 'application/json') {
+            if (!source.includes('"href"') || !source.includes('"text"')) return;
+        } else if (type !== 'application/ld+json') return;
+        information.examined += source.length;
+        if (information.examined > 262144) return;
+        const root = attempt(() => parseJSON(source));
+        if (!root || typeof root !== 'object') return;
+        let budget = 6144;
+
+        function linkRecord(item) {
+            return (
+                item &&
+                typeof item === 'object' &&
+                typeof item.text === 'string' &&
+                typeof item.href === 'string' &&
+                Object.keys(item).every(
+                    k => k === 'text' || k === 'href' || k === 'open_in_new_window' || k === 'target'
+                )
+            );
+        }
+
+        function visit(o, level) {
+            if (!o || typeof o !== 'object' || level > 22 || --budget < 0) return;
+            if (Array.isArray(o)) {
+                if (o.length >= 2 && o.length <= 128 && o.every(linkRecord)) {
+                    for (const item of o) addPublicLink(item.text, item.href);
+                } else
+                    for (const item of o) {
+                        if (budget <= 0) break;
+                        visit(item, level + 1);
+                    }
+            } else if (type === 'application/ld+json') {
+                if (['WebPage', 'Article', 'NewsArticle', 'BlogPosting'].includes(o['@type'])) {
+                    information.title ||= publicLabel(o.headline || o.name, 180);
+                    information.description ||= publicLabel(o.description, 650);
+                    information.body ||= publicLabel(o.articleBody, 8192);
+                }
+                if (o['@type'] === 'BreadcrumbList' && Array.isArray(o.itemListElement))
+                    for (const item of o.itemListElement.slice(0, 20))
+                        if (item?.['@type'] === 'ListItem') addPublicLink(item.name, item.item);
+                if (Array.isArray(o['@graph'])) visit(o['@graph'], level + 1);
+            } else {
+                for (const key of Object.keys(o)) {
+                    if (budget <= 0) break;
+                    visit(o[key], level + 1);
+                }
+            }
+        }
+
+        visit(root, 0);
+    }
+
+    function readInformation(elements) {
+        if (page.local) return;
+        information.title = publicLabel(document.title, 180) || information.title;
+        for (const el of elements) {
+            if (el.localName !== 'meta' || !el.isConnected) continue;
+            const key = (el.getAttribute('name') || el.getAttribute('property') || '').toLowerCase();
+            const value = el.getAttribute('content');
+            if (key === 'og:title') information.title ||= publicLabel(value, 180);
+            if (key === 'description' || key === 'og:description')
+                information.description ||= publicLabel(value, 650);
+        }
+    }
+
+    function needsSummary(body, level = 0) {
+        if (
+            page.local ||
+            !page.loaded ||
+            (!information.title && !information.links.length && !information.body)
+        )
+            return false;
+        if (!body?._computed || level > LIMIT.depth) return true;
+        if (interactive.has(body.localName) || pictureNodes.get(body)?.picture || listens(body))
+            return false;
+        for (const n of body.childNodes) {
+            if (
+                (n.nodeType === 3 && n.data.trim()) ||
+                (n.nodeType === 1 && n._computed && !needsSummary(n, level + 1))
+            )
+                return false;
+        }
+        return true;
+    }
+
+    function summaryInput(type, content, mods) {
+        if (!information.visible) return false;
+        const total = information.links.length;
+        if (type === 'BLUR') {
+            information.index = -1;
+            dirty();
+        } else if (type === 'KEY' && content === 'Tab' && total) {
+            const reverse = Number(mods) & 1;
+            information.index =
+                information.index < 0
+                    ? reverse
+                        ? total - 1
+                        : 0
+                    : (information.index + (reverse ? -1 : 1) + total) % total;
+            dirty();
+        }
+        return true;
+    }
+
+    function summaryScene() {
+        const dark = page.dark;
+        const ink = dark ? 0xfff0f0f3 : 0xff20242a,
+            secondary = dark ? 0xffb3b4ba : 0xff555d65;
+        const accent = dark ? 0xffff995d : 0xffa53e0e;
+        const pad = clamp(Math.round((page.width - 700) / 2), 24, 160);
+        const items = [{ parent: 0 }, { parent: 0, css: { padding: [28, pad, 32, pad] } }];
+
+        function paragraph(value, font, color, line, space) {
+            if (value)
+                items.push({
+                    parent: 1,
+                    line,
+                    css: { margin: [0, 0, space, 0] },
+                    runs: [{ text: value, font, color }],
+                });
+        }
+
+        paragraph(information.title || page.location.host, 10, ink, 32, 8);
+        paragraph(information.description, 5, ink, 22, 14);
+        paragraph(information.body, 5, ink, 22, 14);
+        const links = information.links;
+        let note = page.scripts
+            ? 'The interactive page didn’t finish loading.'
+            : 'The page has no visible content with scripts off.';
+        if (links.length) note += ' These links came with the page.';
+        paragraph(note, 3, secondary, 20, 16);
+        const columns = page.width >= 730 ? 3 : page.width >= 510 ? 2 : 1;
+        const parent = items.length;
+        items.push({
+            parent: 1,
+            css: {
+                display: 'grid',
+                columns: Array.from({ length: columns }, () => ({ min: 0, fr: 1 })),
+                gap: [16, 3],
+            },
+        });
+        const start = 32768;
+        for (let i = 0; i < links.length; i++) {
+            const { url, label } = links[i];
+            items.push({
+                parent,
+                node: start + i,
+                url,
+                line: 20,
+                ring: i === information.index,
+                css: { padding: [5, 0, 5, 0] },
+                runs: [{ text: label, color: accent, font: 5, underline: i === information.index }],
+            });
+        }
+        return {
+            width: page.width,
+            height: page.height,
+            title: 'Page summary',
+            background: dark ? 0xff18181b : 0xfffcfcfc,
+            editing: false,
+            focus: information.index < 0 ? 0 : start + information.index,
+            nodes: items,
+        };
+    }

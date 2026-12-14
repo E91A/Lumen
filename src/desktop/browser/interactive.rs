@@ -1,0 +1,520 @@
+use super::{App, Browser, Desktop};
+use crate::{
+    input::{Key, Stroke},
+    ui::{Point, Rect},
+};
+use lumen_page_wire::{Frame, Item};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageSource {
+    Home,
+    Converter,
+    File { scripts: bool },
+    Passive { images: bool },
+    Remote { scripts: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Viewport {
+    pub revision: u64,
+    pub source: PageSource,
+    pub width: i32,
+    pub height: i32,
+    pub dark: bool,
+    pub visible: bool,
+    pub external: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageInput {
+    Click(u16, Option<u16>),
+    Hover(u16),
+    Key(Stroke),
+    Blur,
+}
+
+pub(super) struct Interactive {
+    pub source: Option<PageSource>,
+
+    pub external: Option<bool>,
+    pub revision: u64,
+    pub painted: bool,
+    pub height: i32,
+    pub width: i32,
+    pub left: i32,
+    pub editing: bool,
+    pub focus: u16,
+    pub keyboard: u16,
+    pub tab_pending: bool,
+    pub form_blocked: bool,
+    pub hovered: u16,
+    events: [Option<PageInput>; 32],
+    count: usize,
+}
+
+impl Default for Interactive {
+    fn default() -> Self {
+        Self {
+            source: Some(PageSource::Home),
+            external: None,
+            revision: 1,
+            painted: false,
+            height: 0,
+            width: 0,
+            left: 0,
+            editing: false,
+            focus: 0,
+            keyboard: 0,
+            tab_pending: false,
+            form_blocked: false,
+            hovered: 0,
+            events: [None; 32],
+            count: 0,
+        }
+    }
+}
+
+impl Interactive {
+    pub fn reset(&mut self, source: Option<PageSource>) {
+        *self = Self {
+            source,
+            revision: self.revision.wrapping_add(1),
+            ..Self::default()
+        };
+    }
+
+    pub fn send(&mut self, event: PageInput) {
+        if self.source.is_none() {
+            return;
+        }
+        if !matches!(event, PageInput::Hover(_)) {
+            self.form_blocked = false;
+        }
+        if matches!(event, PageInput::Blur | PageInput::Click(..)) {
+            self.tab_pending = false;
+            self.keyboard = 0;
+        }
+        if matches!(event, PageInput::Hover(_))
+            && self.count > 0
+            && matches!(self.events[self.count - 1], Some(PageInput::Hover(_)))
+        {
+            self.events[self.count - 1] = Some(event);
+        } else if self.count < self.events.len() {
+            if matches!(event, PageInput::Key(Stroke { key: Key::Tab, .. })) {
+                self.tab_pending = true;
+            }
+            self.events[self.count] = Some(event);
+            self.count += 1;
+        }
+    }
+
+    fn next(&mut self) -> Option<PageInput> {
+        if self.count == 0 {
+            return None;
+        }
+        let event = self.events[0];
+        self.events.copy_within(1..self.count, 0);
+        self.count -= 1;
+        self.events[self.count] = None;
+        event
+    }
+}
+
+pub(super) fn surface(area: Rect) -> Rect {
+    area.at(0, 54, area.w, area.h - 92)
+}
+
+impl Browser {
+    pub(super) fn target<'a>(
+        &self,
+        page: &'a [u8],
+        area: Rect,
+        p: Point,
+    ) -> Option<(u16, &'a str)> {
+        let r = surface(area);
+        if !self.interactive.painted || !r.contains(p) || !self.warning.is_empty() {
+            return None;
+        }
+        if self.bar_at(area, p).is_some() {
+            return None;
+        }
+        let x = self
+            .interactive
+            .left
+            .min((self.interactive.width - r.w).max(0));
+        let y = self.scroll.min((self.interactive.height - r.h).max(0));
+        Frame::parse(page)?.target(p.x - r.x + x, p.y - r.y + y)
+    }
+
+    fn follow(&mut self, url: &str) {
+        let local = matches!(
+            self.interactive.source,
+            Some(PageSource::Home | PageSource::Converter)
+        );
+        if url.starts_with("https://") || local && url.starts_with("lumen://") {
+            self.navigate(url, true);
+        }
+    }
+
+    pub(in crate::desktop) fn page_key(
+        &mut self,
+        s: Stroke,
+        page: &[u8],
+        area: Rect,
+    ) -> Option<Rect> {
+        if self.entry.focused || !self.warning.is_empty() || s.alt || self.waiting {
+            return None;
+        }
+        let key = s.key;
+        if self.interactive.source.is_none() && !s.ctrl {
+            match key {
+                Key::Tab => {
+                    let view = super::draw::content(area);
+                    let doc = super::Document(self.page.as_str());
+                    let (i, y, h, full) = doc.cycle(view.w, self.selected_link, s.shift)?;
+                    self.selected_link = Some(i);
+                    self.scroll = super::damage::reveal(self.scroll, view.h, full, y, h);
+                }
+                Key::Enter => self.act(super::Web::Link(self.selected_link?), area),
+                _ => return None,
+            }
+            return Some(area);
+        }
+        if !self.interactive.painted {
+            return None;
+        }
+        let editing = self.interactive.editing;
+        if s.ctrl && !(editing && matches!(key, Key::Char('a' | 'A'))) {
+            return None;
+        }
+        let to_page = key == Key::Tab
+            || editing
+                && matches!(
+                    key,
+                    Key::Char(_)
+                        | Key::Backspace
+                        | Key::Delete
+                        | Key::Enter
+                        | Key::Left
+                        | Key::Right
+                        | Key::Up
+                        | Key::Down
+                        | Key::Home
+                        | Key::End
+                )
+            || self.interactive.focus != 0 && matches!(key, Key::Enter | Key::Char(' '));
+        if !to_page {
+            return None;
+        }
+        if !editing && key == Key::Enter && self.interactive.keyboard != 0 {
+            let frame = Frame::parse(page)?;
+            let (r, url) = frame.focused()?;
+            if !url.is_empty() {
+                let view = surface(area);
+                let visible = view
+                    .at(r.x - self.interactive.left, r.y - self.scroll, r.w, r.h)
+                    .intersect(view);
+                if frame.focus == self.interactive.keyboard && !visible.empty() {
+                    self.follow(url);
+                    return Some(area);
+                }
+                return Some(Rect::default());
+            }
+        }
+        let clear = self.interactive.form_blocked;
+        self.interactive.send(PageInput::Key(s));
+        Some(if clear {
+            super::footer(area)
+        } else {
+            Rect::default()
+        })
+    }
+
+    fn insertion(&self, page: &[u8], view: Rect, point: Point, id: u16) -> Option<u16> {
+        let x = point.x - view.x + self.interactive.left;
+        let y = point.y - view.y + self.scroll;
+        let (r, start, font, label) = Frame::parse(page)?
+            .items()
+            .filter_map(|item| {
+                if let Item::Field {
+                    area,
+                    node,
+                    start,
+                    font,
+                    label,
+                    ..
+                } = item
+                {
+                    if node == id {
+                        return Some((area, start, font, label));
+                    }
+                }
+                None
+            })
+            .min_by_key(|(r, ..)| (y - (r.y + r.h / 2)).abs())?;
+        let i = super::draw::FACES[usize::from(font)].caret_at(label, x - r.x);
+        start.checked_add(u16::try_from(label[..i].encode_utf16().count()).ok()?)
+    }
+
+    pub(in crate::desktop) fn click_page(&mut self, page: &[u8], area: Rect, p: Point) {
+        self.entry = super::Entry::new(self.location);
+        if self.begin_scroll(area, p) {
+            return;
+        }
+        if let Some((id, url)) = self.target(page, area, p) {
+            if !url.is_empty() {
+                self.follow(url);
+            } else {
+                let caret = self.insertion(page, surface(area), p, id);
+                self.interactive.send(PageInput::Click(id, caret));
+            }
+        } else {
+            self.interactive.send(PageInput::Blur);
+        }
+    }
+
+    pub(in crate::desktop) fn page_hover(
+        &mut self,
+        page: &[u8],
+        area: Rect,
+        p: Option<Point>,
+    ) -> bool {
+        let node = p
+            .and_then(|point| self.target(page, area, point))
+            .map_or(0, |t| t.0);
+        if node == self.interactive.hovered {
+            return false;
+        }
+        self.interactive.hovered = node;
+        self.interactive.send(PageInput::Hover(node));
+        true
+    }
+
+    pub(in crate::desktop) fn disconnect(&mut self) {
+        let disable = self.online || self.available && self.waiting;
+        self.fresh_start();
+        if disable {
+            self.online = false;
+            self.waiting = true;
+            self.request = Some(crate::fixed::Text::from_str_lossy("OFF"));
+        }
+    }
+
+    pub(in crate::desktop) fn fresh_start(&mut self) {
+        let next = self.interactive.revision.wrapping_add(1);
+        let (online, available, native, link) =
+            (self.online, self.available, self.native, self.link);
+        *self = Self {
+            online,
+            available,
+            native,
+            link,
+            ..Self::default()
+        };
+        self.interactive.revision = next;
+    }
+}
+
+impl Desktop {
+    pub fn web_viewport(&self) -> Option<Viewport> {
+        let w = self.windows.window(App::Browser);
+        if !w.open {
+            return None;
+        }
+        let r = surface(super::super::chrome::content(w.bounds));
+        let state = &self.reader.interactive;
+        Some(Viewport {
+            revision: state.revision,
+            source: state.source?,
+            width: r.w,
+            height: r.h,
+            dark: self.profile.preferences.dark,
+            visible: w.visible(self.workspace()),
+            external: state.external == Some(true),
+        })
+    }
+
+    pub fn web_file(&mut self) {
+        let r = &mut self.reader;
+        r.location = super::Address::from_str_lossy("lumen://file");
+        r.entry = super::Entry::new(r.location);
+        r.interactive
+            .reset(Some(PageSource::File { scripts: false }));
+        r.scroll = 0;
+        r.waiting = false;
+        r.warning.clear();
+        r.page.clear();
+        r.reading = super::Reading::Original;
+        r.request = None;
+
+        r.set_history(r.location);
+        self.windows.show(App::Browser);
+        self.refresh();
+    }
+
+    pub fn web_input(&mut self) -> Option<PageInput> {
+        self.reader.interactive.next()
+    }
+
+    pub fn web_address(&self) -> &str {
+        self.reader.location.as_str()
+    }
+
+    pub fn web_failure(&mut self, error: &str) {
+        if self.reader.has_preview() {
+            self.reader.read_text(super::Reading::Fallback);
+        } else {
+            self.reader.interactive.reset(None);
+            self.reader.warn(error);
+        }
+        self.invalidate(App::Browser);
+    }
+
+    pub fn reset_browser(&mut self) {
+        self.reader.disconnect();
+        self.invalidate(App::Browser);
+    }
+}
+
+pub(super) fn hovered_url<'a>(frame: Frame<'a>, node: u16) -> Option<&'a str> {
+    if node == 0 {
+        return None;
+    }
+    frame.items().find_map(|i| match i {
+        Item::Hit { node: id, url, .. } if id == node && !url.is_empty() => Some(url),
+        _ => None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::Font;
+    use lumen_page_wire::{Bounds, Builder};
+
+    const WINDOW: Rect = Rect::new(60, 40, 740, 490);
+
+    fn stroke(key: Key, shift: bool) -> Stroke {
+        Stroke {
+            key,
+            ctrl: false,
+            shift,
+            alt: false,
+        }
+    }
+
+    #[test]
+    fn search_tab_follows_records_only_on_enter_and_wraps() {
+        let mut b = Browser::default();
+        b.response("STATUS\t1\tnative\n");
+        let body=std::format!("PAGE\thttps://lite.duckduckgo.com/lite/?q=test\nH\tResults\nL\thttps://one.example/\tResult one\nD\tone.example\nP\t{}\nL\tfile:///tmp/evil\tNo\nL\thttps://two.example/\tResult two\nD\ttwo.example", "words ".repeat(290));
+        b.response(&body);
+        for (shift, index) in [(false, 1), (false, 5), (false, 1), (true, 5)] {
+            assert_eq!(
+                b.page_key(stroke(Key::Tab, shift), &[], WINDOW),
+                Some(WINDOW)
+            );
+            assert_eq!(b.selected_link, Some(index));
+            assert_eq!(b.scroll > 0, index == 5);
+            assert!(b.request.is_none());
+        }
+        b.page_key(stroke(Key::Enter, false), &[], WINDOW);
+        assert!(b.selected_link.is_none());
+        assert_eq!(b.request.unwrap().as_str(), "GET https://two.example/");
+    }
+
+    #[test]
+    fn click_maps_glyphs_to_utf16_offsets_after_scrolling() {
+        let mut b = Browser::default();
+        b.interactive.painted = true;
+        b.interactive.width = 1200;
+        b.interactive.height = 920;
+        b.interactive.left = 170;
+        b.scroll = 210;
+        let mut p = Builder::new(1200, 920, 0xffeeeeee, true, "").unwrap();
+        let area = Bounds {
+            x: 200,
+            y: 230,
+            w: 200,
+            h: 26,
+        };
+        p.push(Item::Hit {
+            area,
+            node: 17,
+            url: "",
+        })
+        .unwrap();
+        p.push(Item::Field {
+            area,
+            node: 17,
+            start: 7,
+            color: 0xff111111,
+            font: 5,
+            label: "é🪴 next",
+        })
+        .unwrap();
+        let data = p.finish().unwrap();
+        let view = surface(WINDOW);
+        let point = Point::new(view.x + 30 + Font::Text.width("é🪴"), view.y + 26);
+        b.click_page(&data, WINDOW, point);
+        assert_eq!(b.interactive.next(), Some(PageInput::Click(17, Some(10))));
+        b.interactive.editing = true;
+        b.entry.focus();
+        assert!(b
+            .page_key(stroke(Key::Char('x'), false), &data, WINDOW)
+            .is_none());
+        assert_eq!(b.interactive.next(), None);
+    }
+
+    #[test]
+    fn typing_after_a_rejected_form_clears_the_status() {
+        let mut b = Browser::default();
+        b.entry.focused = false;
+        b.interactive.editing = true;
+        b.interactive.painted = true;
+        b.interactive.form_blocked = true;
+        let s = stroke(Key::Char('x'), false);
+        assert_eq!(
+            b.page_key(s, &[], WINDOW),
+            Some(super::super::footer(WINDOW))
+        );
+        assert!(!b.interactive.form_blocked);
+        assert_eq!(b.page_key(s, &[], WINDOW), Some(Rect::default()));
+    }
+
+    #[test]
+    fn keyboard_cannot_follow_a_hidden_link_or_an_untrusted_local_target() {
+        let mut b = Browser::default();
+        b.response("STATUS\t1\tnative\n");
+        b.interactive
+            .reset(Some(PageSource::Remote { scripts: true }));
+        b.interactive.painted = true;
+        b.interactive.keyboard = 9;
+        b.interactive.focus = 9;
+        let mut p = Builder::new(800, 1200, 0, false, "").unwrap();
+        p.set_focus(9);
+        let area = Bounds {
+            x: 0,
+            y: 800,
+            w: 120,
+            h: 24,
+        };
+        p.push(Item::Hit {
+            area,
+            node: 9,
+            url: "https://other.example/",
+        })
+        .unwrap();
+        let data = p.finish().unwrap();
+        b.page_key(stroke(Key::Enter, false), &data, WINDOW);
+        assert!(b.request.is_none());
+        b.follow("lumen://convert");
+        assert_eq!(
+            b.interactive.source,
+            Some(PageSource::Remote { scripts: true })
+        );
+        b.scroll = 725;
+        b.page_key(stroke(Key::Enter, false), &data, WINDOW);
+        assert_eq!(b.request.unwrap().as_str(), "GET https://other.example/");
+    }
+}

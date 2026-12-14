@@ -1,0 +1,418 @@
+    function target(e) {
+        if (e.disabled) return {};
+        if (e.localName === 'a' && e.hasAttribute('href')) {
+            const url = e.href;
+            return url ? { node: e._id, url } : {};
+        }
+        if (interactive.has(e.localName) || listens(e) || e.hasAttribute('tabindex'))
+            return { node: e._id };
+        return {};
+    }
+
+    function runsFor(root, base) {
+        const runs = [];
+
+        function push(text, c, action = {}) {
+            if (text == null || text === '') return;
+            let value = clean(text);
+            if (!/^pre/.test(c.raw['white-space'])) value = value.replace(/\s+/g, ' ');
+            else value = value.replace(/\t/g, '    ');
+            if (c.raw['text-transform'] === 'uppercase') value = value.toUpperCase();
+            if (c.raw['text-transform'] === 'lowercase') value = value.toLowerCase();
+            if (!value) return;
+            runs.push({
+                text: value,
+                color: c.ink,
+                font: c.fontIndex,
+                underline:
+                    c.raw['text-decoration']?.includes('underline') ||
+                    (!page.keepLinks && page.keyboard && action.node === document.activeElement?._id) ||
+                    undefined,
+                ...action,
+            });
+        }
+
+        const add = function appendInline(el, c, action, level) {
+            if (level > LIMIT.depth) return;
+            const tag = el.localName;
+            if (tag === 'br') {
+                runs.push({ text: '\n', color: c.ink, font: c.fontIndex });
+                return;
+            }
+            if (tag === 'img') {
+                push(el.alt, c, action);
+                return;
+            }
+            if (tag === 'li' && c.raw['list-style-type'] !== 'none') push('•  ', c);
+            if (tag === 'input' || tag === 'textarea') {
+                const type = el.type.toLowerCase();
+                if (type === 'submit' || type === 'button' || type === 'reset') {
+                    push(
+                        el.value || (type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : ''),
+                        c
+                    );
+                    return;
+                }
+                if (type === 'password') {
+                    push('Password entry unavailable', c);
+                    return;
+                }
+                if (type === 'checkbox' || type === 'radio') {
+                    push(el.checked ? '[✓]' : '[  ]', c);
+                    return;
+                }
+                const current = document.activeElement === el && editable(el);
+                if (el.value || current) push(el.value, c, action);
+                else push(el.placeholder, { ...c, ink: 0xff79838d }, action);
+                return;
+            }
+            if (tag === 'select') {
+                const selected = el.value;
+                const chosen = el.options.find(n => n.value === selected) || el.firstElementChild;
+                push(chosen?.textContent || '', c, action);
+                return;
+            }
+            for (const child of el.childNodes) {
+                if (child.nodeType === 3) push(child.data, c, action);
+                if (!child._computed) continue;
+                const hit = target(child);
+                appendInline(child, child._computed, hit.node ? hit : action, level + 1);
+            }
+        };
+        if (root.nodeType === 3) push(root.data, base);
+        else add(root, base, {}, 0);
+        return runs;
+    }
+
+    function fieldNode(el, box) {
+        const c = el._computed;
+        const current = document.activeElement === el;
+        const text = el.value;
+        const multiline = el.localName === 'textarea';
+        const r = current ? range(el) : {};
+        box.field = { multiline, placeholder: !text, caret: r.caret, anchor: r.anchor };
+        box.preserve = true;
+        box.nowrap = !multiline;
+        box.middle = !multiline;
+
+        const value = (text || el.placeholder || ' ')
+            .slice(0, 4096)
+            .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ');
+        box.runs = [{ text: value, color: text ? c.ink : 0xff79838d, font: c.fontIndex }];
+        return box;
+    }
+
+    function sameStyle(previous, next) {
+        if (previous === next) return true;
+        if (!previous || !next || previous.imageBase !== next.imageBase) return false;
+        const a = previous.raw,
+            b = next.raw;
+
+        function different(k) {
+            return (
+                a[k] !== b[k] && !/^(?:outline(?:-.*)?|box-shadow|transition(?:-.*)?|cursor)$/.test(k)
+            );
+        }
+
+        for (const k in a) if (different(k)) return false;
+        for (const k in b) if (!(k in a) && different(k)) return false;
+        return true;
+    }
+
+    function createScene() {
+        let remaining = LIMIT.text;
+        let move = page.moveLink;
+        page.moveLink = null;
+        let drawn;
+        const batch = [];
+        const computed = new WeakMap();
+        let count = 0;
+
+        function markHits() {
+            if (!drawn) return;
+            for (const box of batch) {
+                if (box.node) drawn[box.node] = 1;
+                if (box.runs) for (const run of box.runs) if (run.node) drawn[run.node] = 1;
+            }
+        }
+
+        function transfer() {
+            markHits();
+            port.stage(24);
+            const json = stringify(batch);
+            port.stage(25);
+            if (!port.draw(json, true)) throw new RangeError('The document exceeds its layout budget');
+            port.stage(21);
+            batch.length = 0;
+            if (count % 160 === 0) port.collect();
+        }
+
+        function enqueue(box) {
+            if (batch.length === 20) transfer();
+            batch.push(box);
+            return count++;
+        }
+
+        function visit(e, parent, level, full) {
+            if (!full && !e._reactive) return;
+            if (
+                level > LIMIT.depth ||
+                invisible.has(e.localName) ||
+                e.hidden ||
+                (e.localName === 'noscript' && page.scripts) ||
+                (e.localName === 'input' && e.type.toLowerCase() === 'hidden')
+            ) {
+                delete e._computed;
+                return;
+            }
+
+            full = full || e._sensitive === 2 || (e._sensitive === 1 && changes.has(e));
+            const c = full ? compute(e, parent, computed) : e._computed;
+            const hidden = !c || c.raw.display === 'none' || c.raw.visibility === 'hidden';
+            if (move && !sameStyle(e._computed, hidden ? undefined : c)) move = null;
+            e._reactive = !!e._sensitive;
+            if (hidden) {
+                delete e._computed;
+                return;
+            }
+            e._computed = c;
+            if (e.localName === 'img') updateImage(e);
+            if (e.localName === 'svg') updateVector(e);
+            if (e.localName !== 'select')
+                for (const child of e.childNodes) {
+                    if (child.nodeType === 1) {
+                        visit(child, c, level + 1, full);
+                        if (child._reactive) e._reactive = true;
+                    }
+                }
+        }
+
+        if (page.scripts || page.stylesDirty || page.statesDirty) {
+            const full = page.scripts || page.stylesDirty;
+            if (full || document.documentElement._sensitive) page.rootFont = 16;
+            if (full || document.documentElement._reactive) {
+                if (full) move = null;
+                visit(document.documentElement, null, 0, full);
+            }
+            changes.clear();
+            page.statesDirty = false;
+            page.stylesDirty = false;
+        }
+        information.visible = needsSummary(document.body);
+        if (information.visible) return summaryScene();
+        if (
+            move &&
+            move === document.activeElement &&
+            rendered(move) &&
+            port.draw(stringify({ jump: move._id }))
+        )
+            return null;
+        page.tabStops = null;
+        page.keepLinks =
+            !page.scripts &&
+            lastId >= 64 &&
+            (document.activeElement === document.body || document.activeElement?.localName === 'a');
+        drawn = page.scripts ? null : new Uint8Array(lastId + 1);
+
+        function truncate(runs) {
+            const result = [];
+            for (const run of runs) {
+                if (remaining <= 0) break;
+                if (run.text.length > remaining) run.text = run.text.slice(0, remaining);
+                remaining -= run.text.length;
+                result.push(run);
+            }
+            return result;
+        }
+
+        function inline(e) {
+            if (e.nodeType === 3) return true;
+            const c = e._computed;
+            if (pictureNodes.get(e)?.picture || c?.raw['background-image']?.includes('url('))
+                return false;
+            return (
+                !c ||
+                (c.raw.display === 'inline' &&
+                    !interactive.has(e.localName) &&
+                    !c.background &&
+                    !c.raw.padding &&
+                    !c.raw['padding-left'] &&
+                    !c.raw['border-width'] &&
+                    !c.raw.width &&
+                    !c.raw.height &&
+                    e.children.every(inline))
+            );
+        }
+
+        function lineProps(c) {
+            return {
+                line: c.line,
+                align: c.raw['text-align'],
+                nowrap: ['nowrap', 'pre'].includes(c.raw['white-space']) || undefined,
+                preserve: /^pre/.test(c.raw['white-space']) || undefined,
+            };
+        }
+
+        function controlRow(el) {
+            let replaced = false,
+                space = false;
+            for (const child of el.childNodes) {
+                if (child.nodeType === 3) {
+                    if (/\s$/.test(child.data)) space = true;
+                    continue;
+                }
+                const style = child._computed?.raw;
+                if (!style) continue;
+                if (
+                    child.localName === 'br' ||
+                    !/^inline(?:-block|-grid|-flex)?$/.test(style.display) ||
+                    style.position === 'fixed' ||
+                    style.position === 'absolute'
+                )
+                    return null;
+                if (interactive.has(child.localName) || style.display !== 'inline') replaced = true;
+            }
+            if (!replaced) return null;
+            const c = el._computed;
+            return {
+                display: 'flex',
+                wrap: c.raw['white-space'] === 'nowrap' ? 'nowrap' : 'wrap',
+                align: 'center',
+                justify: c.raw['text-align'],
+                gap: [space ? Math.round(c.font * 0.28) : 0, 0],
+            };
+        }
+
+        function add(el, parent, depth) {
+            if (count >= LIMIT.boxes || depth > 26 || remaining <= 0) return;
+            const c = el._computed;
+            if (!c) return;
+            const graphic = el.localName === 'img' || el.localName === 'svg';
+            const css = graphic ? boxCSS(c) : (c.geometry ??= boxCSS(c));
+            const box = { parent, css, ...lineProps(c), ...target(el) };
+            if (graphic) imageMetrics(el, box);
+            if (c.raw['background-image']) backgroundImage(el, c, box);
+            if (c.background) box.background = c.background;
+            if (css.border) {
+                box.stroke = color(c.raw['border-color'], c.ink);
+                if (!box.background) box.background = 0xffffffff;
+            }
+            if (c.raw['border-radius'])
+                box.radius = Math.round(clamp(px(c.raw['border-radius'], c.font, 128), 0, 64));
+            if (page.keyboard && !page.keepLinks && el === document.activeElement && !editable(el))
+                box.ring = true;
+            const index = enqueue(box);
+            if (editable(el)) {
+                if (!page.scripts && document.activeElement === el && remaining >= 4096)
+                    page.retained = el;
+                fieldNode(el, box);
+                box.runs = truncate(box.runs);
+                return;
+            }
+            let container = /flex|grid/.test(c.raw.display);
+            if (interactive.has(el.localName) || (!container && el.childNodes.every(inline))) {
+                if (interactive.has(el.localName)) box.middle = true;
+                box.runs = truncate(runsFor(el, c));
+                return;
+            }
+            if (!container) {
+                const row = controlRow(el);
+                if (row) {
+                    box.css = { ...box.css, ...row };
+                    container = true;
+                }
+            }
+            let pending = [];
+
+            function flush() {
+                if (pending.length && count < LIMIT.boxes && pending.some(run => run.text.trim()))
+                    enqueue({ parent: index, ...lineProps(c), runs: truncate(pending) });
+                pending = [];
+            }
+
+            for (const child of el.childNodes) {
+                if (child.nodeType === 3) pending.push(...runsFor(child, c));
+                else if (child._computed) {
+                    if (!container && inline(child) && !target(child).node)
+                        pending.push(...runsFor(child, child._computed));
+                    else {
+                        flush();
+                        add(child, index, depth + 1);
+                    }
+                }
+            }
+            flush();
+        }
+
+        port.stage(21);
+        if (lastId > 512) port.collect();
+        const html = document.documentElement._computed,
+            body = document.body._computed;
+        enqueue({ parent: 0 });
+        if (html && body) add(document.body, 0, 1);
+        if (count > batch.length && batch.length) transfer();
+        else markHits();
+        page.drawn = drawn;
+        let title = clean(document.title).replace(/\s+/g, ' ').slice(0, 32);
+        return {
+            width: page.width,
+            height: page.height,
+            title,
+            background: html?.background || body?.background || 0xffffffff,
+            retain: !!page.retained,
+            links: !!page.keepLinks,
+            focus:
+                rendered(document.activeElement) && document.activeElement !== document.body
+                    ? document.activeElement._id
+                    : 0,
+            editing: editable(document.activeElement) && rendered(document.activeElement),
+            nodes: batch,
+        };
+    }
+
+    function draw() {
+        if (!page.dirty) return;
+        refreshSheets();
+        page.dirty = false;
+        const el = page.edit;
+        page.edit = null;
+        if (
+            el &&
+            el === document.activeElement &&
+            !page.scripts &&
+            !page.stylesDirty &&
+            !page.statesDirty &&
+            editable(el) &&
+            rendered(el)
+        ) {
+            const edit = fieldNode(el, { node: el._id, line: el._computed.line });
+            if (port.draw(stringify({ edit }))) return;
+        }
+        page.retained = null;
+        port.stage(20);
+        const scene = createScene();
+        if (!scene) {
+            port.stage(0);
+            return;
+        }
+        port.stage(22);
+        const json = stringify(scene);
+        port.stage(23);
+        if (!port.draw(json)) throw new RangeError('The document exceeds its layout budget');
+        port.stage(0);
+    }
+
+    define('getComputedStyle', el => {
+        refreshSheets();
+        let current = null;
+        const chain = [];
+        for (let item = el; item && chain.length <= LIMIT.depth; item = item.parentElement)
+            chain.push(item);
+        for (let i = chain.length - 1; i >= 0; i--) current = compute(chain[i], current);
+        return new Proxy(current.raw, {
+            get(o, k) {
+                if (k === 'getPropertyValue') return name => o[name] || current.vars[name] || '';
+                return o[hyphen(k)] || '';
+            },
+        });
+    });

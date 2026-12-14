@@ -1,0 +1,230 @@
+use super::*;
+use alloc::vec::Vec;
+
+const R: Bounds = Bounds {
+    x: 20,
+    y: 60,
+    w: 100,
+    h: 20,
+};
+
+fn fixture() -> Vec<u8> {
+    let mut list = Builder::new(700, 600, 0xffff_ffff, false, "Web").unwrap();
+    list.push(Item::Box {
+        area: R,
+        color: 0xff338899,
+        radius: 5,
+    })
+    .unwrap();
+    list.push(Item::Text {
+        area: R,
+        color: 0x00112233,
+        font: 3,
+        label: "Open",
+    })
+    .unwrap();
+    list.push(Item::Hit {
+        area: R,
+        node: 1,
+        url: "https://example.org/",
+    })
+    .unwrap();
+    list.finish().unwrap()
+}
+
+#[test]
+fn rejects_partial_records_and_trailing_content() {
+    let mut bytes = fixture();
+    let frame = Frame::parse(&bytes).unwrap();
+    assert_eq!(frame.target(20, 60), Some((1, "https://example.org/")));
+    assert_eq!(frame.target(120, 60), None);
+    for n in 0..bytes.len() {
+        assert!(Frame::parse(&bytes[..n]).is_none());
+    }
+    bytes.push(0);
+    assert!(Frame::parse(&bytes).is_none());
+}
+
+#[test]
+fn rejects_non_web_targets_and_bad_metrics() {
+    for item in [
+        Item::Hit {
+            area: R,
+            node: 1,
+            url: "file:///system.ini",
+        },
+        Item::Hit {
+            area: R,
+            node: 0,
+            url: "",
+        },
+        Item::Text {
+            area: R,
+            font: 255,
+            color: 0,
+            label: "wrong font",
+        },
+        Item::Box {
+            area: Bounds { y: i32::MAX, ..R },
+            color: 0,
+            radius: 1,
+        },
+        Item::Box {
+            area: R,
+            color: 0,
+            radius: 200,
+        },
+    ] {
+        let mut b = Builder::new(900, 600, 0, false, "").unwrap();
+        b.push(item).unwrap();
+        assert!(b.finish().is_none());
+    }
+}
+
+#[test]
+fn byte_variations_are_bounded_and_total() {
+    let mut bytes = fixture();
+    for index in 0..bytes.len() {
+        let old = bytes[index];
+        for value in [0, 1, 7, 31, 127, 254, 255] {
+            bytes[index] = value;
+            if let Some(frame) = Frame::parse(&bytes) {
+                assert_eq!(frame.items().count(), frame.count as usize);
+                let _ = frame.target(i32::MAX, i32::MIN);
+            }
+        }
+        bytes[index] = old;
+    }
+}
+
+#[test]
+fn raster_sizes_content_and_paint_cost_are_bounded() {
+    let rgba = [255, 0, 20, 255, 1, 2, 3, 100];
+    let image = Item::Raster {
+        area: R,
+        width: 2,
+        height: 1,
+        rgba: &rgba,
+    };
+    let mut list = Builder::new(700, 600, 0, false, "").unwrap();
+    list.push(image).unwrap();
+    let mut bytes = list.finish().unwrap();
+    assert_eq!(Frame::parse(&bytes).unwrap().items().next(), Some(image));
+    for n in 0..bytes.len() {
+        assert!(Frame::parse(&bytes[..n]).is_none());
+    }
+    let offset = bytes.len() - rgba.len() - 4;
+    for (w, h) in [(0u16, 1u16), (3, 1), (u16::MAX, u16::MAX), (2048, 2048)] {
+        bytes[offset..offset + 2].copy_from_slice(&w.to_le_bytes());
+        bytes[offset + 2..offset + 4].copy_from_slice(&h.to_le_bytes());
+        assert!(Frame::parse(&bytes).is_none());
+    }
+    let mut cost = Builder::new(1920, 1080, 0, false, "").unwrap();
+    for _ in 0..2 {
+        cost.push(Item::Raster {
+            area: Bounds {
+                w: 1920,
+                h: 1080,
+                ..R
+            },
+            width: 2,
+            height: 1,
+            rgba: &rgba,
+        })
+        .unwrap();
+    }
+    assert!(cost.finish().is_none());
+    let mut invalid = Builder::new(700, 600, 0, false, "").unwrap();
+    assert!(invalid
+        .push(Item::Raster {
+            area: R,
+            width: 1,
+            height: 1,
+            rgba: &rgba
+        })
+        .is_none());
+}
+
+#[test]
+fn keyboard_focus_needs_a_hit_region_and_utf16_offsets_are_bounded() {
+    let mut b = Builder::new(700, 600, 0, false, "").unwrap();
+    b.set_focus(7);
+    assert!(Frame::parse(&b.finish().unwrap())
+        .unwrap()
+        .focused()
+        .is_none());
+    for (start, valid) in [(4093, true), (4094, false), (u16::MAX, false)] {
+        let mut b = Builder::new(700, 600, 0, true, "").unwrap();
+        b.set_focus(7);
+        b.push(Item::Hit {
+            area: R,
+            node: 7,
+            url: "",
+        })
+        .unwrap();
+        b.push(Item::Field {
+            area: R,
+            node: 7,
+            start,
+            color: 0xff112233,
+            font: 0,
+            label: "é🪴",
+        })
+        .unwrap();
+        let data = b.finish();
+        assert_eq!(data.is_some(), valid);
+        if let Some(data) = data {
+            let frame = Frame::parse(&data).unwrap();
+            assert!(frame.editing);
+            assert_eq!(frame.focused(), Some((R, "")));
+            assert_eq!(frame.target(30, 65), Some((7, "")));
+        }
+    }
+}
+
+#[test]
+fn edit_keeps_neighboring_raster_and_hit_order() {
+    let mut list = Builder::new(700, 600, 0xffff_ffff, true, "Retained").unwrap();
+    let behind = Item::Hit {
+        area: R,
+        node: 4,
+        url: "",
+    };
+    let ahead = Item::Raster {
+        area: R,
+        width: 2,
+        height: 1,
+        rgba: &[1, 2, 3, 4, 5, 6, 7, 8],
+    };
+    list.push(behind).unwrap();
+    let start = list.mark();
+    let mut end = start;
+    list.push(ahead).unwrap();
+    for label in ["abc", "文字", "a much longer line", "z"] {
+        let text = Item::Field {
+            area: R,
+            node: 4,
+            start: 0,
+            font: 5,
+            color: 0xff111111,
+            label,
+        };
+        list.replace(start, &mut end, |commands| commands.push(text))
+            .unwrap();
+        let data = list.checked().unwrap();
+        assert!(Frame::parse(data)
+            .unwrap()
+            .items()
+            .eq([behind, text, ahead]));
+    }
+    let before = list.checked().unwrap().to_vec();
+    let mut past_image = list.mark();
+    assert!(list.replace(start, &mut past_image, |_| Some(())).is_none());
+    assert!(list.replace(start, &mut end, |c| c.push(ahead)).is_none());
+    assert_eq!(list.checked().unwrap(), before);
+    list.replace(start, &mut end, |_| Some(())).unwrap();
+    assert!(Frame::parse(list.checked().unwrap())
+        .unwrap()
+        .items()
+        .eq([behind, ahead]));
+}

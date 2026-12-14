@@ -1,0 +1,19 @@
+[package]
+name = "lumen-internet"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Lumen's native opt-in read-only HTTPS client"
+
+[dependencies]
+base64 = { version = "=0.22.1", default-features = false, features = ["alloc"] }
+rustls = { version = "0.23", default-features = false, features = ["custom-provider"] }
+rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = ["alloc", "zeroize"] }
+webpki-roots = { version = "1.0", default-features = false }
+smoltcp = { version = "=0.12.0", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-tcp", "socket-dhcpv4", "socket-dns"] }
+linked_list_allocator = { version = "=0.10.6" }
+crc32fast = { version = "=1.5.6", default-features = false }
+miniz_oxide = { version = "=0.9.1", default-features = false }
+
+[dev-dependencies]
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }

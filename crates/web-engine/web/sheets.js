@@ -1,0 +1,239 @@
+    const sheets = new WeakMap();
+
+    const packedSheets = new WeakMap();
+    let retainedCSS = 0,
+        selectedNames = '';
+
+    function sheetText(el, source) {
+        if (typeof source === 'string') {
+            packedSheets.delete(el);
+            return source;
+        }
+        const keys = pageKeys();
+        const text = port.unpackStyles(source, keys);
+        if (text === undefined) return null;
+        if (page.scripts && retainedCSS + source.byteLength <= 384 * 1024 + 64) {
+            retainedCSS += source.byteLength;
+            selectedNames = keys;
+            packedSheets.set(el, source);
+        }
+        return text;
+    }
+
+    function styleKeysChanged() {
+        staticNames = undefined;
+        if (retainedCSS) page.checkKeys = true;
+    }
+
+    function rulesOf(text) {
+        const parts = [];
+        let start = 0,
+            quote = '',
+            depth = 0;
+        for (let i = 0; i < text.length && parts.length < LIMIT.styles; ++i) {
+            const c = text[i];
+            if (c === '\\') {
+                i++;
+                continue;
+            }
+            if (quote) {
+                if (quote === c) quote = '';
+                continue;
+            }
+            if (c === "'" || c === '"') {
+                quote = c;
+                continue;
+            }
+            if (c === '{') depth++;
+            if (c === '}' && depth && !--depth) {
+                parts.push({ cssText: text.slice(start, i + 1).trim() });
+                start = i + 1;
+            }
+        }
+        return parts;
+    }
+
+    function invalidateSheets() {
+        page.sheetsChanged = true;
+        dirty();
+    }
+
+    class CSSStyleSheet {
+        constructor() {
+            this.ownerNode = null;
+            this.href = null;
+            this._text = '';
+            this._disabled = false;
+        }
+
+        get cssRules() {
+            return (this._rules ??= rulesOf(this._text));
+        }
+
+        get disabled() {
+            return this._disabled;
+        }
+
+        set disabled(value) {
+            this._disabled = !!value;
+            invalidateSheets();
+        }
+
+        insertRule(source, index = 0) {
+            const rule = String(source);
+            const list = this.cssRules;
+            if (
+                rule.length > 8192 ||
+                !Number.isInteger(index) ||
+                index < 0 ||
+                index > list.length ||
+                list.length >= LIMIT.styles ||
+                rulesOf(rule).length !== 1
+            )
+                throw new RangeError('Invalid CSS rule');
+            list.splice(index, 0, { cssText: rule });
+            invalidateSheets();
+            return index;
+        }
+
+        deleteRule(index) {
+            const list = this.cssRules;
+            if (!Number.isInteger(index) || index < 0 || index >= list.length)
+                throw new RangeError('Unknown rule');
+            list.splice(index, 1);
+            invalidateSheets();
+        }
+
+        replaceSync(source) {
+            if (this.ownerNode) throw new TypeError('Expected a constructed sheet');
+            this._text = String(source);
+            this._rules = null;
+            invalidateSheets();
+        }
+
+        async replace(source) {
+            this.replaceSync(source);
+            return this;
+        }
+
+        _source() {
+            return this._rules ? this._rules.map(r => r.cssText).join('\n') : this._text;
+        }
+    }
+
+    function installSheet(el, source, href = null) {
+        const sheet = new CSSStyleSheet();
+        sheet.ownerNode = el;
+        sheet.href = href;
+        sheet._text = source;
+        sheets.set(el, sheet);
+        return sheet;
+    }
+
+    function linkedSheet(el) {
+        if (
+            el.localName !== 'link' ||
+            !el.rel.toLowerCase().split(/\s+/).includes('stylesheet') ||
+            el.hasAttribute('integrity') ||
+            el.disabled
+        )
+            return null;
+        const href = (el.getAttribute('href') || '').trim();
+        if (dataCSS.test(href)) return { base: 'data:', url: href };
+        return !page.local && el.href ? { base: el.href, url: el.href } : null;
+    }
+
+    function sheetChanged(el) {
+        if (page.noStyle || !el.isConnected) return;
+        invalidateSheets();
+        if (el.localName === 'style') {
+            if (page.inlineStyle) installSheet(el, el.textContent);
+            return;
+        }
+        const next = linkedSheet(el);
+        if (!next) {
+            sheets.delete(el);
+            return;
+        }
+        const old = sheets.get(el);
+        if (old?._url === next.url) return;
+        const sheet = installSheet(el, '', next.base);
+        sheet._url = next.url;
+        resource('CSS', next.url, el).then(
+            source => {
+                if (sheets.get(el) !== sheet || !el.isConnected) return;
+                const text = sheetText(el, source);
+                if (text === null) {
+                    el.dispatchEvent(new Event('error'));
+                    return;
+                }
+                sheet._text = text;
+                sheet._rules = null;
+                invalidateSheets();
+                el.dispatchEvent(new Event('load'));
+            },
+            () => {
+                if (sheets.get(el) === sheet) el.dispatchEvent(new Event('error'));
+            }
+        );
+    }
+
+    function refreshSheets() {
+        if (page.noStyle || !page.scripts) return;
+        let update = false;
+        if (page.checkKeys) {
+            page.checkKeys = false;
+            const keys = pageKeys();
+            update = selectedNames !== keys;
+            selectedNames = keys;
+        }
+        if (!page.sheetsChanged && !update) return;
+        page.sheetsChanged = false;
+        page.stylesDirty = true;
+        styleIndex.clear();
+        mediaCache.clear();
+        styles.length = 0;
+        for (const key of Object.keys(interactions)) interactions[key] = false;
+        for (const el of document.querySelectorAll('style,link')) {
+            const sheet = sheets.get(el);
+            const bytes = update && packedSheets.get(el);
+            if (bytes && sheet && !sheet._rules)
+                sheet._text = port.unpackStyles(bytes, selectedNames) ?? '';
+            if (
+                sheet &&
+                !sheet.disabled &&
+                !el.disabled &&
+                (el.localName !== 'style' || page.inlineStyle)
+            )
+                addStyle(sheet._source(), el.media ? [el.media] : [], 0, sheet.href);
+        }
+        if (page.inlineStyle)
+            for (const sheet of adopted) if (!sheet.disabled) addStyle(sheet._source());
+    }
+
+    let adopted = [];
+    Object.defineProperty(Element.prototype, 'sheet', {
+        get() {
+            return sheets.get(this) || null;
+        },
+    });
+    Object.defineProperty(Document.prototype, 'styleSheets', {
+        get() {
+            return this.querySelectorAll('style,link')
+                .map(n => n.sheet)
+                .filter(Boolean);
+        },
+    });
+    Object.defineProperty(Document.prototype, 'adoptedStyleSheets', {
+        get() {
+            return adopted;
+        },
+        set(list) {
+            const entries = Array.from(list);
+            if (entries.length > 24 || entries.some(s => !(s instanceof CSSStyleSheet) || s.ownerNode))
+                throw new TypeError('Expected constructed stylesheets');
+            adopted = entries;
+            invalidateSheets();
+        },
+    });
+    define('CSSStyleSheet', CSSStyleSheet);

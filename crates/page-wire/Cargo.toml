@@ -1,0 +1,9 @@
+[package]
+name = "lumen-page-wire"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Bounded, pointer-free page display list shared by Lumen and its web renderer"
+
+[features]
+encode = []

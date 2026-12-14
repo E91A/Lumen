@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Favorites</title>
+        <style>
+            :root {
+                --paper: #fcfcfc;
+                --ink: #1d2025;
+                --muted: #656770;
+                --line: #dedee2;
+                --field: #f1f1f3;
+                --hover: #eeeef0;
+                --highlight: #b9450c;
+            }
+            @media (prefers-color-scheme: dark) {
+                :root {
+                    --paper: #18181b;
+                    --ink: #f6f6f7;
+                    --muted: #a7a7ae;
+                    --line: #37373b;
+                    --field: #242427;
+                    --hover: #29292e;
+                    --highlight: #ff8248;
+                }
+            }
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                background: var(--paper);
+                color: var(--ink);
+                font-size: 14px;
+            }
+            main {
+                max-width: 798px;
+                margin: 0 auto;
+                padding: 41px 36px 34px;
+            }
+            header,
+            nav,
+            .links,
+            .entry {
+                display: flex;
+                align-items: center;
+            }
+            header {
+                justify-content: space-between;
+                margin-bottom: 24px;
+            }
+            h1 {
+                margin: 0;
+                font-size: 28px;
+                line-height: 36px;
+            }
+            input {
+                font-size: 14px;
+                color: var(--ink);
+                width: 286px;
+                height: 36px;
+                border: 1px solid var(--line);
+                background: var(--field);
+                border-radius: 7px;
+            }
+            input:focus {
+                border-color: var(--highlight);
+            }
+            nav {
+                gap: 25px;
+                margin-bottom: 17px;
+            }
+            button {
+                padding: 0;
+                color: var(--muted);
+                font-size: 13px;
+                font-weight: 600;
+                border: none;
+                background: transparent;
+            }
+            button:hover {
+                color: var(--ink);
+            }
+            button[aria-pressed='true'] {
+                color: var(--highlight);
+            }
+            .links {
+                display: grid;
+                align-items: stretch;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 4px 26px;
+            }
+            .entry {
+                gap: 15px;
+                border-radius: 8px;
+                padding: 13px 10px 13px 0;
+                text-decoration: none;
+                color: var(--ink);
+            }
+            .entry:hover {
+                background: var(--hover);
+            }
+            .badge {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                width: 40px;
+                height: 40px;
+                border-radius: 10px;
+                color: white;
+                font-size: 18px;
+                font-weight: 650;
+            }
+            .title {
+                line-height: 21px;
+                font-size: 15px;
+                font-weight: 600;
+            }
+            .info {
+                font-size: 13px;
+                line-height: 19px;
+                color: var(--muted);
+            }
+            #empty {
+                padding-top: 21px;
+                color: var(--muted);
+            }
+            #search {
+                margin-top: 14px;
+                padding: 9px 15px;
+                border-radius: 6px;
+                background: var(--field);
+                color: var(--ink);
+            }
+            #search:hover {
+                background: var(--hover);
+            }
+            @media (max-width: 670px) {
+                main {
+                    padding: 28px;
+                }
+                input {
+                    width: 204px;
+                }
+                .links {
+                    grid-template-columns: 1fr;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <header>
+                <h1>Favorites</h1>
+                <input
+                    type="search"
+                    id="filter"
+                    placeholder="Filter favorites or search the web"
+                    aria-label="Filter favorites or press Enter to search the web"
+                />
+            </header>
+            <nav>
+                <button data-filter="all" aria-pressed="true">All</button>
+                <button data-filter="local" aria-pressed="false">On this computer</button>
+                <button data-filter="web" aria-pressed="false">Websites</button>
+            </nav>
+            <div class="links" id="links"></div>
+            <div id="empty" hidden>No favorites match.</div>
+            <button type="button" id="search" hidden>Search the web</button>
+        </main>
+        <script>
+            const favorites = [
+                ['Unit converter', 'Length, temperature and data', 'lumen://convert', '÷', '#216e65'],
+                ['Wikipedia', 'en.wikipedia.org', 'https://en.wikipedia.org/', 'W', '#555660'],
+                ['Keyboard shortcuts', 'Get around the browser', 'lumen://shortcuts', '⌘', '#52649b'],
+                [
+                    'MDN Web Docs',
+                    'developer.mozilla.org',
+                    'https://developer.mozilla.org/',
+                    'M',
+                    '#2264ad',
+                ],
+                ['Web access', 'Privacy and connection settings', 'lumen://privacy', '✓', '#975327'],
+                [
+                    'The Rust Book',
+                    'doc.rust-lang.org',
+                    'https://doc.rust-lang.org/book/',
+                    'R',
+                    '#884554',
+                ],
+            ];
+            const filter = document.getElementById('filter');
+            const list = document.getElementById('links');
+            let category = 'all';
+            function label(text, name) {
+                const node = document.createElement('div');
+                node.className = name;
+                node.textContent = text;
+                return node;
+            }
+            for (const [title, info, href, mark, color] of favorites) {
+                const link = document.createElement('a');
+                link.className = 'entry';
+                link.href = href;
+                link.dataset.kind = href.startsWith('lumen:') ? 'local' : 'web';
+                const badge = label(mark, 'badge');
+                badge.style.backgroundColor = color;
+                const details = document.createElement('div');
+                details.append(label(title, 'title'), label(info, 'info'));
+                link.append(badge, details);
+                list.append(link);
+            }
+            function refresh() {
+                const q = filter.value.trim().toLowerCase();
+                let matches = 0;
+                for (const link of list.children) {
+                    const eligible = category === 'all' || link.dataset.kind === category;
+                    link.hidden = !eligible || !link.textContent.toLowerCase().includes(q);
+                    if (!link.hidden) matches++;
+                }
+                document.getElementById('empty').hidden = matches !== 0;
+                const search = document.getElementById('search');
+                search.hidden = !q;
+                if (q)
+                    search.textContent =
+                        'Search DuckDuckGo for “' +
+                        filter.value.trim().slice(0, 42) +
+                        (q.length > 42 ? '…' : '') +
+                        '”';
+            }
+            filter.addEventListener('input', refresh);
+            for (const button of document.querySelectorAll('nav button')) {
+                button.addEventListener('click', () => {
+                    category = button.dataset.filter;
+                    for (const tab of document.querySelectorAll('nav button'))
+                        tab.setAttribute('aria-pressed', String(tab === button));
+                    refresh();
+                });
+            }
+        </script>
+    </body>
+</html>

@@ -1,0 +1,762 @@
+    function walk(node, visit) {
+        const stack = [...node.childNodes].reverse();
+        let count = 0;
+        while (stack.length && count++ < LIMIT.nodes) {
+            const n = stack.pop();
+            if (visit(n) === false) return n;
+            for (let i = n.childNodes.length - 1; i >= 0; --i) stack.push(n.childNodes[i]);
+        }
+        return null;
+    }
+
+    function styleProxy(el) {
+        const values = el._inline ?? Object.create(null);
+        const api = {
+            setProperty(name, value, priority) {
+                name = hyphen(name);
+                values[name] = String(value) + (priority === 'important' ? ' !important' : '');
+                dirty();
+            },
+            removeProperty(name) {
+                const previous = values[name] || '';
+                delete values[name];
+                dirty();
+                return previous;
+            },
+            getPropertyValue(name) {
+                return values[name] || '';
+            },
+            get cssText() {
+                return Object.entries(values)
+                    .map(([k, v]) => k + ': ' + v)
+                    .join('; ');
+            },
+            set cssText(s) {
+                for (const k in values) delete values[k];
+                for (const [k, v] of parseDeclarations(String(s))) values[k] = v;
+                dirty();
+            },
+        };
+        el._inline = values;
+        return new Proxy(api, {
+            get(t, k) {
+                if (typeof k !== 'string' || k in t) return t[k];
+                return values[hyphen(k)] || '';
+            },
+            set(t, k, v) {
+                if (k === 'cssText') t.cssText = v;
+                else if (v == null || v === '') t.removeProperty(hyphen(k));
+                else t.setProperty(k, v);
+                return true;
+            },
+        });
+    }
+
+    const noChildren = Object.freeze([]);
+    class Node extends EventTarget {
+        constructor(kind, name) {
+            super();
+            if (++lastId > LIMIT.nodes) throw new RangeError('Document node limit');
+            this._id = lastId;
+            this.nodeType = kind;
+            this.nodeName = name;
+            this.parentNode = null;
+            const leaf = kind === 3 && !page.scripts;
+            this.childNodes = leaf ? noChildren : [];
+            if (!leaf) nodes.set(lastId, this);
+        }
+
+        get ownerDocument() {
+            return this.nodeType === 9 ? null : document;
+        }
+
+        get firstChild() {
+            return this.childNodes[0] || null;
+        }
+
+        get lastChild() {
+            return this.childNodes.at(-1) || null;
+        }
+
+        get parentElement() {
+            return this.parentNode?.nodeType === 1 ? this.parentNode : null;
+        }
+
+        get nextSibling() {
+            const n = this.parentNode?.childNodes;
+            return n?.[n.indexOf(this) + 1] || null;
+        }
+
+        get previousSibling() {
+            const n = this.parentNode?.childNodes;
+            return n?.[n.indexOf(this) - 1] || null;
+        }
+
+        get isConnected() {
+            return document.contains(this);
+        }
+
+        get children() {
+            return this.childNodes.filter(n => n.nodeType === 1);
+        }
+
+        get childElementCount() {
+            return this.children.length;
+        }
+
+        get firstElementChild() {
+            return this.children[0] || null;
+        }
+
+        get lastElementChild() {
+            return this.children.at(-1) || null;
+        }
+
+        get nextElementSibling() {
+            const n = this.parentNode?.children;
+            return n?.[n.indexOf(this) + 1] || null;
+        }
+
+        get previousElementSibling() {
+            const n = this.parentNode?.children;
+            return n?.[n.indexOf(this) - 1] || null;
+        }
+
+        get textContent() {
+            if (this.nodeType === 3) return this.data;
+            let s = '';
+            walk(this, n => {
+                if (n.nodeType === 3) s += n.data;
+            });
+            return s;
+        }
+
+        set textContent(value) {
+            if (this.nodeType === 3) this.data = String(value ?? '');
+            else {
+                this.replaceChildren();
+                if (value != null && value !== '') this.appendChild(new Text(value));
+            }
+            dirty();
+        }
+
+        contains(item) {
+            for (let i = 0; i <= LIMIT.depth + 1 && item; i++, item = item.parentNode)
+                if (item === this) return true;
+            return false;
+        }
+
+        insertBefore(item, ref) {
+            if (!(item instanceof Node) || item.contains(this)) throw new TypeError('Invalid node');
+            if (item === ref) return item;
+            if (item.nodeType === 11) {
+                for (const child of [...item.childNodes]) this.insertBefore(child, ref);
+                return item;
+            }
+            if (ref != null && ref.parentNode !== this) throw new TypeError('Unknown child');
+            item.remove();
+            const index = ref == null ? this.childNodes.length : this.childNodes.indexOf(ref);
+            this.childNodes.splice(index, 0, item);
+            item.parentNode = this;
+            mutation(this, 'childList', null, null, [item], [], item.previousSibling, item.nextSibling);
+            return item;
+        }
+
+        appendChild(child) {
+            return this.insertBefore(child, null);
+        }
+
+        removeChild(child) {
+            const i = this.childNodes.indexOf(child);
+            if (i < 0) throw new TypeError('Unknown child');
+            const before = child.previousSibling,
+                after = child.nextSibling;
+            this.childNodes.splice(i, 1);
+            child.parentNode = null;
+            mutation(this, 'childList', null, null, [], [child], before, after);
+            return child;
+        }
+
+        replaceChild(child, old) {
+            this.insertBefore(child, old);
+            return this.removeChild(old);
+        }
+
+        remove() {
+            if (this.parentNode) this.parentNode.removeChild(this);
+        }
+
+        append(...items) {
+            for (const n of items) this.appendChild(n instanceof Node ? n : new Text(n));
+        }
+
+        prepend(...items) {
+            for (const n of items.reverse())
+                this.insertBefore(n instanceof Node ? n : new Text(n), this.firstChild);
+        }
+
+        replaceChildren(...items) {
+            const oldChildren = this.childNodes;
+            this.childNodes = [];
+            for (const old of oldChildren) old.parentNode = null;
+            if (oldChildren.length) mutation(this, 'childList', null, null, [], oldChildren);
+            this.append(...items);
+            dirty();
+        }
+
+        before(...items) {
+            for (const n of items)
+                this.parentNode?.insertBefore(n instanceof Node ? n : new Text(n), this);
+        }
+
+        after(...items) {
+            const next = this.nextSibling;
+            for (const n of items)
+                this.parentNode?.insertBefore(n instanceof Node ? n : new Text(n), next);
+        }
+
+        replaceWith(...items) {
+            this.before(...items);
+            this.remove();
+        }
+
+        getRootNode() {
+            let item = this;
+            for (let i = 0; i < LIMIT.depth + 2 && item.parentNode; i++) item = item.parentNode;
+            return item;
+        }
+
+        cloneNode(deep = false) {
+            if (this.nodeType === 3) return new Text(this.data);
+            if (this.nodeType === 8) return new Comment(this.data);
+            const copy = this.nodeType === 11 ? new DocumentFragment() : makeElement(this.localName);
+            if (this.localName === 'script' && handledScripts.has(this)) handledScripts.add(copy);
+            if (deep && this.localName === 'template') copy.content = this.content.cloneNode(true);
+            if (this._attributes)
+                for (const [k, v] of Object.entries(this._attributes)) copy.setAttribute(k, v);
+            if (deep) for (const n of this.childNodes) copy.appendChild(n.cloneNode(true));
+            return copy;
+        }
+
+        querySelectorAll(selector) {
+            const list = new NodeList();
+            const compiled = selectors(selector);
+            walk(this, n => {
+                if (n.nodeType === 1 && matchesAny(n, compiled)) list.push(n);
+            });
+            return list;
+        }
+
+        querySelector(selector) {
+            const compiled = selectors(selector);
+            return walk(this, n => !(n.nodeType === 1 && matchesAny(n, compiled)));
+        }
+
+        getElementsByTagName(tag) {
+            return liveCollection(() => this.querySelectorAll(String(tag).toLowerCase()));
+        }
+
+        getElementsByClassName(name) {
+            return liveCollection(() =>
+                this.querySelectorAll('.' + String(name).trim().split(/\s+/).join('.'))
+            );
+        }
+    }
+    Object.assign(Node, {
+        ELEMENT_NODE: 1,
+        TEXT_NODE: 3,
+        DOCUMENT_NODE: 9,
+        DOCUMENT_FRAGMENT_NODE: 11,
+    });
+    class Text extends Node {
+        constructor(value = '') {
+            super(3, '#text');
+            this._text = String(value);
+        }
+
+        get data() {
+            return this._text;
+        }
+
+        set data(v) {
+            const old = this._text;
+            this._text = String(v);
+            mutation(this, 'characterData', null, old);
+        }
+
+        get length() {
+            return this._text.length;
+        }
+
+        appendData(v) {
+            this.data += v;
+        }
+
+        get nodeValue() {
+            return this.data;
+        }
+
+        set nodeValue(v) {
+            this.data = String(v);
+            dirty();
+        }
+    }
+    class Tokens {
+        constructor(element) {
+            this.element = element;
+        }
+
+        get names() {
+            const value = this.element.className;
+            if (this.previous !== value) {
+                this.previous = value;
+                this.list = Object.freeze([...new Set(value.trim().split(/\s+/).filter(Boolean))]);
+            }
+            return this.list;
+        }
+
+        get length() {
+            return this.names.length;
+        }
+
+        contains(s) {
+            return this.names.includes(s);
+        }
+
+        get value() {
+            return this.element.className;
+        }
+
+        set value(v) {
+            this.element.className = v;
+        }
+
+        toString() {
+            return this.value;
+        }
+
+        item(index) {
+            return this.names[index] ?? null;
+        }
+
+        forEach(fn, context) {
+            this.names.forEach((v, i) => fn.call(context, v, i, this));
+        }
+
+        add(...names) {
+            this.element.className = [...new Set([...this.names, ...names])].join(' ');
+        }
+
+        remove(...names) {
+            this.element.className = this.names.filter(n => !names.includes(n)).join(' ');
+        }
+
+        toggle(s, force) {
+            const active = force === undefined ? !this.contains(s) : !!force;
+            if (active) this.add(s);
+            else this.remove(s);
+            return active;
+        }
+
+        replace(a, b) {
+            if (!this.contains(a)) return false;
+            this.remove(a);
+            this.add(b);
+            return true;
+        }
+
+        [Symbol.iterator]() {
+            return this.names[Symbol.iterator]();
+        }
+    }
+    const resolvedLinks = new WeakMap();
+    class Element extends Node {
+        constructor(name) {
+            super(1, String(name).toUpperCase());
+            this.localName = String(name).toLowerCase();
+            this.tagName = this.nodeName;
+            this._attributes = Object.create(null);
+        }
+
+        get style() {
+            return this._style || (this._style = styleProxy(this));
+        }
+
+        set style(text) {
+            this.style.cssText = text;
+        }
+
+        get classList() {
+            return this._classes || (this._classes = new Tokens(this));
+        }
+
+        get dataset() {
+            return (this._dataset ??= datasetFor(this));
+        }
+
+        get namespaceURI() {
+            return this._ns || 'http://www.w3.org/1999/xhtml';
+        }
+
+        get baseURI() {
+            return page.location.href;
+        }
+
+        get nonce() {
+            return nonceValues.get(this) || this.getAttribute('nonce') || '';
+        }
+
+        set nonce(value) {
+            this.setAttribute('nonce', value);
+        }
+
+        get innerText() {
+            return this.textContent;
+        }
+
+        set innerText(s) {
+            this.textContent = s;
+        }
+
+        get innerHTML() {
+            return this.childNodes.map(serialize).join('');
+        }
+
+        set innerHTML(content) {
+            const fragment = new DocumentFragment();
+            parseHTML(String(content), fragment, true);
+            this.replaceChildren(fragment);
+        }
+
+        get outerHTML() {
+            return serialize(this);
+        }
+
+        get href() {
+            const href = this.getAttribute('href');
+            if (href === null) return '';
+            const known = resolvedLinks.get(this);
+            if (known?.href === href) return known.value;
+            const value = resolve(href) || '';
+            resolvedLinks.set(this, { href, value });
+            return value;
+        }
+
+        set href(s) {
+            this.setAttribute('href', s);
+        }
+
+        get form() {
+            return this.closest('form');
+        }
+
+        get elements() {
+            return this.querySelectorAll('input,textarea,select,button');
+        }
+
+        get options() {
+            if (page.scripts) return this.querySelectorAll('option');
+
+            return (this._options ??= this.querySelectorAll('option'));
+        }
+
+        get selectedIndex() {
+            return this.options.findIndex(n => n.value === this.value);
+        }
+
+        set selectedIndex(i) {
+            this.value = this.options[i]?.value ?? '';
+        }
+
+        get value() {
+            if (this._value !== undefined) return this._value;
+            if (this.localName === 'select') {
+                const options = this.options;
+                return (options.find(n => n.hasAttribute('selected')) || options[0])?.value || '';
+            }
+            return fieldValue(
+                this,
+                this.getAttribute('value') ??
+                    (['textarea', 'option'].includes(this.localName) ? this.textContent : '')
+            );
+        }
+
+        set value(v) {
+            const next = fieldValue(this, v);
+            if (this.value !== next) ranges.delete(this);
+            this._value = next;
+            dirtyField(this);
+        }
+
+        get selectionStart() {
+            return range(this).start;
+        }
+
+        set selectionStart(n) {
+            this.setSelectionRange(n, Math.max(n, this.selectionEnd));
+        }
+
+        get selectionEnd() {
+            return range(this).end;
+        }
+
+        set selectionEnd(n) {
+            this.setSelectionRange(this.selectionStart, n);
+        }
+
+        get selectionDirection() {
+            const { caret, anchor } = range(this);
+            return caret < anchor ? 'backward' : caret > anchor ? 'forward' : 'none';
+        }
+
+        set selectionDirection(direction) {
+            this.setSelectionRange(this.selectionStart, this.selectionEnd, direction);
+        }
+
+        setSelectionRange(start, end, direction = 'none') {
+            start = Math.min(start, end);
+            if (direction === 'backward') selectRange(this, end, start);
+            else selectRange(this, start, end);
+        }
+
+        select() {
+            this.setSelectionRange(0, this.value.length);
+        }
+
+        get checked() {
+            return this._checked ?? this.hasAttribute('checked');
+        }
+
+        set checked(v) {
+            this._checked = !!v;
+            if (interactions.checked) restyle(this);
+            else dirty();
+        }
+
+        getAttribute(k) {
+            k = String(k).toLowerCase();
+            if (k === 'style' && this._style) return this.style.cssText;
+            return this._attributes[k] ?? null;
+        }
+
+        hasAttribute(k) {
+            return this.getAttribute(k) !== null;
+        }
+
+        setAttribute(k, v) {
+            k = String(k).toLowerCase();
+            const previous = this.getAttribute(k);
+            this._attributes[k] = String(v);
+            if (k === 'nonce') {
+                nonceValues.delete(this);
+                approved.delete(this);
+            }
+            if (k === 'style') {
+                if (this._style) this._style.cssText = v;
+                else {
+                    this._inline = Object.create(null);
+                    for (const [name, value] of parseDeclarations(String(v)))
+                        this._inline[name] = value;
+                }
+            }
+            mutation(this, 'attributes', k, previous);
+        }
+
+        removeAttribute(k) {
+            k = String(k).toLowerCase();
+            if (!this.hasAttribute(k)) return;
+            const previous = this.getAttribute(k);
+            delete this._attributes[k];
+            if (k === 'nonce') {
+                nonceValues.delete(this);
+                approved.delete(this);
+            }
+            if (k === 'style') {
+                delete this._inline;
+                delete this._style;
+            }
+            mutation(this, 'attributes', k, previous);
+        }
+
+        toggleAttribute(k, force) {
+            const on = force === undefined ? !this.hasAttribute(k) : !!force;
+            if (on) this.setAttribute(k, '');
+            else this.removeAttribute(k);
+            return on;
+        }
+
+        matches(selector) {
+            return matchesAny(this, selectors(selector));
+        }
+
+        closest(selector) {
+            if (typeof selector === 'string' && /^[a-z][a-z0-9-]*$/.test(selector)) {
+                let e = this;
+                for (let i = 0; e && i <= LIMIT.depth + 1; i++, e = e.parentNode)
+                    if (e.localName === selector) return e;
+                return null;
+            }
+            const compiled = selectors(selector);
+            for (let e = this; e; e = e.parentElement) if (matchesAny(e, compiled)) return e;
+            return null;
+        }
+
+        focus() {
+            focus(this);
+        }
+
+        blur() {
+            if (document.activeElement === this) focus(null);
+        }
+
+        click() {
+            activate(this);
+        }
+    }
+    for (const k of [
+        'id',
+        'className',
+        'name',
+        'placeholder',
+        'type',
+        'title',
+        'src',
+        'alt',
+        'htmlFor',
+        'role',
+        'rel',
+        'as',
+        'integrity',
+        'media',
+        'crossOrigin',
+        'referrerPolicy',
+        'charset',
+        'target',
+        'lang',
+        'dir',
+    ]) {
+        const attr = k === 'className' ? 'class' : k === 'htmlFor' ? 'for' : k.toLowerCase();
+        Object.defineProperty(Element.prototype, k, {
+            get() {
+                return this._attributes[attr] || '';
+            },
+            set(v) {
+                this.setAttribute(attr, v);
+            },
+        });
+    }
+    for (const k of [
+        'hidden',
+        'disabled',
+        'readOnly',
+        'required',
+        'multiple',
+        'async',
+        'defer',
+        'noModule',
+    ]) {
+        const attr = k.toLowerCase();
+        Object.defineProperty(Element.prototype, k, {
+            get() {
+                return this._attributes[attr] !== undefined;
+            },
+            set(v) {
+                this.toggleAttribute(k, !!v);
+            },
+        });
+    }
+    class Document extends Node {
+        constructor() {
+            super(9, '#document');
+            this.documentElement = this.appendChild(new Element('html'));
+            this.head = this.documentElement.appendChild(new Element('head'));
+            this.body = this.documentElement.appendChild(new Element('body'));
+            this.readyState = 'loading';
+            this.activeElement = this.body;
+            this.defaultView = globalThis;
+        }
+
+        get URL() {
+            return page.location.href;
+        }
+
+        get baseURI() {
+            return page.location.href;
+        }
+
+        get characterSet() {
+            return 'UTF-8';
+        }
+
+        get contentType() {
+            return 'text/html';
+        }
+
+        get compatMode() {
+            return 'CSS1Compat';
+        }
+
+        get hidden() {
+            return false;
+        }
+
+        get visibilityState() {
+            return 'visible';
+        }
+
+        get location() {
+            return page.location;
+        }
+
+        get title() {
+            return this.head.querySelector('title')?.textContent.trim() || '';
+        }
+
+        set title(text) {
+            const title =
+                this.head.querySelector('title') || this.head.appendChild(new Element('title'));
+            title.textContent = text;
+        }
+
+        createElement(tag) {
+            return makeElement(tag);
+        }
+
+        createElementNS(ns, tag) {
+            const el = makeElement(tag);
+            el._ns = String(ns);
+            return el;
+        }
+
+        createComment(value) {
+            return new Comment(value);
+        }
+
+        importNode(node, deep = false) {
+            return node.cloneNode(deep);
+        }
+
+        getElementsByName(name) {
+            const list = new NodeList();
+            walk(this, n => {
+                if (n.nodeType === 1 && n.name === String(name)) list.push(n);
+            });
+            return list;
+        }
+
+        createTextNode(value) {
+            return new Text(value);
+        }
+
+        createDocumentFragment() {
+            return new DocumentFragment();
+        }
+
+        getElementById(id) {
+            return walk(this, n => !(n.nodeType === 1 && n.id === String(id)));
+        }
+    }
+    for (const cls of [Document, Node, Text, Element]) define(cls.name, cls);
+    define('HTMLElement', Element);
+    define('window', globalThis);
+    define('self', globalThis);

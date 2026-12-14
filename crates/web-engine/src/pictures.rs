@@ -1,0 +1,359 @@
+use alloc::vec::Vec;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use lumen_page_wire::{Bounds, Builder, Item, MAX_RASTER_BYTES};
+use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+use zune_jpeg::JpegDecoder;
+use zune_png::PngDecoder;
+
+const MAX_ENTRIES: usize = 12;
+const MAX_INPUT: usize = 120 * 1024;
+const MAX_EDGE: usize = 2048;
+const MAX_PIXELS: usize = 192 * 1024;
+
+#[derive(Default)]
+pub struct Pictures {
+    decoded: Vec<Picture>,
+    used: usize,
+}
+
+struct Picture {
+    width: u16,
+    height: u16,
+    rgba: Vec<u8>,
+}
+
+struct Bitmap {
+    width: usize,
+    height: usize,
+    channels: usize,
+    samples: Vec<u8>,
+}
+
+fn buffer(dim: (usize, usize), size: usize, space: ColorSpace) -> Option<Bitmap> {
+    let (width, height) = dim;
+    let channels = match space {
+        ColorSpace::Luma => 1,
+        ColorSpace::LumaA => 2,
+        ColorSpace::RGB => 3,
+        ColorSpace::RGBA => 4,
+        _ => return None,
+    };
+    if !(1..=MAX_EDGE).contains(&width)
+        || !(1..=MAX_EDGE).contains(&height)
+        || width * height > MAX_PIXELS
+        || size != width * height * channels
+    {
+        return None;
+    }
+    let mut samples = Vec::new();
+    samples.try_reserve_exact(size).ok()?;
+    samples.resize(size, 0);
+    Some(Bitmap {
+        width,
+        height,
+        channels,
+        samples,
+    })
+}
+
+fn decode(data: &[u8]) -> Option<Bitmap> {
+    if data.is_empty() || data.len() > MAX_INPUT {
+        return None;
+    }
+    let options = DecoderOptions::new_safe()
+        .set_use_unsafe(false)
+        .set_strict_mode(true)
+        .set_max_width(MAX_EDGE)
+        .set_max_height(MAX_EDGE)
+        .inflate_set_limit(8 * MAX_PIXELS + MAX_EDGE * 8)
+        .png_set_confirm_crc(true)
+        .png_set_strip_to_8bit(true)
+        .png_set_decode_animated(false)
+        .jpeg_set_max_scans(20)
+        .jpeg_set_out_colorspace(ColorSpace::RGB);
+    let stream = ZCursor::new(data);
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let mut reader = PngDecoder::new_with_options(stream, options);
+        reader.decode_headers().ok()?;
+        let mut output = buffer(
+            reader.dimensions()?,
+            reader.output_buffer_size()?,
+            reader.colorspace()?,
+        )?;
+        reader.decode_into(&mut output.samples).ok()?;
+        Some(output)
+    } else if data.starts_with(b"\xff\xd8\xff") {
+        let mut reader = JpegDecoder::new_with_options(stream, options);
+        reader.decode_headers().ok()?;
+        let mut output = buffer(
+            reader.dimensions()?,
+            reader.output_buffer_size()?,
+            reader.output_colorspace()?,
+        )?;
+        reader.decode_into(&mut output.samples).ok()?;
+        Some(output)
+    } else {
+        None
+    }
+}
+
+impl Bitmap {
+    fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
+        let start = (y * self.width + x) * self.channels;
+        let p = &self.samples[start..];
+        match self.channels {
+            1 => [p[0], p[0], p[0], 255],
+            2 => [p[0], p[0], p[0], p[1]],
+            3 => [p[0], p[1], p[2], 255],
+            _ => [p[0], p[1], p[2], p[3]],
+        }
+    }
+
+    fn fit(self, budget: usize) -> Option<Picture> {
+        let pixels = self.width * self.height;
+
+        let limit = (budget / 4).min(MAX_RASTER_BYTES / 8);
+        if limit < pixels.min(1024) {
+            return None;
+        }
+        if self.channels == 4 && pixels <= limit {
+            return Some(Picture {
+                width: self.width as u16,
+                height: self.height as u16,
+                rgba: self.samples,
+            });
+        }
+        let scale = libm::sqrtf(limit as f32 / pixels as f32).min(1.0);
+        let width = (self.width as f32 * scale).max(1.0) as usize;
+        let height = (self.height as f32 * scale).max(1.0) as usize;
+        if width * height > limit {
+            return None;
+        }
+        let mut rgba = Vec::new();
+        rgba.try_reserve_exact(width * height * 4).ok()?;
+        for y in 0..height {
+            let top = y * self.height / height;
+            let bottom = (y + 1) * self.height / height;
+            for x in 0..width {
+                let left = x * self.width / width;
+                let right = (x + 1) * self.width / width;
+                if right - left == 1 && bottom - top == 1 {
+                    rgba.extend_from_slice(&self.pixel(left, top));
+                    continue;
+                }
+
+                let mut color = [0u64; 3];
+                let mut alpha = 0u64;
+                for sy in top..bottom {
+                    for sx in left..right {
+                        let p = self.pixel(sx, sy);
+                        let a = u64::from(p[3]);
+                        for k in 0..3 {
+                            color[k] += a * u64::from(p[k]);
+                        }
+                        alpha += a;
+                    }
+                }
+                let count = ((right - left) * (bottom - top)) as u64;
+                for value in color {
+                    rgba.push(((value + alpha / 2) / alpha.max(1)) as u8);
+                }
+                rgba.push(((alpha + count / 2) / count) as u8);
+            }
+        }
+        Some(Picture {
+            width: width as u16,
+            height: height as u16,
+            rgba,
+        })
+    }
+}
+
+impl Pictures {
+    pub fn insert(&mut self, encoded: &[u8]) -> Option<u32> {
+        if self.decoded.len() >= MAX_ENTRIES
+            || encoded.len() > MAX_INPUT.div_ceil(3) * 4
+            || self.used >= MAX_RASTER_BYTES
+        {
+            return None;
+        }
+        let data = STANDARD.decode(encoded).ok()?;
+        if data.starts_with(b"\x89PNG") || data.starts_with(b"\xff\xd8") {
+            let bitmap = decode(&data)?;
+            let natural = (bitmap.width, bitmap.height);
+            self.retain(bitmap, natural)
+        } else {
+            self.vector(&data)
+        }
+    }
+
+    pub fn vector(&mut self, data: &[u8]) -> Option<u32> {
+        if self.decoded.len() >= MAX_ENTRIES
+            || data.len() > MAX_INPUT
+            || self.used >= MAX_RASTER_BYTES
+        {
+            return None;
+        }
+        let (width, height, mut pixels) = crate::vector::draw(
+            core::str::from_utf8(data).ok()?,
+            (MAX_RASTER_BYTES - self.used) / 4,
+        )?;
+        let (w, h) = (pixels.width() as usize, pixels.height() as usize);
+
+        for p in pixels.data_mut().chunks_exact_mut(4) {
+            let a = u16::from(p[3]);
+            if a != 255 && a != 0 {
+                for channel in &mut p[..3] {
+                    *channel = ((u16::from(*channel) * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+        }
+        let bitmap = Bitmap {
+            width: w,
+            height: h,
+            channels: 4,
+            samples: pixels.take(),
+        };
+        self.retain(bitmap, (width, height))
+    }
+
+    fn retain(&mut self, bitmap: Bitmap, (width, height): (usize, usize)) -> Option<u32> {
+        let dimensions = (((width - 1) as u32) << 11) | (height - 1) as u32;
+        let picture = bitmap.fit(MAX_RASTER_BYTES - self.used)?;
+        self.used += picture.rgba.len();
+        self.decoded.push(picture);
+        Some((self.decoded.len() as u32) << 22 | dimensions)
+    }
+
+    pub fn crop(&self, index: u8, image: Bounds, clip: Bounds, out: &mut Builder) -> Option<bool> {
+        let Some(p) = self.decoded.get(usize::from(index).wrapping_sub(1)) else {
+            return Some(false);
+        };
+        if image.w <= 0 || image.h <= 0 {
+            return Some(false);
+        }
+        let x = image.x.max(clip.x);
+        let y = image.y.max(clip.y);
+        let w = (image.x + image.w).min(clip.x + clip.w) - x;
+        let h = (image.y + image.h).min(clip.y + clip.h) - y;
+        if w <= 0 || h <= 0 {
+            return Some(true);
+        }
+        if !(-8192..=8192).contains(&x)
+            || !(-8192..=119800).contains(&y)
+            || i64::from(w) * i64::from(h) > 2_400_000
+        {
+            return Some(false);
+        }
+        let area = Bounds { x, y, w, h };
+        if area == image {
+            return self.paint(index, area, out);
+        }
+
+        fn cut(start: i32, len: i32, full: i32, source: u16) -> (usize, usize) {
+            let ratio = |n: i32| (n * i32::from(source) + full / 2) / full;
+            let a = ratio(start).min(i32::from(source) - 1);
+            let b = ratio(start + len).max(a + 1).min(i32::from(source));
+            (a as usize, b as usize)
+        }
+
+        let (x0, x1) = cut(x - image.x, w, image.w, p.width);
+        let (y0, y1) = cut(y - image.y, h, image.h, p.height);
+        let width = (x1 - x0) as u16;
+        let height = (y1 - y0) as u16;
+        let bytes = (x1 - x0) * (y1 - y0) * 4;
+        if bytes > out.raster_remaining() {
+            return Some(false);
+        }
+        let stride = usize::from(p.width) * 4;
+        let mut patch = Vec::new();
+        let rgba = if width == p.width {
+            &p.rgba[y0 * stride..y1 * stride]
+        } else {
+            patch.reserve_exact(bytes);
+            for row in y0..y1 {
+                patch.extend_from_slice(&p.rgba[row * stride + x0 * 4..row * stride + x1 * 4]);
+            }
+            &patch[..]
+        };
+        out.push(Item::Raster {
+            area,
+            width,
+            height,
+            rgba,
+        })?;
+        Some(true)
+    }
+
+    pub fn paint(&self, index: u8, area: Bounds, out: &mut Builder) -> Option<bool> {
+        if area.w <= 0 || area.h <= 0 || area.w as i64 * area.h as i64 > 2_400_000 {
+            return Some(false);
+        }
+        let Some(p) = self.decoded.get(usize::from(index).wrapping_sub(1)) else {
+            return Some(false);
+        };
+        if p.rgba.len() > out.raster_remaining() {
+            return Some(false);
+        }
+        out.push(Item::Raster {
+            area,
+            width: p.width,
+            height: p.height,
+            rgba: &p.rgba,
+        })?;
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    pub(crate) const PNG:&[u8]=b"iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAE0lEQVR42mMUSrvcwQAFTAxIAAAqRQHXteUNYQAAAABJRU5ErkJggg==";
+    const GRAY:&[u8]=b"iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAAAAAC4HznGAAAAEElEQVR42mOMZmBgYmBgAAAClQBfDqi5nAAAAABJRU5ErkJggg==";
+    const JPEG:&[u8]=b"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAMDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCMAGv3/9k=";
+
+    #[test]
+    fn png_alpha_grayscale_and_jpeg_use_bounded_rgba() {
+        let mut images = Pictures::default();
+        for (i, s) in [PNG, GRAY, JPEG].into_iter().enumerate() {
+            let code = images.insert(s).unwrap();
+            assert_eq!(code, ((i as u32 + 1) << 22) | (2 << 11) | 1);
+            assert_eq!(images.decoded[i].rgba.len(), 24);
+        }
+        assert_eq!(&images.decoded[0].rgba[..4], &[18, 102, 211, 136]);
+        assert_eq!(&images.decoded[1].rgba[..4], &[91, 91, 91, 255]);
+        let jpeg = &images.decoded[2].rgba[..4];
+        for (a, b) in jpeg.iter().zip([202, 57, 79, 255]) {
+            assert!(a.abs_diff(b) <= 3, "{jpeg:?}");
+        }
+    }
+
+    #[test]
+    fn rejects_bad_encodings_dimensions_and_frame_excess() {
+        let mut pictures = Pictures::default();
+        for invalid in [
+            b"not base64".as_slice(),
+            b"YWJjZA==",
+            &PNG[..48],
+            &JPEG[..44],
+        ] {
+            assert!(pictures.insert(invalid).is_none());
+        }
+        assert!(buffer((2048, 2048), 16 * 1024 * 1024, ColorSpace::RGBA).is_none());
+        assert!(buffer((1, 1), 2, ColorSpace::RGBA).is_none());
+        for _ in 0..MAX_ENTRIES {
+            assert!(pictures.insert(PNG).is_some());
+        }
+        assert!(pictures.insert(PNG).is_none());
+        assert_eq!(pictures.used, 24 * MAX_ENTRIES);
+    }
+
+    #[test]
+    fn reduction_keeps_transparent_pixels_from_darkening_edges() {
+        let mut src = buffer((512, 256), 512 * 256 * 4, ColorSpace::RGBA).unwrap();
+        src.samples[0..4].copy_from_slice(&[244, 88, 40, 255]);
+        let p = src.fit(MAX_RASTER_BYTES).unwrap();
+        assert_eq!(&p.rgba[0..3], &[244, 88, 40]);
+        assert!(p.rgba.len() <= MAX_RASTER_BYTES / 2);
+    }
+}

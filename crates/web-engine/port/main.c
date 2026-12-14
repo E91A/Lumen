@@ -1,0 +1,267 @@
+#include "channel.h"
+#include <stdlib.h>
+#include "quickjs.h"
+#include "modules.h"
+#include "bootstrap.h"
+
+#define MAX_INPUT (400u * 1024u)
+#define MAX_TREE (1024u * 1024u)
+
+static uint8_t input[512];
+static uint64_t deadline;
+static int expired;
+static uint32_t stage;
+
+static JSValue page_stage(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    uint32_t value = 0;
+    if (argc == 1 && !JS_ToUint32(ctx, &value, argv[0]) && value <= 31)
+        stage = value;
+    return JS_UNDEFINED;
+}
+
+static JSValue page_collect(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    (void)argc;
+    (void)argv;
+    JS_RunGC(JS_GetRuntime(ctx));
+    return JS_UNDEFINED;
+}
+
+extern size_t web_css(const char *text, size_t length, const char *names, size_t name_length,
+                      char *out);
+extern size_t web_packed_css(const uint8_t *data, size_t length, const char *names,
+                             size_t name_length, char *out, size_t capacity);
+extern int web_render(void *state, const char *text, size_t length, int batch);
+extern uint32_t web_decode(void *images, const char *encoded, size_t length, int inline_svg);
+
+static int check_time(JSContext *ctx, void *unused) {
+    (void)ctx;
+    (void)unused;
+    if (web_milliseconds() > deadline)
+        expired = 1;
+    return expired != 0;
+}
+
+static JSValue page_draw(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    if ((argc != 1 && argc != 2) || !JS_IsString(argv[0]))
+        return JS_FALSE;
+    size_t length;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (!text)
+        return JS_EXCEPTION;
+    int success = length <= MAX_TREE && web_render(JS_GetContextOpaque(ctx), text, length,
+                                                   argc == 2 && JS_ToBool(ctx, argv[1]));
+    JS_FreeCString(ctx, text);
+    return JS_NewBool(ctx, success);
+}
+
+static JSValue page_filter_css(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    if (argc != 2 || !JS_IsString(argv[0]) || !JS_IsString(argv[1]))
+        return JS_UNDEFINED;
+    size_t length, names_length;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (!text)
+        return JS_EXCEPTION;
+    const char *names = JS_ToCStringLen(ctx, &names_length, argv[1]);
+    if (!names) {
+        JS_FreeCString(ctx, text);
+        return JS_EXCEPTION;
+    }
+    JSValue result = JS_UNDEFINED;
+    char *out = length && length <= 160 * 1024 ? malloc(length) : NULL;
+    if (out) {
+        size_t used = web_css(text, length, names, names_length, out);
+        if (used <= length)
+            result = JS_NewStringLen(ctx, out, used);
+        free(out);
+    }
+    JS_FreeCString(ctx, names);
+    JS_FreeCString(ctx, text);
+    return result;
+}
+
+static JSValue page_unpack_css(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    if (argc != 2 || !JS_IsArrayBuffer(argv[0]) || !JS_IsString(argv[1]))
+        return JS_UNDEFINED;
+    size_t length = 0, names_length;
+    const char *names = JS_ToCStringLen(ctx, &names_length, argv[1]);
+    if (!names)
+        return JS_EXCEPTION;
+    const uint8_t *data = JS_GetArrayBuffer(ctx, &length, argv[0]);
+    if (!data) {
+        JS_FreeCString(ctx, names);
+        return JS_EXCEPTION;
+    }
+    const size_t capacity = 160 * 1024;
+    char *out = malloc(capacity);
+    JSValue result = JS_UNDEFINED;
+    if (out) {
+        size_t used = web_packed_css(data, length, names, names_length, out, capacity);
+        if (used <= capacity)
+            result = JS_NewStringLen(ctx, out, used);
+        free(out);
+    }
+    JS_FreeCString(ctx, names);
+    return result;
+}
+
+static JSValue page_image(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    if ((argc != 1 && argc != 2) || !JS_IsString(argv[0]))
+        return JS_NewUint32(ctx, 0);
+    size_t length;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (!text)
+        return JS_EXCEPTION;
+    uint32_t id =
+        web_decode(JS_GetContextOpaque(ctx), text, length, argc == 2 && JS_ToBool(ctx, argv[1]));
+    JS_FreeCString(ctx, text);
+    return JS_NewUint32(ctx, id);
+}
+
+static JSValue page_request(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    uint32_t ticket;
+    if (argc != 2 || !JS_IsString(argv[0]) || JS_ToUint32(ctx, &ticket, argv[1]))
+        return JS_FALSE;
+    size_t length;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (!text)
+        return JS_EXCEPTION;
+    int accepted = length <= 512 && web_resource(text, length, ticket);
+    JS_FreeCString(ctx, text);
+    return JS_NewBool(ctx, accepted);
+}
+
+static JSValue page_execute(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    if (argc != 1 || !JS_IsString(argv[0]))
+        return JS_UNDEFINED;
+    size_t length;
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (!text)
+        return JS_EXCEPTION;
+    JSValue result = length <= MAX_INPUT
+                         ? JS_Eval(ctx, text, length, "page.js", JS_EVAL_TYPE_GLOBAL)
+                         : JS_UNDEFINED;
+    JS_FreeCString(ctx, text);
+    return result;
+}
+
+static JSValue page_timer(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    uint32_t delay;
+    if (argc != 1 || JS_ToUint32(ctx, &delay, argv[0]))
+        return JS_EXCEPTION;
+    web_schedule(delay);
+    return JS_UNDEFINED;
+}
+
+static JSValue page_now(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    (void)argv;
+    (void)argc;
+    return JS_NewFloat64(ctx, (double)web_milliseconds());
+}
+
+static void bind(JSContext *ctx, JSValue object, const char *name, JSCFunction *fn, int arity) {
+    JSValue function = JS_NewCFunction(ctx, fn, name, arity);
+    if (JS_IsException(function) || JS_SetPropertyStr(ctx, object, name, function) < 0)
+        web_stop(1);
+}
+
+static void dispatch(JSContext *ctx, JSValue handler, JSValue value, int flush) {
+    JSValue result = JS_Call(ctx, handler, JS_UNDEFINED, flush ? 0 : 1, &value);
+    JS_FreeValue(ctx, value);
+    if (expired)
+        web_stop(64 + stage);
+    if (JS_IsException(result))
+        web_stop(flush && stage ? stage : flush ? 6 : 5);
+    JS_FreeValue(ctx, result);
+}
+
+__declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *images) {
+    __security_cookie = seed;
+    clock_start(epoch_ms);
+    deadline = web_milliseconds() + 6000;
+    JSRuntime *runtime = JS_NewRuntime();
+    if (!runtime)
+        web_stop(1);
+    JS_SetMemoryLimit(runtime, 3200u * 1024u);
+    JS_SetMaxStackSize(runtime, 384u * 1024u);
+    JS_SetInterruptHandler(runtime, check_time, NULL);
+    JSContext *ctx = JS_NewContext(runtime);
+    if (!ctx)
+        web_stop(1);
+    JS_SetContextOpaque(ctx, images);
+    JSValue port = JS_NewObject(ctx);
+    JSValue global = JS_GetGlobalObject(ctx);
+    bind(ctx, port, "stage", page_stage, 1);
+    bind(ctx, port, "collect", page_collect, 0);
+    bind(ctx, port, "draw", page_draw, 2);
+    bind(ctx, port, "image", page_image, 1);
+    bind(ctx, port, "filterStyles", page_filter_css, 2);
+    bind(ctx, port, "unpackStyles", page_unpack_css, 2);
+    bind(ctx, port, "execute", page_execute, 1);
+    bind(ctx, port, "dependencies", page_dependencies, 1);
+    bind(ctx, port, "module", page_module, 4);
+    bind(ctx, port, "request", page_request, 2);
+    bind(ctx, port, "schedule", page_timer, 1);
+    bind(ctx, port, "now", page_now, 0);
+    if (JS_SetPropertyStr(ctx, global, "__lumen", port) < 0)
+        web_stop(1);
+    JS_FreeValue(ctx, global);
+
+    JSValue handler = JS_Eval(ctx, (const char *)bootstrap, sizeof(bootstrap) - 1, "lumen:browser",
+                              JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(handler) || !JS_IsFunction(ctx, handler))
+        web_stop(2);
+    for (;;) {
+        size_t used = web_receive(input, sizeof(input));
+        if (!used || used > MAX_INPUT)
+            web_stop(4);
+        uint8_t *message = input;
+        if (used > sizeof(input)) {
+            message = malloc(used);
+            if (!message)
+                web_stop(1);
+            if (web_receive(message, used) != used)
+                web_stop(4);
+        }
+        deadline = web_milliseconds() + 3500;
+        int sheet = used >= 8 && message[0] == 'S' && message[1] == 'H' && message[2] == 'E' &&
+                    message[3] == 'E' && message[4] == 'T' && message[5] == '\t';
+        JSValue text = sheet ? JS_NewArrayBufferCopy(ctx, message, used)
+                             : JS_NewStringLen(ctx, (const char *)message, used);
+        if (sheet && JS_IsException(text)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            size_t end = 6;
+            while (end < used && end < 17 && message[end] != '\n')
+                ++end;
+            text = JS_NewStringLen(ctx, (const char *)message, end);
+        }
+        if (message != input)
+            free(message);
+        if (JS_IsException(text))
+            web_stop(1);
+        dispatch(ctx, handler, text, 0);
+
+        JSContext *job = NULL;
+        for (int i = 0; i < 256; ++i) {
+            int ran = JS_ExecutePendingJob(runtime, &job);
+            if (expired || i == 255)
+                web_stop(64 + stage);
+            if (!ran)
+                break;
+            if (ran < 0 && job)
+                JS_FreeValue(job, JS_GetException(job));
+        }
+
+        deadline = web_milliseconds() + 3500;
+        dispatch(ctx, handler, JS_UNDEFINED, 1);
+    }
+}

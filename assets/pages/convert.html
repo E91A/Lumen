@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Unit converter</title>
+        <style>
+            :root {
+                --ink: #191a1d;
+                --muted: #646770;
+                --paper: #fcfcfc;
+                --field: #f0f0f2;
+                --line: #d8d9dd;
+                --accent: #b9450c;
+            }
+            @media (prefers-color-scheme: dark) {
+                :root {
+                    --ink: #f4f4f6;
+                    --muted: #aaabb3;
+                    --paper: #18181b;
+                    --field: #242427;
+                    --line: #3a3b40;
+                    --accent: #ff8248;
+                }
+            }
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                background: var(--paper);
+                color: var(--ink);
+                margin: 0;
+                font-size: 14px;
+            }
+            main {
+                max-width: 730px;
+                margin: 0 auto;
+                padding: 48px 36px;
+            }
+            h1 {
+                font-size: 28px;
+                margin: 0 0 22px;
+                line-height: 36px;
+            }
+            nav {
+                display: flex;
+                align-items: center;
+                gap: 26px;
+                margin-bottom: 28px;
+            }
+            button {
+                font-size: 14px;
+                border: none;
+                background: transparent;
+                color: var(--muted);
+                padding: 0;
+            }
+            .active {
+                color: var(--accent);
+            }
+            button:hover {
+                color: var(--ink);
+            }
+            section {
+                display: grid;
+                grid-template-columns: 1fr 100px 1fr;
+                gap: 12px;
+                align-items: center;
+            }
+            .name {
+                color: var(--muted);
+                font-size: 14px;
+                margin: 0 0 10px;
+            }
+            #number,
+            #answer {
+                width: 100%;
+                height: 64px;
+                background: var(--field);
+                color: var(--ink);
+                border: 1px solid var(--line);
+                border-radius: 8px;
+                font-size: 22px;
+                padding: 16px;
+            }
+            #number:focus {
+                border-color: var(--accent);
+            }
+            #swap {
+                border: 1px solid var(--line);
+                background: var(--paper);
+                color: var(--ink);
+                height: 36px;
+                margin-top: 30px;
+                border-radius: 7px;
+            }
+            #swap:hover {
+                background: var(--field);
+            }
+            p {
+                margin: 26px 0 0;
+                color: var(--muted);
+            }
+            @media (max-width: 620px) {
+                section {
+                    grid-template-columns: 1fr;
+                }
+                #swap {
+                    margin: 0;
+                    width: 110px;
+                }
+                main {
+                    padding: 25px;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <h1>Unit converter</h1>
+            <nav>
+                <button class="active" data-unit="length">Length</button>
+                <button data-unit="temperature">Temperature</button>
+                <button data-unit="data">Data</button>
+            </nav>
+            <section>
+                <div>
+                    <div class="name" id="from"></div>
+                    <input id="number" value="1" type="number" aria-label="Amount" />
+                </div>
+                <button id="swap">Swap</button>
+                <div>
+                    <div class="name" id="to"></div>
+                    <div id="answer"></div>
+                </div>
+            </section>
+            <p id="detail"></p>
+        </main>
+        <script>
+            const conversions = {
+                length: ['Kilometers', 'Miles', n => n / 1.609344, n => n * 1.609344],
+                temperature: ['Celsius', 'Fahrenheit', n => n * 1.8 + 32, n => (n - 32) / 1.8],
+                data: ['Gibibytes', 'Mebibytes', n => n * 1024, n => n / 1024],
+            };
+            const find = name => document.getElementById(name);
+            const field = find('number');
+            let current = 'length';
+            let reversed = false;
+            function update() {
+                const [left, right, to, from] = conversions[current];
+                const fn = reversed ? from : to;
+                const input = Number(field.value.replace(',', '.'));
+                const output = fn(input);
+                find('from').textContent = reversed ? right : left;
+                find('to').textContent = reversed ? left : right;
+                find('answer').textContent =
+                    field.value && Number.isFinite(output) ? Number(output.toFixed(7)).toString() : '—';
+                const unit = find('from').textContent;
+                const temperature = current === 'temperature';
+                const single = temperature ? 'degree ' + unit : unit.toLowerCase().slice(0, -1);
+                const target = temperature
+                    ? 'degrees ' + find('to').textContent
+                    : find('to').textContent.toLowerCase();
+                find('detail').textContent =
+                    '1 ' + single + ' = ' + Number(fn(1).toFixed(7)) + ' ' + target;
+            }
+            field.addEventListener('input', update);
+            find('swap').addEventListener('click', () => {
+                reversed = !reversed;
+                Promise.resolve().then(update);
+            });
+            document.querySelectorAll('nav button').forEach(button => {
+                button.onclick = () => {
+                    current = button.dataset.unit;
+                    reversed = false;
+                    document
+                        .querySelectorAll('nav button')
+                        .forEach(b => b.classList.toggle('active', b === button));
+                    update();
+                };
+            });
+            update();
+        </script>
+    </body>
+</html>

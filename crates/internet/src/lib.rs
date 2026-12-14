@@ -1,0 +1,450 @@
+#![no_std]
+#![forbid(unsafe_code)]
+extern crate alloc;
+
+mod address;
+mod assets;
+pub use assets::{AssetPolicy, Page};
+mod document;
+mod ethernet;
+mod http;
+mod policy;
+mod resource;
+mod stack;
+mod tls;
+
+pub use ethernet::{Hardware, MTU};
+pub use linked_list_allocator::{Heap, LockedHeap};
+pub use policy::Protection;
+
+use address::Url;
+use alloc::{boxed::Box, format, string::String, vec::Vec};
+use http::Response;
+use resource::Kind;
+use smoltcp::{socket::tcp, time::Instant};
+use stack::Stack;
+use tls::Exchange;
+
+pub fn reader_copy(address: &str, html: &str) -> Option<String> {
+    if html.len() > http::BODY_LIMIT || html.is_empty() {
+        return None;
+    }
+    let url = Url::parse(address)?;
+    Some(document::render(&url, html.as_bytes(), true))
+}
+
+type Result<T> = core::result::Result<T, &'static str>;
+const MAX_TIME: u64 = 25_000;
+const IDLE_TIMEOUT: u64 = 6_000;
+const OFF: &str = "STATUS\t0\tnative";
+const ON: &str = "STATUS\t1\tnative";
+
+enum Phase {
+    Resolving,
+    Connecting,
+    Reading(Box<Exchange>),
+}
+
+struct Visit {
+    kind: Kind,
+    url: Url,
+    started: u64,
+    time: u64,
+    port_bits: u64,
+    redirects: u8,
+    phase: Phase,
+    origin: Option<String>,
+}
+
+impl Visit {
+    fn poll(
+        &mut self,
+        stack: &mut Stack,
+        ms: u64,
+        assets: &mut AssetPolicy,
+        packed: &mut Vec<u8>,
+    ) -> Result<Option<String>> {
+        let elapsed = ms.saturating_sub(self.started);
+        if elapsed >= MAX_TIME {
+            return Err("The connection timed out.");
+        }
+        match &mut self.phase {
+            Phase::Resolving => {
+                let port =
+                    49152 + ((self.port_bits >> (u32::from(self.redirects) * 16)) as u16 & 0x3fff);
+                if stack.connect(&self.url.host, port)? {
+                    self.phase = Phase::Connecting;
+                }
+            }
+            Phase::Connecting => match stack.socket().state() {
+                tcp::State::SynSent | tcp::State::SynReceived => (),
+                tcp::State::Established => {
+                    let time = self.time.saturating_add(elapsed / 1000);
+                    self.phase = Phase::Reading(Box::new(Exchange::new(&self.url, time)?));
+                }
+                _ => return Err("The site refused the connection."),
+            },
+            Phase::Reading(exchange) => match exchange.poll(
+                &self.url,
+                stack.socket(),
+                self.origin.as_deref(),
+                self.kind == Kind::Style,
+            )? {
+                Some(Response::Next(url)) => {
+                    if self.origin.is_some() {
+                        return Err("External asset redirects are disabled.");
+                    }
+                    if self.redirects >= 3 {
+                        return Err("Too many redirects.");
+                    }
+                    if !self.kind.allows(&self.url, &url) {
+                        return Err("Cross-site resource redirect denied.");
+                    }
+                    stack.cancel();
+                    self.redirects += 1;
+                    self.url = url;
+                    self.phase = Phase::Resolving;
+                }
+                Some(Response::PackedStyle(data)) => {
+                    if self.kind != Kind::Style {
+                        return Err("Unexpected stylesheet.");
+                    }
+                    *packed = data;
+                    return Ok(Some("SHEET\t1".into()));
+                }
+                Some(Response::Text(data, mime)) => {
+                    if self.kind == Kind::Document && matches!(mime, http::Media::Protected(_)) {
+                        *assets = exchange.sources();
+                    }
+                    return self.kind.render(&self.url, data, mime).map(Some);
+                }
+                None => (),
+            },
+        }
+        Ok(None)
+    }
+}
+
+struct Idle {
+    host: String,
+    since: u64,
+    channel: Box<Exchange>,
+}
+
+fn clean(socket: &mut tcp::Socket<'_>) -> bool {
+    socket.state() == tcp::State::Established && !socket.can_recv()
+}
+
+impl Idle {
+    fn available(&self, stack: &mut Stack, ms: u64) -> bool {
+        ms.saturating_sub(self.since) < IDLE_TIMEOUT && clean(stack.socket())
+    }
+}
+
+pub struct Packet<'a> {
+    pub text: &'a str,
+    pub assets: Option<&'a AssetPolicy>,
+    pub packed: &'a [u8],
+}
+impl<'a> Packet<'a> {
+    pub fn plain(text: &'a str) -> Self {
+        Self {
+            text,
+            assets: None,
+            packed: &[],
+        }
+    }
+}
+
+pub struct Client {
+    assets: AssetPolicy,
+    packed: Vec<u8>,
+    mac: [u8; 6],
+    stack: Option<Box<Stack>>,
+    visit: Option<Visit>,
+    idle: Option<Idle>,
+    reused: bool,
+    reply: String,
+    ready: bool,
+}
+
+fn now(ms: u64) -> Instant {
+    Instant::from_millis(ms.min(i64::MAX as u64 / 1000) as i64)
+}
+
+impl Client {
+    pub fn new(mac: [u8; 6]) -> Option<Self> {
+        if mac[0] & 1 != 0 || mac == [0; 6] {
+            return None;
+        }
+        Some(Self {
+            assets: AssetPolicy::default(),
+            packed: Vec::new(),
+            mac,
+            stack: None,
+            visit: None,
+            idle: None,
+            reused: false,
+            reply: String::new(),
+            ready: false,
+        })
+    }
+
+    fn status(&self) -> &'static str {
+        if self.stack.is_some() {
+            ON
+        } else {
+            OFF
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        if let Some(stack) = self.stack.as_mut() {
+            stack.cancel();
+        }
+        self.visit = None;
+        self.assets = AssetPolicy::default();
+        self.idle = None;
+        self.reply = String::new();
+        self.packed = Vec::new();
+        self.ready = false;
+    }
+
+    pub fn resource(
+        &mut self,
+        page: Page<'_>,
+        message: &str,
+        ms: u64,
+        utc: Option<u64>,
+        random: Option<u64>,
+    ) -> bool {
+        if self.ready || self.visit.is_some() {
+            return false;
+        }
+        if let Some((kind, url)) = Kind::resource(page.address, message, page.scripts) {
+            self.begin(kind, url, ms, utc, random, None).is_ok()
+        } else if let Some((kind, url, origin)) = page.external_request(message) {
+            self.begin(kind, url, ms, utc, random, Some(origin)).is_ok()
+        } else {
+            false
+        }
+    }
+
+    pub fn idle(&self) -> bool {
+        self.visit.is_none()
+            && self.idle.is_none()
+            && self.reply.is_empty()
+            && self.packed.is_empty()
+            && !self.ready
+    }
+
+    pub fn reused_connection(&self) -> bool {
+        self.reused
+    }
+
+    fn begin(
+        &mut self,
+        kind: Kind,
+        url: Url,
+        ms: u64,
+        utc: Option<u64>,
+        random: Option<u64>,
+        origin: Option<String>,
+    ) -> Result<()> {
+        let stack = self.stack.as_mut().ok_or("Turn on web access first.")?;
+        let time = utc
+            .filter(|t| *t >= 1_704_067_200)
+            .ok_or("Check the hardware clock.")?;
+        let port_bits = random.ok_or("Hardware randomness is unavailable.")?;
+        let candidate = self.idle.take().filter(|idle| {
+            kind != Kind::Document && idle.host == url.host && idle.available(stack, ms)
+        });
+        self.reused = candidate.is_some();
+        let phase = match candidate {
+            Some(idle) => Phase::Reading(idle.channel),
+            None => {
+                stack.cancel();
+                Phase::Resolving
+            }
+        };
+        self.visit = Some(Visit {
+            kind,
+            url,
+            started: ms,
+            time,
+            port_bits,
+            redirects: 0,
+            origin,
+            phase,
+        });
+        Ok(())
+    }
+
+    pub fn request(
+        &mut self,
+        message: &str,
+        ms: u64,
+        utc: Option<u64>,
+        random: Option<u64>,
+        nic: &mut dyn Hardware,
+    ) {
+        self.reply = String::new();
+        self.packed = Vec::new();
+        self.ready = false;
+        if let Err(message) = self.start(message, ms, utc, random, nic) {
+            self.reply = format!("ERROR\t{message}");
+            self.ready = true;
+        }
+    }
+
+    fn start(
+        &mut self,
+        message: &str,
+        ms: u64,
+        utc: Option<u64>,
+        random: Option<u64>,
+        nic: &mut dyn Hardware,
+    ) -> Result<()> {
+        match message {
+            "HELLO" => (),
+            "OFF" => {
+                self.visit = None;
+                self.idle = None;
+                self.stack = None;
+            }
+            "ON" if self.stack.is_none() => {
+                let seed = random.ok_or("Hardware randomness is unavailable.")?;
+                self.stack = Some(Box::new(Stack::new(self.mac, seed, now(ms), nic)));
+            }
+            "ON" => (),
+            _ => {
+                let url = message
+                    .strip_prefix("GET ")
+                    .and_then(Url::parse)
+                    .ok_or("Use a public HTTPS address.")?;
+                self.assets = AssetPolicy::default();
+                return self.begin(Kind::Document, url, ms, utc, random, None);
+            }
+        }
+        self.reply.push_str(self.status());
+        self.ready = true;
+        Ok(())
+    }
+
+    pub fn packet(&mut self, ms: u64, nic: &mut dyn Hardware) -> Option<Packet<'_>> {
+        self.poll(ms, nic)?;
+        Some(Packet {
+            text: &self.reply,
+            assets: Some(&self.assets),
+            packed: &self.packed,
+        })
+    }
+
+    pub fn poll(&mut self, ms: u64, nic: &mut dyn Hardware) -> Option<&str> {
+        if self.ready {
+            self.ready = false;
+            return Some(&self.reply);
+        }
+        if !self.reply.is_empty() {
+            self.reply = String::new();
+            self.packed = Vec::new();
+        }
+        let stack = self.stack.as_mut()?;
+        let link = stack.poll(now(ms), nic);
+        if self
+            .idle
+            .as_ref()
+            .is_some_and(|s| link.is_err() || !s.available(stack, ms))
+        {
+            self.idle = None;
+            stack.cancel();
+        }
+        let visit = self.visit.as_mut()?;
+        let response = link.and_then(|_| visit.poll(stack, ms, &mut self.assets, &mut self.packed));
+        let (reply, complete) = match response {
+            Ok(Some(page)) => (page, true),
+            Ok(None) => return None,
+            Err(reason) => (format!("ERROR\t{reason}"), false),
+        };
+        self.reply = reply;
+        let finished = self.visit.take()?;
+        if complete
+            && clean(stack.socket())
+            && (finished.kind != Kind::Document
+                || matches!(self.reply.split_once('\t'), Some(("HTML" | "PROTECTED", _))))
+        {
+            if let Phase::Reading(mut channel) = finished.phase {
+                if channel.prepare_next() {
+                    self.idle = Some(Idle {
+                        channel,
+                        host: finished.url.host,
+                        since: ms,
+                    });
+                }
+            }
+        }
+        if self.idle.is_none() {
+            stack.cancel();
+        }
+        Some(&self.reply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[derive(Default)]
+    struct Nic(usize);
+    impl Hardware for Nic {
+        fn receive_frame(&mut self, _: &mut [u8; MTU]) -> Option<usize> {
+            None
+        }
+
+        fn send_frame(&mut self, _: &[u8]) -> bool {
+            self.0 += 1;
+            true
+        }
+    }
+
+    #[test]
+    fn reader_copy_is_bounded_and_inert() {
+        let page = reader_copy(
+            "https://example.org/news",
+            "<h1>Title</h1><p>Hello</p><script>hidden</script><a href='/next'>Continue</a>",
+        )
+        .unwrap();
+        assert!(page.contains("H\tTitle\nP\tHello\nL\thttps://example.org/next\tContinue"));
+        assert!(!page.contains("hidden"));
+        assert!(reader_copy("lumen://home", "<p>Wrong origin</p>").is_none());
+        assert!(reader_copy("https://example.org/", &"A".repeat(http::BODY_LIMIT + 1)).is_none());
+    }
+
+    #[test]
+    fn opt_in_silence_timeout_and_disable() {
+        let mut c = Client::new([2, 0, 1, 2, 3, 4]).unwrap();
+        let mut nic = Nic::default();
+        c.request("HELLO", 0, None, None, &mut nic);
+        assert_eq!(c.poll(0, &mut nic), Some(OFF));
+        c.request("GET https://www.iana.org/", 0, None, None, &mut nic);
+        assert!(c.poll(1, &mut nic).unwrap().starts_with("ERROR"));
+        assert_eq!(nic.0, 0);
+        c.request("ON", 2, None, Some(123), &mut nic);
+        assert_eq!(c.poll(2, &mut nic), Some(ON));
+        assert!(c.poll(10, &mut nic).is_none());
+        assert!(nic.0 > 0);
+        c.request(
+            "GET https://www.iana.org/",
+            100,
+            Some(1_800_000_000),
+            Some(123),
+            &mut nic,
+        );
+        assert!(c.poll(25_101, &mut nic).unwrap().contains("timed out"));
+        c.request("OFF", 26_000, None, None, &mut nic);
+        assert_eq!(c.poll(26_000, &mut nic), Some(OFF));
+        let sent = nic.0;
+        assert!(c.poll(80_000, &mut nic).is_none());
+        assert_eq!(nic.0, sent);
+        assert!(Client::new([255; 6]).is_none());
+    }
+}

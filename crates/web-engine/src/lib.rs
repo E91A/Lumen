@@ -1,0 +1,144 @@
+#![cfg_attr(not(test), no_std)]
+#![deny(unsafe_op_in_unsafe_fn)]
+extern crate alloc;
+
+pub mod channel;
+mod layout;
+#[cfg(not(test))]
+mod math;
+mod packed;
+mod pictures;
+mod pool;
+#[cfg(not(test))]
+mod runtime;
+mod stylesheet;
+mod vector;
+
+#[cfg(not(test))]
+#[derive(Default)]
+struct State {
+    images: pictures::Pictures,
+    scene: layout::Stream,
+}
+
+#[cfg(not(test))]
+extern "C" {
+    fn browser_main(seed: usize, epoch_ms: u64, images: *mut core::ffi::c_void) -> !;
+}
+
+#[cfg(not(test))]
+#[panic_handler]
+fn abort(_: &core::panic::PanicInfo<'_>) -> ! {
+    channel::fail(9)
+}
+
+#[cfg(not(test))]
+#[no_mangle]
+pub unsafe extern "C" fn web_start(pool: *mut u8, len: usize, seed: usize, epoch_ms: u64) -> ! {
+    unsafe {
+        runtime::init(pool, len);
+        let mut state = State::default();
+        browser_main(seed, epoch_ms, core::ptr::from_mut(&mut state).cast())
+    }
+}
+
+#[cfg(not(test))]
+#[no_mangle]
+unsafe extern "C" fn web_render(state: *mut State, text: *const u8, len: usize, batch: i32) -> i32 {
+    let bytes = unsafe { core::slice::from_raw_parts(text, len) };
+
+    let state = unsafe { &mut *state };
+    if batch != 0 {
+        return i32::from(state.scene.append(bytes).is_some());
+    }
+    i32::from(
+        state
+            .scene
+            .present(bytes, &state.images, channel::present)
+            .unwrap_or(false),
+    )
+}
+
+#[cfg(not(test))]
+#[no_mangle]
+unsafe extern "C" fn web_decode(
+    state: *mut State,
+    text: *const u8,
+    len: usize,
+    inline_svg: i32,
+) -> u32 {
+    let cache = unsafe { &mut (*state).images };
+    let encoded = unsafe { core::slice::from_raw_parts(text, len) };
+    if inline_svg != 0 {
+        cache.vector(encoded)
+    } else {
+        cache.insert(encoded)
+    }
+    .unwrap_or(0)
+}
+
+#[cfg(not(test))]
+#[no_mangle]
+unsafe extern "C" fn web_css(
+    text: *const u8,
+    len: usize,
+    keys: *const u8,
+    key_len: usize,
+    output: *mut u8,
+) -> usize {
+    let Ok(sheet) = core::str::from_utf8(unsafe { core::slice::from_raw_parts(text, len) }) else {
+        return usize::MAX;
+    };
+    let Ok(keys) = core::str::from_utf8(unsafe { core::slice::from_raw_parts(keys, key_len) })
+    else {
+        return usize::MAX;
+    };
+    let Some(result) = stylesheet::filter(sheet, keys) else {
+        return usize::MAX;
+    };
+    if result.len() > len {
+        return usize::MAX;
+    }
+
+    unsafe {
+        core::ptr::copy_nonoverlapping(result.as_ptr(), output, result.len());
+    }
+    result.len()
+}
+
+#[cfg(not(test))]
+#[no_mangle]
+unsafe extern "C" fn web_packed_css(
+    input: *const u8,
+    len: usize,
+    names: *const u8,
+    name_len: usize,
+    out: *mut u8,
+    cap: usize,
+) -> usize {
+    let bytes = unsafe { core::slice::from_raw_parts(input, len) };
+    let keys = unsafe { core::slice::from_raw_parts(names, name_len) };
+    let Some((header, body)) = bytes
+        .iter()
+        .take(17)
+        .position(|&b| b == b'\n')
+        .map(|at| bytes.split_at(at + 1))
+    else {
+        return usize::MAX;
+    };
+    if !header.starts_with(b"SHEET\t") {
+        return usize::MAX;
+    }
+    let Some(result) = core::str::from_utf8(keys)
+        .ok()
+        .and_then(|keys| packed::filter(body, keys))
+        .filter(|s| s.len() <= cap)
+    else {
+        return usize::MAX;
+    };
+
+    unsafe {
+        core::ptr::copy_nonoverlapping(result.as_ptr(), out, result.len());
+    }
+    result.len()
+}

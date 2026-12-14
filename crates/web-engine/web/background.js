@@ -1,0 +1,109 @@
+    function background(value) {
+        const images = [],
+            positions = [],
+            sizes = [],
+            repeats = [];
+        let ink = 'transparent';
+        for (const layer of splitOutside(value, /,/).slice(0, 8)) {
+            const parts = splitOutside(layer, /\//);
+            let image = 'none',
+                repeat = 'repeat';
+            const position = [],
+                size = [];
+            for (let i = 0; i < parts.length && i < 2; i++) {
+                for (const word of splitOutside(parts[i], /\s/)) {
+                    if (/^url\(/i.test(word)) image = word;
+                    else if (/^(repeat(-[xy])?|no-repeat)$/.test(word)) repeat = word;
+                    else if (color(word, -1) !== -1) ink = word;
+                    else if (
+                        /^(?:auto|cover|contain|top|left|bottom|right|center|[-.0-9]|calc\()/.test(word)
+                    )
+                        (i === 0 ? position : size).push(word);
+                }
+            }
+            images.push(image);
+            positions.push(position.join(' ') || '0% 0%');
+            sizes.push(size.join(' ') || 'auto');
+            repeats.push(repeat);
+        }
+        const props = [
+            ['background-color', ink],
+            ['background-image', images.join(',') || 'none'],
+        ];
+        if (images.some(v => v !== 'none'))
+            props.push(
+                ['background-position', positions.join(',')],
+                ['background-size', sizes.join(',')],
+                ['background-repeat', repeats.join(',')]
+            );
+        return props;
+    }
+
+    function backgroundSource(value, base) {
+        const match = /^url\(\s*(?:"([^"]+)"|'([^']+)'|([^'"\s)]+))\s*\)$/i.exec(value);
+        if (!match) return '';
+        const src = match[1] || match[2] || match[3];
+        if (/^data:/i.test(src)) return src;
+        return attempt(() => new URL(src, base || page.location.href).href) || '';
+    }
+
+    function placementForBackground(style, index) {
+        function layer(name, fallback) {
+            const value = style.raw['background-' + name];
+            if (!value) return fallback;
+            const parts = splitOutside(value, /,/);
+            return parts[index % parts.length] || fallback;
+        }
+
+        const size = layer('size', 'auto');
+        const position = splitOutside(layer('position', '0% 0%'), /\s/);
+        const horizontal = k => k === 'left' || k === 'right';
+        const vertical = k => k === 'top' || k === 'bottom';
+        let [x = '0%', y = 'center'] = position;
+        if (vertical(x) || horizontal(y)) [x, y] = [y, x];
+        const toLength = value => unit(value, style.font);
+
+        function offset(word) {
+            if (word === 'center') return '50%';
+            if (word === 'top' || word === 'left') return 0;
+            if (word === 'bottom' || word === 'right') return '100%';
+            return toLength(word);
+        }
+
+        const output = { position: [offset(x), offset(y)], repeat: layer('repeat', 'repeat') };
+        if (size === 'cover' || size === 'contain') output.fit = size;
+        else output.size = splitOutside(size, /\s/).slice(0, 2).map(toLength);
+        return output;
+    }
+
+    const backdrops = new WeakMap();
+
+    function backgroundImage(element, style, box) {
+        const value = style.raw['background-image'];
+        if (!page.images || !value || !/url\(/i.test(value)) return;
+        const layers = splitOutside(value, /,/);
+        const index = layers.findIndex(v => /^url\(/i.test(v));
+        if (index < 0 || index >= 8) return;
+        const url = backgroundSource(layers[index], style.imageBase);
+        if (!url) return;
+        let item = backdrops.get(element);
+        if (item?.url !== url) {
+            const state = { url, picture: null };
+            backdrops.set(element, state);
+            const result = imageSource(url);
+            if (result instanceof Promise)
+                result.then(p => {
+                    if (p && backdrops.get(element) === state) {
+                        state.picture = p;
+                        dirty();
+                    }
+                });
+            else if (result) state.picture = result;
+            item = state;
+        }
+        const p = item.picture;
+        if (!p) return;
+        box.backdrop = p.id;
+        box.texture = placementForBackground(style, index);
+        box.texture.natural = [p.width, p.height];
+    }

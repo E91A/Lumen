@@ -1,0 +1,38 @@
+[package]
+name = "lumen-web-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Freestanding ring-3 HTML, CSS and JavaScript renderer for Lumen"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+crc32fast = { version = "=1.5.6", default-features = false }
+miniz_oxide = { version = "=0.9.1", default-features = false }
+lumen-page-wire = { path = "../page-wire", features = ["encode"] }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+libm = { version = "=0.2.16", default-features = false }
+rlsf = { version = "=0.2.3", default-features = false }
+base64 = { version = "=0.22.1", default-features = false, features = ["alloc"] }
+zune-core = { version = "=0.5.4", default-features = false }
+zune-jpeg = { version = "=0.5.15", default-features = false }
+zune-png = { version = "=0.5.2", default-features = false }
+roxmltree = { version = "=0.21.3", default-features = false }
+svgtypes = { version = "=0.16.2", default-features = false, features = ["libm"] }
+tiny-skia = { version = "=0.12.0", default-features = false, features = ["no-std-float"] }
+taffy = { version = "=0.16.1", default-features = false, features = [
+    "alloc", "taffy_tree", "flexbox", "grid", "block_layout", "content_size",
+] }
+
+[dev-dependencies]
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = "thin"
+overflow-checks = true
+strip = "symbols"

@@ -1,0 +1,11 @@
+Press Ctrl + Space and start typing to find an app or a note. Press Ctrl + E to open Files. Select an item and press Space for a preview, or double-click to open it.
+
+In Programs, open greet.exe and enter your name. Try stopwatch.exe for a window with buttons. In Files, press Ctrl + D to browse an attached drive. Review the name and source before you run anything. Only open programs you trust.
+
+Press Ctrl + N to write a note. Type a title, press Enter, then start writing. With an installed profile, your passphrase protects notes, preferences and saved programs. A live session forgets changes at shutdown.
+
+Press Ctrl + B for Browser. Try the unit converter offline. External pages start with scripts off. Enable web only when you need a network connection.
+
+Open Devices to change resolution, test your speakers or allow short sounds from Windows apps. Press Ctrl + Shift + Esc to see memory use and stop a program.
+
+See Keyboard shortcuts in Notes for more ways to get around.

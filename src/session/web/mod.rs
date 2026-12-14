@@ -1,0 +1,388 @@
+mod inbox;
+mod network;
+mod source;
+mod worker;
+
+use crate::{
+    arch::{paging::KernelMap, timer},
+    hal::{arena::Arena, network::Network},
+    log,
+};
+use inbox::Inbox;
+use lumen::{
+    compat::pe,
+    desktop::{Desktop, PageInput, PageSource, Viewport},
+    text,
+};
+use lumen_page_wire::{Frame, MAX_FRAME};
+use worker::{Trap, Worker};
+
+const HOME: &str = include_str!("../../../assets/pages/home.html");
+const CONVERT: &str = include_str!("../../../assets/pages/convert.html");
+
+#[derive(Debug)]
+enum Failure {
+    Memory,
+    Random,
+    Expired,
+    Image(pe::Error),
+    Protocol,
+    Engine(u64),
+    Fault(u64),
+}
+
+impl Failure {
+    fn message(&self) -> &'static str {
+        match self {
+            Self::Memory => "Not enough memory for this page. Close an app and try again.",
+            Self::Random => "The browser needs hardware randomness.",
+            Self::Expired => "A script stopped responding. The page has been closed.",
+            Self::Image(reason) => {
+                log!("WEB image={}", reason);
+                "The browser engine could not start."
+            }
+            Self::Engine(reason) => {
+                log!("WEB engine stopped code={}", reason);
+                "The page could not be displayed within this browser’s limits."
+            }
+            Self::Protocol => "The page sent an invalid display or service request.",
+            Self::Fault(vector) => {
+                log!("WEB renderer fault={}", vector);
+                "The page stopped unexpectedly. Other applications can continue."
+            }
+        }
+    }
+}
+
+pub(super) struct BrowserService {
+    worker: Worker,
+    view: Option<Viewport>,
+    inbox: Inbox,
+    source: source::Source,
+    timer: Option<u64>,
+    backing: Option<&'static mut [u8]>,
+    length: usize,
+    frames: u64,
+    ticket: Option<u32>,
+    requests: u8,
+    attempts: u8,
+    navigating: bool,
+    activation: bool,
+}
+
+impl BrowserService {
+    pub fn new(arena: &mut Arena) -> Self {
+        Self {
+            worker: Worker::new(arena),
+            view: None,
+            inbox: Inbox::default(),
+            source: source::Source::default(),
+            timer: None,
+            backing: None,
+            length: 0,
+            frames: 0,
+            ticket: None,
+            requests: 0,
+            attempts: 0,
+            navigating: false,
+            activation: false,
+        }
+    }
+
+    pub fn backing_kib(&self) -> usize {
+        let frame = self.backing.as_deref().map_or(0, <[u8]>::len);
+        (self.worker.backing_bytes() + frame + self.inbox.capacity() + self.source.capacity())
+            / 1024
+    }
+
+    pub fn ready(&self) -> bool {
+        self.worker.ready()
+    }
+
+    pub fn display(&self) -> &[u8] {
+        self.backing.as_deref().map_or(&[], |b| &b[..self.length])
+    }
+
+    pub fn close(&mut self, arena: &mut Arena) {
+        let existed = self.view.take().is_some();
+        self.worker.stop(arena);
+        self.inbox.clear(arena);
+        self.source.clear(arena);
+        if let Some(backing) = self.backing.take() {
+            arena.release(backing);
+        }
+        self.length = 0;
+        self.frames = 0;
+        self.timer = None;
+        self.ticket = None;
+        self.requests = 0;
+        self.attempts = 0;
+        self.activation = false;
+        if existed {
+            log!("WEB closed pool_kib={}", arena.allocated() / 1024);
+        }
+    }
+
+    pub fn open_local(
+        &mut self,
+        desktop: &mut Desktop,
+        link: &mut Option<Network>,
+        arena: &mut Arena,
+        source: &str,
+    ) {
+        if let Some(net) = link.as_mut() {
+            net.cancel();
+        }
+        self.navigating = false;
+        self.close(arena);
+        desktop.web_file();
+        if let Err(failure) = self.source.freeze(
+            arena,
+            "lumen://file",
+            source::Document {
+                html: source,
+                policy: None,
+                assets: None,
+            },
+        ) {
+            desktop.web_failure(failure.message());
+        }
+    }
+
+    fn start(
+        &mut self,
+        view: Viewport,
+        url: &str,
+        body: Option<source::Document<'_>>,
+        arena: &mut Arena,
+        kernel: &KernelMap,
+    ) -> Result<(), Failure> {
+        let snapshot = if body.is_none()
+            && matches!(
+                view.source,
+                PageSource::File { .. } | PageSource::Remote { .. } | PageSource::Passive { .. }
+            ) {
+            core::mem::take(&mut self.source)
+        } else {
+            source::Source::default()
+        };
+        self.close(arena);
+        self.source = snapshot;
+        self.view = Some(view);
+        if let Some(doc) = body {
+            self.source.freeze(arena, url, doc)?;
+        }
+        self.source.begin(view, url)?;
+
+        self.worker.load(arena, kernel)?;
+        log!(
+            "WEB start isolated=true pool_kib={}",
+            arena.allocated() / 1024
+        );
+        Ok(())
+    }
+
+    fn wake(
+        &mut self,
+        desktop: &mut Desktop,
+        view: Viewport,
+        arena: &mut Arena,
+    ) -> Result<(), Failure> {
+        if self.source.pending() {
+            self.source.deliver(view, &mut self.worker, arena)?;
+        } else if let Some(message) = self.inbox.bytes() {
+            if self.worker.deliver(message)? {
+                self.inbox.clear(arena);
+            }
+        } else if self.view.is_some_and(|v| {
+            v.width != view.width || v.height != view.height || v.dark != view.dark
+        }) {
+            self.view = Some(view);
+            let line = text!(
+                64,
+                "RESIZE\t{}\t{}\t{}",
+                view.width,
+                view.height,
+                u8::from(view.dark)
+            );
+            self.worker.deliver(line.as_str().as_bytes())?;
+        } else if let Some(event) = desktop.web_input() {
+            self.activation = view.visible
+                && matches!(
+                    event,
+                    PageInput::Key(lumen::input::Stroke {
+                        key: lumen::input::Key::Enter,
+                        ..
+                    }) | PageInput::Click(..)
+                );
+            self.worker
+                .deliver(inbox::encode(event).as_str().as_bytes())?;
+        } else if view.visible && self.timer.is_some_and(|tick| timer::ticks() >= tick) {
+            self.timer = None;
+            self.worker.deliver(b"TIMER")?;
+        }
+        Ok(())
+    }
+
+    fn pump(
+        &mut self,
+        desktop: &mut Desktop,
+        view: Viewport,
+        arena: &mut Arena,
+        kernel: &KernelMap,
+        link: &mut Option<Network>,
+    ) -> Result<(), Failure> {
+        if self.view.is_none_or(|v| v.revision != view.revision) {
+            self.start(view, desktop.web_address(), None, arena, kernel)?;
+        }
+        let start = timer::ticks();
+        for _ in 0..32 {
+            if self.worker.waiting() {
+                self.wake(desktop, view, arena)?;
+            }
+            if !self.ready() {
+                break;
+            }
+            match self.worker.run(kernel, arena)? {
+                Trap::Yield => break,
+                Trap::Receive => self.activation = false,
+                Trap::Present(address, length) => {
+                    self.activation = false;
+                    let bytes = self.worker.read(address, length, MAX_FRAME)?;
+                    let frame = Frame::parse(bytes).ok_or(Failure::Protocol)?;
+                    if self.backing.as_ref().is_none_or(|old| old.len() < length) {
+                        let size = length.next_multiple_of(crate::hal::arena::PAGE);
+                        let fresh = arena.scratch(size).ok_or(Failure::Memory)?;
+                        if let Some(old) = self.backing.replace(fresh) {
+                            let new = self.backing.as_deref_mut().ok_or(Failure::Memory)?;
+                            new[..self.length].copy_from_slice(&old[..self.length]);
+                            arena.release(old);
+                        }
+                    }
+                    let dst = self.backing.as_deref_mut().ok_or(Failure::Memory)?;
+                    if self.length != length || dst[..length] != *bytes {
+                        desktop.web_frame(frame, Frame::parse(&dst[..self.length]));
+                        dst[..length].copy_from_slice(bytes);
+                        self.length = length;
+                        self.frames += 1;
+                        if self.frames == 1
+                            || cfg!(any(feature = "diagnostics", feature = "trace-apps"))
+                        {
+                            log!(
+                                "WEB frame={} bytes={} size={}x{} editing={} worker_kib={}",
+                                self.frames,
+                                length,
+                                frame.width,
+                                frame.height,
+                                frame.editing,
+                                self.worker.backing_bytes() / 1024
+                            );
+                        }
+                    }
+                    self.worker.reply(1);
+                }
+                Trap::Clock => self.worker.reply(timer::ticks() * 1000 / timer::HZ),
+                Trap::Wake(ms) => {
+                    self.timer = (ms != 0).then(|| {
+                        timer::ticks() + (ms.clamp(33, 3600000) * timer::HZ).div_ceil(1000)
+                    });
+                    self.worker.reply(0);
+                }
+                Trap::Request(addr, len, ticket) => {
+                    let message = core::str::from_utf8(self.worker.read(addr, len, 512)?)
+                        .map_err(|_| Failure::Protocol)?;
+                    if ticket == 0 && message.starts_with("REPORT ") {
+                        if cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
+                            network::diagnostic(message);
+                        }
+                        self.worker.reply(1);
+                        continue;
+                    }
+
+                    if ticket == 0 && core::mem::take(&mut self.activation) {
+                        let handled = match view.source {
+                            PageSource::Home => message
+                                .strip_prefix("QUERY ")
+                                .is_some_and(|q| desktop.web_home_submit(q)),
+                            PageSource::Remote { .. } if self.source.policy.is_none() => message
+                                .strip_prefix("FORM ")
+                                .is_some_and(|s| desktop.web_site_submit(s)),
+                            _ => false,
+                        };
+                        self.worker.reply(u64::from(handled));
+                        if handled {
+                            break;
+                        }
+                        continue;
+                    }
+                    let accepted = if let (
+                        Some(net),
+                        PageSource::Remote { .. } | PageSource::Passive { .. },
+                    ) = (link.as_mut(), view.source)
+                    {
+                        let scripts = matches!(view.source, PageSource::Remote { scripts: true });
+                        self.attempts = self.attempts.saturating_add(1);
+                        let permitted =
+                            if message.starts_with("XCSS ") || message.starts_with("XSCRIPT ") {
+                                view.external
+                                    && self.source.policy.is_some()
+                                    && (scripts || message.starts_with("XCSS "))
+                            } else {
+                                self.source
+                                    .policy
+                                    .is_none_or(|policy| policy.permits(message, scripts))
+                            };
+                        permitted
+                            && self.ticket.is_none()
+                            && self.requests < 16
+                            && self.attempts <= 48
+                            && ticket != 0
+                            && self.inbox.bytes().is_none()
+                            && net.resource(
+                                self.source.page(scripts, view.external),
+                                message,
+                                arena,
+                            )
+                    } else {
+                        false
+                    };
+                    if accepted {
+                        self.ticket = Some(ticket);
+                        self.requests += 1;
+                    }
+                    self.worker.reply(u64::from(accepted));
+                }
+            }
+            if timer::ticks() != start {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn step(
+        &mut self,
+        desktop: &mut Desktop,
+        arena: &mut Arena,
+        kernel: &KernelMap,
+        link: &mut Option<Network>,
+    ) {
+        let Some(viewport) = desktop.web_viewport() else {
+            if self.view.is_some() {
+                self.close(arena);
+            }
+            return;
+        };
+        if let Err(reason) = self.pump(desktop, viewport, arena, kernel, link) {
+            if let Some(net) = link.as_mut() {
+                net.cancel();
+            }
+            log!(
+                "WEB page stopped worker_kib={}",
+                self.worker.backing_bytes() / 1024
+            );
+            self.close(arena);
+            desktop.web_failure(reason.message());
+        }
+    }
+}

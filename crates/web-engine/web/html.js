@@ -1,0 +1,272 @@
+    const entities = {
+        amp: '&',
+        lt: '<',
+        gt: '>',
+        quot: '"',
+        apos: "'",
+        nbsp: '\u00a0',
+        hellip: '…',
+        copy: '©',
+        reg: '®',
+        trade: '™',
+        middot: '·',
+        mdash: '—',
+        ndash: '–',
+        rsquo: '’',
+        lsquo: '‘',
+        rdquo: '”',
+        ldquo: '“',
+        rarr: '→',
+        larr: '←',
+        times: '×',
+        eacute: 'é',
+        agrave: 'à',
+        bull: '•',
+    };
+
+    function unescapeHTML(s) {
+        if (!s.includes('&')) return s;
+        return s.replace(/&(#x[a-f0-9]+|#\d+|[a-z]\w+);/gi, (all, key) => {
+            if (key[0] !== '#') return entities[key] ?? all;
+            const n = key[1].toLowerCase() === 'x' ? parseInt(key.slice(2), 16) : Number(key.slice(1));
+            return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff)
+                ? String.fromCodePoint(n)
+                : '�';
+        });
+    }
+
+    const voidTags = new Set(
+        'area base br col embed hr img input link meta param source track wbr'.split(' ')
+    );
+    const headTags = new Set([
+        'title',
+        'base',
+        'style',
+        'script',
+        'link',
+        'meta',
+        'template',
+        'noscript',
+    ]);
+    const rawTags = new Set('script style title textarea noscript'.split(' '));
+    const escapeHTML = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    function serialize(n) {
+        if (n.nodeType === 3) return escapeHTML(n.data);
+        if (n.nodeType === 8) return '<!--' + n.data + '-->';
+        const attrs = Object.entries(n._attributes)
+            .map(([k, v]) => ' ' + k + '="' + escapeHTML(v).replace(/"/g, '&quot;') + '"')
+            .join('');
+        const start = '<' + n.localName + attrs + '>';
+        return voidTags.has(n.localName) ? start : start + n.innerHTML + '</' + n.localName + '>';
+    }
+
+    function tagEnd(source, i) {
+        let q = '';
+        for (; i < source.length; i++) {
+            const c = source[i];
+            if (q) {
+                if (q === c) q = '';
+            } else if (c === '"' || c === "'") q = c;
+            else if (c === '>') return i;
+        }
+        return -1;
+    }
+
+    function readAttributes(el, raw) {
+        if (!raw) return;
+        const attr = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g;
+        let match,
+            count = 0,
+            invalid = false;
+        while ((match = attr.exec(raw)) && count++ < 64) {
+            const key = match[1].toLowerCase();
+            const value = unescapeHTML(match[2] ?? match[3] ?? match[4] ?? '');
+            const limit =
+                (['img', 'script'].includes(el.localName) && key === 'src') ||
+                (el.localName === 'link' && key === 'href')
+                    ? 163900
+                    : 8192;
+            if (key.length > 96 || value.length > limit || el._attributes[key] !== undefined) {
+                invalid = true;
+                continue;
+            }
+            if (key === 'style' && page.inlineStyle) el.setAttribute(key, value);
+            else el._attributes[key] = value;
+        }
+        if (nonce) authorizeNonce(el, raw, invalid || count > 64);
+    }
+
+    function vectorEnd(source, pos) {
+        let depth = 1;
+        while (pos < source.length) {
+            const begin = source.indexOf('<', pos);
+            if (begin < 0) break;
+            const skip = source.startsWith('<!--', begin)
+                ? '-->'
+                : source.startsWith('<![CDATA[', begin)
+                  ? ']]>'
+                  : '';
+            if (skip) {
+                const end = source.indexOf(skip, begin + 4);
+                if (end < 0) break;
+                pos = end + skip.length;
+                continue;
+            }
+            const end = tagEnd(source, begin + 1);
+            if (end < 0) break;
+            const tag = source.slice(begin + 1, end).trim();
+            pos = end + 1;
+            if (/^\/svg\s*$/i.test(tag) && !--depth) return pos;
+            if (/^svg(?:\s|$)/i.test(tag) && !tag.endsWith('/')) depth++;
+        }
+        return source.length;
+    }
+
+    function parseHTML(source, root, fragment = false) {
+        const stack = [fragment ? root : document.head];
+        const tags = [];
+        let here = stack[0];
+
+        function beginBody() {
+            stack.length = 1;
+            here = stack[0] = document.body;
+        }
+
+        let i = 0;
+
+        function append(parent, child) {
+            child.parentNode = parent;
+            parent.childNodes.push(child);
+        }
+
+        function text(s) {
+            if (!s.length) return;
+            if (!fragment && here === document.head && !/^\s+$/.test(s)) beginBody();
+            if (
+                !fragment &&
+                !page.scripts &&
+                /^\s+$/.test(s) &&
+                ['head', 'html', 'ul', 'ol', 'select', 'thead', 'tbody', 'tr', 'table'].includes(
+                    here.localName
+                )
+            )
+                return;
+            if (
+                page.scripts ||
+                !/^\s+$/.test(s) ||
+                ['pre', 'code', 'textarea'].includes(here.localName)
+            )
+                append(here, new Text(unescapeHTML(s)));
+            else append(here, new Text(' '));
+        }
+
+        while (i < source.length && lastId < LIMIT.nodes - 8) {
+            if (source[i] !== '<') {
+                const j = source.indexOf('<', i);
+                text(source.slice(i, j < 0 ? undefined : j));
+                if (j < 0) break;
+                i = j;
+                continue;
+            }
+            if (source.startsWith('<!--', i)) {
+                const end = source.indexOf('-->', i + 4);
+                if (end < 0) break;
+                i = end + 3;
+                continue;
+            }
+            if (!/[a-z/!?]/i.test(source[i + 1] || '')) {
+                text('<');
+                i++;
+                continue;
+            }
+            const end = tagEnd(source, i + 1);
+            if (end < 0) {
+                text(source.slice(i));
+                break;
+            }
+            const open = i;
+            const raw = source.slice(i + 1, end);
+            i = end + 1;
+            const start = /^(\/?)([a-z][\w:-]*)/i.exec(raw);
+            if (!start) continue;
+            const tag = start[2].toLowerCase();
+            if (start[1]) {
+                if (!fragment && tag === 'head') {
+                    beginBody();
+                    continue;
+                }
+                for (let n = stack.length - 1; n > 0; n--) {
+                    if (stack[n].localName === tag) {
+                        stack.length = n;
+                        here = stack.at(-1);
+                        break;
+                    }
+                }
+                continue;
+            }
+            if (!fragment && ['html', 'head', 'body'].includes(tag)) {
+                const el = tag === 'html' ? document.documentElement : document[tag];
+                readAttributes(el, raw.slice(start[0].length));
+                if (tag !== 'html') {
+                    stack.length = 1;
+                    here = stack[0] = el;
+                }
+                continue;
+            }
+            if (!fragment && here === document.head && !headTags.has(tag)) beginBody();
+            if (
+                stack.length > 1 &&
+                ((here.localName === tag && ['li', 'p', 'option'].includes(tag)) ||
+                    (here.localName === 'p' &&
+                        ['div', 'p', 'section', 'ul', 'ol', 'h1', 'h2', 'h3'].includes(tag)))
+            ) {
+                stack.pop();
+                here = stack.at(-1);
+            }
+            const e = makeElement(tag);
+            if (tag === 'script' && (fragment || stack.some(n => n.localName === 'template')))
+                handledScripts.add(e);
+            readAttributes(e, raw.slice(start[0].length));
+            append(here, e);
+            if (tag === 'svg') {
+                if (!raw.trimEnd().endsWith('/')) i = vectorEnd(source, i);
+                if (i - open <= 122880) vectorSources.set(e, source.slice(open, i));
+                continue;
+            }
+            tags.push(e);
+            if (rawTags.has(tag) && (tag !== 'noscript' || page.scripts)) {
+                const close = new RegExp('</' + tag + '\\s*>', 'ig');
+                close.lastIndex = i;
+                const endTag = close.exec(source);
+                if (
+                    tag === 'script' &&
+                    !fragment &&
+                    !page.local &&
+                    e.type.toLowerCase().includes('json')
+                ) {
+                    structuredData(e, source.slice(i, endTag ? endTag.index : undefined));
+                }
+                if (tag !== 'script' || page.scripts) {
+                    const content = source.slice(i, endTag ? endTag.index : undefined);
+                    append(
+                        e,
+                        new Text(['title', 'textarea'].includes(tag) ? unescapeHTML(content) : content)
+                    );
+                }
+                i = endTag ? close.lastIndex : source.length;
+            } else if (!voidTags.has(tag) && !raw.endsWith('/') && stack.length < LIMIT.depth) {
+                stack.push(e);
+                here = e;
+            }
+        }
+
+        for (const el of tags)
+            if (el.localName === 'template') {
+                el.content.childNodes = el.childNodes;
+                el.childNodes = [];
+                for (const child of el.content.childNodes) child.parentNode = el.content;
+            }
+        dirty();
+        return tags;
+    }

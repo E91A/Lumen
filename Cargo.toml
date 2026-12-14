@@ -1,0 +1,57 @@
+[package]
+name = "lumen"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Lumen x86-64 kernel, desktop and Windows application compatibility"
+
+[dependencies]
+lumen-page-wire = { path = "crates/page-wire" }
+hkdf = { version = "=0.13.0", default-features = false }
+sha2_kdf = { package = "sha2", version = "=0.11.3", default-features = false }
+getrandom = { version = "=0.4.4", default-features = false, optional = true }
+lumen-internet = { path = "crates/internet", optional = true }
+argon2 = { version = "=0.5.3", default-features = false, features = ["zeroize"] }
+chacha20poly1305 = { version = "=0.10.1", default-features = false }
+zeroize = { version = "1.8.2", default-features = false }
+sha2 = { version = "=0.10.9", default-features = false, features = ["force-soft"] }
+
+[dev-dependencies]
+lumen-page-wire = { path = "crates/page-wire", features = ["encode"] }
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "lumen"
+path = "src/main.rs"
+test = false
+bench = false
+required-features = ["kernel"]
+
+[[bin]]
+name = "lumen-media"
+path = "tools/media.rs"
+test = false
+bench = false
+required-features = ["media"]
+
+[features]
+media = []
+kernel = ["dep:lumen-internet","dep:getrandom"]
+diagnostics = ["kernel"]
+trace-apps = ["kernel"]
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = 3
+overflow-checks = true
+strip = "symbols"
+
+[profile.iterate]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+opt-level = 2

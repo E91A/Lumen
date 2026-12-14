@@ -1,0 +1,15 @@
+/target/
+/out/
+/.tools/
+/.cache/
+__pycache__/
+*.pdb
+*.obj
+/tools/ntfs/bin/
+/tools/ntfs/obj/
+/crates/internet/target/
+/tools/art/target/
+/crates/web-engine/target/
+
+/crates/page-wire/target/
+/assets/generated/

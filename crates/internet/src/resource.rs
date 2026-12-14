@@ -1,0 +1,200 @@
+use crate::{address::Url, document, http::Media, Result};
+use alloc::{format, string::String, vec::Vec};
+use base64::{engine::general_purpose::STANDARD, Engine};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    Document,
+    Style,
+    Script,
+    Fetch,
+    Picture,
+}
+
+impl Kind {
+    pub fn resource(document: &str, message: &str, scripts: bool) -> Option<(Self, Url)> {
+        if message.len() > 512 {
+            return None;
+        }
+        let (op, value) = message.split_once(' ')?;
+        let kind = match op {
+            "CSS" => Self::Style,
+            "IMAGE" => Self::Picture,
+            "SCRIPT" if scripts => Self::Script,
+            "FETCH" if scripts => Self::Fetch,
+            _ => return None,
+        };
+        let page = Url::parse(document)?;
+        let url = Url::parse(value)?;
+        kind.allows(&page, &url).then_some((kind, url))
+    }
+
+    pub fn allows(self, current: &Url, next: &Url) -> bool {
+        self == Self::Document || current.host == next.host
+    }
+
+    pub fn render(self, url: &Url, data: Vec<u8>, mime: Media) -> Result<String> {
+        const LIMIT: usize = 160 * 1024;
+        let failure = "The reply does not match the requested resource.";
+        match self {
+            Self::Picture => {
+                if data.len() > 120 * 1024
+                    || !matches!(mime, Media::Png | Media::Jpeg | Media::Svg)
+                    || !(mime == Media::Png && data.starts_with(b"\x89PNG\r\n\x1a\n")
+                        || mime == Media::Jpeg && data.starts_with(b"\xff\xd8\xff")
+                        || mime == Media::Svg
+                            && core::str::from_utf8(&data).is_ok_and(|s| {
+                                s.trim_start_matches('\u{feff}')
+                                    .trim_start()
+                                    .starts_with('<')
+                            }))
+                {
+                    return Err(failure);
+                }
+                let mut out = String::with_capacity(11 + data.len().div_ceil(3) * 4);
+                out.push_str("RESOURCE\t1\n");
+                STANDARD.encode_string(data, &mut out);
+                Ok(out)
+            }
+            Self::Document => {
+                if !matches!(
+                    mime,
+                    Media::Html | Media::Protected(_) | Media::Plain | Media::Restricted
+                ) {
+                    return Err(failure);
+                }
+                let text = core::str::from_utf8(&data);
+
+                if !document::is_search(url)
+                    && matches!(mime, Media::Html | Media::Protected(_))
+                    && data.len() <= crate::http::BODY_LIMIT
+                    && !data.contains(&0)
+                    && !data.is_empty()
+                {
+                    if let Ok(html) = text {
+                        if !html
+                            .as_bytes()
+                            .windows(23)
+                            .any(|w| w.eq_ignore_ascii_case(b"content-security-policy"))
+                        {
+                            return Ok(match mime {
+                                Media::Protected(p) => format!(
+                                    "PROTECTED\t{}\n{}\t{}\n{html}",
+                                    url.full(),
+                                    p.flags(),
+                                    p.nonce()
+                                ),
+                                _ => format!("HTML\t{}\n{html}", url.full()),
+                            });
+                        }
+                    }
+                }
+                Ok(document::render(url, &data, mime != Media::Plain))
+            }
+            Self::Style if mime != Media::Css => Err(failure),
+            Self::Script if mime != Media::Script => Err(failure),
+            Self::Fetch if !matches!(mime, Media::Plain | Media::Json) => Err(failure),
+            _ => {
+                if data.len() > LIMIT || data.contains(&0) {
+                    return Err(failure);
+                }
+                let text = core::str::from_utf8(&data).map_err(|_| failure)?;
+                Ok(format!("RESOURCE\t1\n{text}"))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    const BASE: &str = "https://Example.org/photos";
+
+    #[test]
+    fn requests_and_redirects_preserve_origin() {
+        let current = Url::parse(BASE).unwrap();
+        let cdn = Url::parse("https://cdn.example.org/file").unwrap();
+        assert!(Kind::resource(BASE, "CSS https://example.org/a.css", false).is_some());
+        assert!(Kind::resource(BASE, "SCRIPT https://example.org/a.js", true).is_some());
+        assert!(Kind::resource(BASE, "IMAGE https://example.org/a.png", false).is_some());
+        assert!(Kind::resource(BASE, "IMAGE https://cdn.example.org/a.png", true).is_none());
+        assert!(!Kind::Picture.allows(&current, &cdn));
+        assert!(Kind::resource(BASE, "FETCH https://example.org:443/a", true).is_some());
+        for command in [
+            "FETCH https://example.org/a",
+            "SCRIPT https://example.org/a.js",
+            "CSS http://example.org/a",
+            "CSS https://cdn.example.org/a",
+            "CSS https://example.org.evil.org/a",
+            "CSS https://example.org:444/a",
+            "CSS https://127.0.0.1/",
+            "CSS https://example.org/\\a",
+            "GET https://example.org/",
+            "ON",
+            "OFF",
+        ] {
+            assert!(Kind::resource(BASE, command, false).is_none());
+        }
+        assert!(!Kind::Script.allows(&current, &cdn));
+        assert!(Kind::Document.allows(&current, &cdn));
+    }
+
+    #[test]
+    fn content_type_and_policy_are_enforced_before_script_execution() {
+        let url = Url::parse(BASE).unwrap();
+        let run = |kind: Kind, mime, body: &[u8]| kind.render(&url, body.to_vec(), mime);
+        assert!(run(Kind::Script, Media::Plain, b"doSomething()").is_err());
+        assert!(run(Kind::Picture, Media::Svg, b"<svg/>").is_ok());
+        assert!(run(Kind::Picture, Media::Svg, b"\xff\xd8\xff").is_err());
+        assert!(run(Kind::Picture, Media::Plain, b"abc").is_err());
+        assert!(run(Kind::Picture, Media::Png, b"<svg>").is_err());
+        assert!(run(Kind::Picture, Media::Jpeg, b"\x89PNG\r\n\x1a\n").is_err());
+        assert_eq!(
+            run(Kind::Picture, Media::Jpeg, b"\xff\xd8\xff").unwrap(),
+            "RESOURCE\t1\n/9j/"
+        );
+        assert!(run(Kind::Picture, Media::Png, &vec![0; 120 * 1024 + 1]).is_err());
+        assert!(run(Kind::Style, Media::Html, b"html{}").is_err());
+        assert!(run(Kind::Fetch, Media::Json, b"{}")
+            .unwrap()
+            .starts_with("RESOURCE\t1"));
+        assert!(run(Kind::Document, Media::Html, b"<p>Hi")
+            .unwrap()
+            .starts_with("HTML\t"));
+        let p = crate::Protection::compile("example.org", "default-src 'self'").unwrap();
+        assert_eq!(
+            run(Kind::Document, Media::Protected(p), b"<p>Hi").unwrap(),
+            "PROTECTED\thttps://example.org/photos\n9\t\n<p>Hi"
+        );
+        assert!(run(
+            Kind::Document,
+            Media::Html,
+            &vec![b'a'; crate::http::BODY_LIMIT]
+        )
+        .unwrap()
+        .starts_with("HTML\t"));
+        assert!(run(
+            Kind::Document,
+            Media::Html,
+            &vec![b'a'; crate::http::BODY_LIMIT + 1]
+        )
+        .unwrap()
+        .starts_with("PAGE\t"));
+        assert!(run(
+            Kind::Document,
+            Media::Html,
+            b"<meta http-equiv='Content-Security-Policy'><p>OK"
+        )
+        .unwrap()
+        .starts_with("PAGE\t"));
+        assert!(run(
+            Kind::Document,
+            Media::Restricted,
+            b"<script>bad()</script><p>OK"
+        )
+        .unwrap()
+        .starts_with("PAGE\t"));
+        assert!(run(Kind::Script, Media::Script, &vec![b'a'; 160 * 1024 + 1]).is_err());
+    }
+}

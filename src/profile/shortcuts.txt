@@ -1,0 +1,25 @@
+Ctrl + Space     Find apps and files
+Ctrl + E         Open Files
+Ctrl + D         In Files, browse drives
+Ctrl + F         Search this category in Files
+Space            Preview the selected file
+Ctrl + B         Open Browser
+Ctrl + L         Select the web address in Browser
+Alt + Left/Right Go back or forward in Browser
+Ctrl + T         Open Terminal
+Ctrl + Shift + Esc  Open Activity
+Ctrl + N         Create a note
+Ctrl + S         Save your notes and preferences
+Ctrl + G         Open Games
+Ctrl + Alt + L   Lock an installed profile
+Ctrl + D         Outside Files, show or restore desktop
+Alt + Tab        Switch windows
+Alt + F4         Close the active window
+Ctrl + 1 / 2 / 3 Switch workspace
+Ctrl + arrows    Tile, maximize or minimize
+Esc              Dismiss a menu or dialog
+
+In Terminal, type help for commands or mem for memory usage. Type dir . to list the drive folder open in Files.
+
+Press F2 in Setup or at sign-in to change keyboard layout.
+In QEMU, press Ctrl + Alt + G to release the mouse.
