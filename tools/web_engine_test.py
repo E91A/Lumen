@@ -111,6 +111,18 @@ MUTATION = r"""<!doctype html><meta charset="UTF-8"><title>Browser API test</tit
 <script src="data:application/x-javascript; charset=utf-8;base64,d2luZG93LmNvZGVkPXRydWU="></script>
 <script>
 const statusNode=document.getElementById('state');
+const payload='class A { name() { return "東京"; } }'+ ' '.repeat(19000)
+    +'globalThis.reflected=()=>[A,A.prototype.name,()=>5];';
+(0,eval)(payload);
+const [refClass,method,short]=reflected();
+if (String(refClass)!=='class A { name() { return "東京"; } }' ||
+    String(method)!=='name() { return "東京"; }' || String(short)!=='()=>5' ||
+    new refClass().name()!=='東京') throw new Error('shared script text');
+let failures=0;
+for (let i=0;i<8;i++) {
+    try { (0,eval)(payload+'{'); } catch (e) { if(e instanceof SyntaxError) failures++; }
+}
+if(failures!==8 || String(short)!=='()=>5') throw new Error('parse failure cleanup');
 const old=document.scripts;
 const count=old.length;
 let ready=false;
@@ -354,7 +366,7 @@ def local(g, p):
     p.click(895, 649)
     pixel(g, "web-dynamic-on", (291, 260), (32, 135, 96))
     print(
-        "PASS  MutationObserver, live script list, inert fragments, CSSOM, inline resources and UTF-8",
+        "PASS  MutationObserver, live script list, source reflection, inert fragments, CSSOM, inline resources and UTF-8",
         flush=True,
     )
     mark = len(g.log())

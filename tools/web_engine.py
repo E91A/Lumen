@@ -10,6 +10,7 @@ import zipfile
 from paths import OUT, ROOT, TOOLS
 from compiler import path_flags, check_paths
 from samples import WindowsTools
+from script_text import share_sources
 
 ENGINE = ROOT / "crates/web-engine"
 BUILD = ROOT / "target/page"
@@ -173,7 +174,7 @@ def build(*, fetch=False):
                 option = b"#define CONFIG_ATOMICS\n"
                 if body.count(option) != 1:
                     raise ValueError("Check QuickJS atomic support after an engine update")
-                body = body.replace(option, b"\n")
+                body = share_sources(body.replace(option, b"\n"))
             (work / name).write_bytes(body)
         compiler = [
             toolchain / "cl.exe",
