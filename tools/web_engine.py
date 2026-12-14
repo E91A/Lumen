@@ -143,6 +143,19 @@ def compile_bootstrap(work, sdk, compiler, script):
     )
     (work / "bootstrap.h").write_text(header + "\n};\n", encoding="ascii")
 
+def interpreter_compiler(sdk, compiler):
+    llvm = sdk.msvc.parent.parent / "Llvm"
+    for path in (llvm / "x64/bin/clang-cl.exe", llvm / "bin/clang-cl.exe"):
+        if path.is_file():
+            return [
+                path,
+                "--target=x86_64-pc-windows-msvc",
+                "/clang:-ffreestanding",
+                *[flag for flag in compiler[1:] if flag != "/experimental:c11atomics"],
+                "/O2",
+            ]
+    return [*compiler, "/O2", "/wd4098"]
+
 def build(*, fetch=False):
     source = sources(fetch)
     OUT.mkdir(exist_ok=True)
@@ -196,7 +209,9 @@ def build(*, fetch=False):
             f"/I{sdk.msvc / 'include'}",
             *[f"/I{includes / p}" for p in ("ucrt", "shared", "um")],
         ]
-        subprocess.run(compiler + ["/O2", "/wd4098", "quickjs-amalgam.c"], cwd=work, check=True)
+        interpreter = interpreter_compiler(sdk, compiler)
+        print(f"JavaScript compiler  {interpreter[0].name}", flush=True)
+        subprocess.run([*interpreter, "quickjs-amalgam.c"], cwd=work, check=True)
         compile_bootstrap(work, sdk, compiler, script)
         subprocess.run(
             compiler

@@ -29,7 +29,9 @@ __report_rangecheckfailure PROC
 __report_rangecheckfailure ENDP
 
 __chkstk PROC
-    lea r10, [rsp + 8]
+    push r10
+    push r11
+    lea r10, [rsp + 24]
     mov r11, rax
 more:
     cmp r11, 1000h
@@ -41,6 +43,8 @@ more:
 tail_probe:
     sub r10, r11
     test byte ptr [r10], 0
+    pop r11
+    pop r10
     ret
 __chkstk ENDP
 END

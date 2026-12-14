@@ -13,10 +13,15 @@ macro_rules! binary{
     )*};
 }
 unary!(
-    acos, acosh, asin, asinh, atan, atanh, cbrt, ceil, cos, cosh, exp, expm1, floor, log, log10,
-    log1p, log2, round, sin, sinh, sqrt, tan, tanh, trunc
+    acos, acosh, asin, asinh, atan, atanh, cbrt, ceil, cos, cosh, exp, expm1, fabs, floor, log,
+    log10, log1p, log2, round, sin, sinh, sqrt, tan, tanh, trunc
 );
 binary!(atan2, copysign, fmod, hypot, pow);
+
+#[no_mangle]
+pub extern "C" fn abs(x: i32) -> i32 {
+    x.wrapping_abs()
+}
 
 #[no_mangle]
 pub extern "C" fn fmodf(x: f32, y: f32) -> f32 {
