@@ -1,5 +1,7 @@
 mod banks;
+mod window;
 pub use banks::{Banks, Location};
+pub use window::PageWindow;
 
 const FREE_RANGES: usize = 64;
 

@@ -229,6 +229,10 @@ impl Arena {
         self.banks.iter().map(|b| b.bytes).sum::<usize>() >= 36 * 1024 * 1024
     }
 
+    pub fn available(&self) -> usize {
+        self.pool.available().saturating_sub(self.protected) * PAGE
+    }
+
     pub fn remaining(&self) -> usize {
         self.pool.largest(self.protected) * PAGE
     }

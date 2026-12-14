@@ -1,8 +1,8 @@
-use super::Failure;
+use super::{heap::Heap, Failure};
 use crate::{
     arch::{
         self,
-        paging::{KernelMap, ProcessMap},
+        paging::{KernelMap, ProcessMap, WEB_HEAP},
         timer, Frame,
     },
     hal::{arena::Arena, entropy, rtc},
@@ -10,17 +10,16 @@ use crate::{
 };
 use lumen::compat::{
     abi::Abi,
-    memory::{Space, HEAP, HEAP_SIZE, THREAD, WORKING},
+    memory::{Space, THREAD, WORKING},
     pe::{self, Collection},
 };
-use lumen_page_wire::MAX_INPUT;
+use lumen_page_wire::{MAX_FRAME, MAX_HEAP, MAX_INPUT};
 
 #[repr(C, align(4096))]
 struct Payload<const N: usize>([u8; N]);
 static RENDERER: Payload<{ include_bytes!("../../../out/renderer.bin").len() }> =
     Payload(*include_bytes!("../../../out/renderer.bin"));
 const TIMEOUT: u64 = timer::HZ * 7;
-const INITIAL_HEAP: usize = 512 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Status {
@@ -31,6 +30,7 @@ enum Status {
 
 pub(super) struct Worker {
     map: ProcessMap,
+    heap: Heap,
     mem: Space<'static>,
     frame: Frame,
     state: Status,
@@ -50,7 +50,8 @@ pub(super) enum Trap {
 impl Worker {
     pub fn new(arena: &mut Arena) -> Self {
         Self {
-            map: ProcessMap::new(arena),
+            map: ProcessMap::browser(arena),
+            heap: Heap::default(),
             mem: Space::dormant(),
             frame: Frame::new(0, 0, Abi::X64),
             state: Status::Inactive,
@@ -60,7 +61,7 @@ impl Worker {
     }
 
     pub fn backing_bytes(&self) -> usize {
-        self.mem.backing_bytes()
+        self.mem.backing_bytes() + self.heap.committed()
     }
 
     pub fn ready(&self) -> bool {
@@ -71,7 +72,12 @@ impl Worker {
         matches!(self.state, Status::Waiting(..))
     }
 
-    pub fn load(&mut self, arena: &mut Arena, kernel: &KernelMap) -> Result<(), Failure> {
+    pub fn load(
+        &mut self,
+        arena: &mut Arena,
+        kernel: &KernelMap,
+        active: bool,
+    ) -> Result<(), Failure> {
         let seed = entropy::random::<8>()
             .map(u64::from_le_bytes)
             .ok_or(Failure::Random)?;
@@ -91,19 +97,17 @@ impl Worker {
             crate::log!("WEB shared_code_kib={}", shared / 1024);
         }
 
-        self.mem
-            .extend(INITIAL_HEAP, &mut [])
-            .map_err(|_| Failure::Memory)?;
         arena.release(self.mem.trim());
         let base = self.mem.base() as usize;
         let (region, perms) = self.mem.mapping();
         if !self.map.rebuild(kernel, base, region, perms) {
             return Err(Failure::Protocol);
         }
+        self.heap.init(arena, &mut self.map, active)?;
         let mut frame = Frame::new(image.entry, image.stack, Abi::X64);
         frame.thread = self.mem.at(THREAD);
-        frame.rcx = self.mem.at(HEAP);
-        frame.rdx = self.mem.heap_capacity() as u64;
+        frame.rcx = WEB_HEAP as u64;
+        frame.rdx = self.heap.committed() as u64;
         frame.r8 = seed;
         frame.r9 = rtc::utc().unwrap_or_default().saturating_mul(1000);
         self.frame = frame;
@@ -115,17 +119,62 @@ impl Worker {
     pub fn stop(&mut self, arena: &mut Arena) {
         self.state = Status::Inactive;
         self.pending_size = 0;
+        self.heap.clear(arena);
         if self.mem.backed() {
             arena.release(self.mem.release());
         }
         self.frame = Frame::new(0, 0, Abi::X64);
     }
 
-    pub fn read(&self, address: u64, length: usize, max: usize) -> Result<&[u8], Failure> {
-        if length == 0 || length > max {
+    pub fn read_into(&self, address: u64, target: &mut [u8]) -> Result<(), Failure> {
+        if target.is_empty() {
             return Err(Failure::Protocol);
         }
-        self.mem.read(address, length).ok_or(Failure::Protocol)
+        if let Some(at) = self.heap.offset(address, target.len()) {
+            self.heap.read(at, target)
+        } else {
+            let data = self
+                .mem
+                .read(address, target.len())
+                .ok_or(Failure::Protocol)?;
+            target.copy_from_slice(data);
+            Ok(())
+        }
+    }
+
+    pub fn with_frame(
+        &self,
+        address: u64,
+        length: usize,
+        arena: &mut Arena,
+        present: impl FnOnce(&[u8], &mut Arena) -> Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        if length == 0 || length > MAX_FRAME {
+            return Err(Failure::Protocol);
+        }
+        let Some(at) = self.heap.offset(address, length) else {
+            let data = self.mem.read(address, length).ok_or(Failure::Protocol)?;
+            return present(data, arena);
+        };
+        if let Some(data) = self.heap.view(at, length) {
+            return present(data, arena);
+        }
+        let size = length.next_multiple_of(crate::hal::arena::PAGE);
+        let stage = arena.scratch(size).ok_or(Failure::Memory)?;
+        let result = self
+            .heap
+            .read(at, &mut stage[..length])
+            .and_then(|_| present(&stage[..length], arena));
+        arena.release(stage);
+        result
+    }
+
+    fn write(&mut self, address: u64, data: &[u8]) -> Option<()> {
+        if let Some(at) = self.heap.offset(address, data.len()) {
+            self.heap.write(at, data)
+        } else {
+            self.mem.write(address, data)
+        }
     }
 
     pub fn reply(&mut self, value: u64) {
@@ -152,12 +201,12 @@ impl Worker {
         }
         let fits = needed <= length;
         if fits {
-            self.mem.write(addr, header).ok_or(Failure::Protocol)?;
+            self.write(addr, header).ok_or(Failure::Protocol)?;
             if !body.is_empty() {
                 let at = addr
                     .checked_add(header.len() as u64)
                     .ok_or(Failure::Protocol)?;
-                self.mem.write(at, body).ok_or(Failure::Protocol)?;
+                self.write(at, body).ok_or(Failure::Protocol)?;
             }
             self.pending_size = 0;
         } else {
@@ -190,7 +239,7 @@ impl Worker {
             14 if matches!(f.error, 4 | 6) => {
                 let address = arch::fault_address();
                 let mut commit = Commit::new(&mut self.mem, &mut self.map, kernel, arena);
-                if commit.stack(Abi::X64, address) {
+                if commit.stack(Abi::X64, address) && self.heap.remap(&mut self.map) {
                     return Ok(Trap::Yield);
                 }
                 return Err(Failure::Fault(14));
@@ -221,7 +270,8 @@ impl Worker {
             }),
             1 if (512..=MAX_INPUT).contains(&(f.rdx as usize))
                 && f.rdx as usize >= self.pending_size
-                && self.mem.writable(f.rcx, f.rdx as usize) =>
+                && (self.heap.offset(f.rcx, f.rdx as usize).is_some()
+                    || self.mem.writable(f.rcx, f.rdx as usize)) =>
             {
                 self.state = Status::Waiting(f.rcx, f.rdx as usize);
                 Ok(Trap::Receive)
@@ -230,12 +280,25 @@ impl Worker {
             3 => Ok(Trap::Clock),
             4 => Ok(Trap::Wake(f.rcx)),
             5 => Ok(Trap::Request(f.rcx, f.rdx as usize, f.r8 as u32)),
-            6 if f.rcx > 0 && f.rcx <= HEAP_SIZE as u64 => {
-                let mut commit = Commit::new(&mut self.mem, &mut self.map, kernel, arena);
-                if !commit.heap(f.rcx as usize) {
-                    return Err(Failure::Memory);
+            6 if f.rcx <= MAX_HEAP as u64 => {
+                let previous = self.heap.committed();
+                let result = if f.rcx == 0 {
+                    self.heap.limit
+                } else {
+                    self.heap.grow(f.rcx as usize, arena, &mut self.map)?
+                };
+                if cfg!(any(feature = "trace-apps", feature = "diagnostics"))
+                    && result >= 5 * 1024 * 1024
+                    && f.rcx != 0
+                    && (result / (1024 * 1024) != previous / (1024 * 1024) || result == previous)
+                {
+                    crate::log!(
+                        "WEB heap_kib={} ceiling_kib={}",
+                        result / 1024,
+                        self.heap.limit / 1024
+                    );
                 }
-                self.reply(self.mem.heap_capacity() as u64);
+                self.reply(result as u64);
                 Ok(Trap::Yield)
             }
             _ => Err(Failure::Protocol),

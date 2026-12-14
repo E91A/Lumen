@@ -1,3 +1,4 @@
+mod heap;
 mod inbox;
 mod network;
 mod source;
@@ -14,7 +15,7 @@ use lumen::{
     desktop::{Desktop, PageInput, PageSource, Viewport},
     text,
 };
-use lumen_page_wire::{Frame, MAX_FRAME};
+use lumen_page_wire::Frame;
 use worker::{Trap, Worker};
 
 const HOME: &str = include_str!("../../../assets/pages/home.html");
@@ -174,7 +175,8 @@ impl BrowserService {
         }
         self.source.begin(view, url)?;
 
-        self.worker.load(arena, kernel)?;
+        let active = matches!(view.source, PageSource::Remote { scripts: true });
+        self.worker.load(arena, kernel, active)?;
         log!(
             "WEB start isolated=true pool_kib={}",
             arena.allocated() / 1024
@@ -248,37 +250,40 @@ impl BrowserService {
                 Trap::Receive => self.activation = false,
                 Trap::Present(address, length) => {
                     self.activation = false;
-                    let bytes = self.worker.read(address, length, MAX_FRAME)?;
-                    let frame = Frame::parse(bytes).ok_or(Failure::Protocol)?;
-                    if self.backing.as_ref().is_none_or(|old| old.len() < length) {
-                        let size = length.next_multiple_of(crate::hal::arena::PAGE);
-                        let fresh = arena.scratch(size).ok_or(Failure::Memory)?;
-                        if let Some(old) = self.backing.replace(fresh) {
-                            let new = self.backing.as_deref_mut().ok_or(Failure::Memory)?;
-                            new[..self.length].copy_from_slice(&old[..self.length]);
-                            arena.release(old);
-                        }
-                    }
-                    let dst = self.backing.as_deref_mut().ok_or(Failure::Memory)?;
-                    if self.length != length || dst[..length] != *bytes {
-                        desktop.web_frame(frame, Frame::parse(&dst[..self.length]));
-                        dst[..length].copy_from_slice(bytes);
-                        self.length = length;
-                        self.frames += 1;
-                        if self.frames == 1
-                            || cfg!(any(feature = "diagnostics", feature = "trace-apps"))
-                        {
-                            log!(
-                                "WEB frame={} bytes={} size={}x{} editing={} worker_kib={}",
-                                self.frames,
-                                length,
-                                frame.width,
-                                frame.height,
-                                frame.editing,
-                                self.worker.backing_bytes() / 1024
-                            );
-                        }
-                    }
+                    self.worker
+                        .with_frame(address, length, arena, |bytes, arena| {
+                            let frame = Frame::parse(bytes).ok_or(Failure::Protocol)?;
+                            if self.backing.as_ref().is_none_or(|old| old.len() < length) {
+                                let size = length.next_multiple_of(crate::hal::arena::PAGE);
+                                let fresh = arena.scratch(size).ok_or(Failure::Memory)?;
+                                if let Some(old) = self.backing.replace(fresh) {
+                                    let new = self.backing.as_deref_mut().ok_or(Failure::Memory)?;
+                                    new[..self.length].copy_from_slice(&old[..self.length]);
+                                    arena.release(old);
+                                }
+                            }
+                            let dst = self.backing.as_deref_mut().ok_or(Failure::Memory)?;
+                            if self.length != length || dst[..length] != *bytes {
+                                desktop.web_frame(frame, Frame::parse(&dst[..self.length]));
+                                dst[..length].copy_from_slice(bytes);
+                                self.length = length;
+                                self.frames += 1;
+                                if self.frames == 1
+                                    || cfg!(any(feature = "diagnostics", feature = "trace-apps"))
+                                {
+                                    log!(
+                                        "WEB frame={} bytes={} size={}x{} editing={} worker_kib={}",
+                                        self.frames,
+                                        length,
+                                        frame.width,
+                                        frame.height,
+                                        frame.editing,
+                                        self.worker.backing_bytes() / 1024
+                                    );
+                                }
+                            }
+                            Ok(())
+                        })?;
                     self.worker.reply(1);
                 }
                 Trap::Clock => self.worker.reply(timer::ticks() * 1000 / timer::HZ),
@@ -289,8 +294,10 @@ impl BrowserService {
                     self.worker.reply(0);
                 }
                 Trap::Request(addr, len, ticket) => {
-                    let message = core::str::from_utf8(self.worker.read(addr, len, 512)?)
-                        .map_err(|_| Failure::Protocol)?;
+                    let mut request = [0u8; 512];
+                    let bytes = request.get_mut(..len).ok_or(Failure::Protocol)?;
+                    self.worker.read_into(addr, bytes)?;
+                    let message = core::str::from_utf8(bytes).map_err(|_| Failure::Protocol)?;
                     if ticket == 0 && message.starts_with("REPORT ") {
                         if cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
                             network::diagnostic(message);

@@ -57,3 +57,9 @@ extern "C" fn web_stop(reason: u32) -> ! {
 pub fn grow(minimum: usize) -> usize {
     call(6, minimum as u64, 0, 0) as usize
 }
+
+#[cfg(not(test))]
+#[no_mangle]
+extern "C" fn web_heap_limit() -> usize {
+    call(6, 0, 0, 0) as usize
+}

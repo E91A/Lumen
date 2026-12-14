@@ -332,17 +332,51 @@ impl KernelMap {
     }
 }
 
+pub const WEB_HEAP: usize = 1 << 39;
+
 pub struct ProcessMap {
     pool: Pool,
     root: Table,
+    web: bool,
 }
 
 impl ProcessMap {
     pub fn new(arena: &mut Arena) -> Self {
-        const LEAVES: usize = lumen::compat::memory::SIZE.div_ceil(2 * 1024 * 1024) + 1;
-        let mut pool = Pool::new(arena, 4 + LEAVES);
+        Self::reserve(arena, false)
+    }
+
+    pub fn browser(arena: &mut Arena) -> Self {
+        Self::reserve(arena, true)
+    }
+
+    fn reserve(arena: &mut Arena, web: bool) -> Self {
+        const LEAVES: usize = lumen::compat::memory::SIZE.div_ceil(LARGE_BYTES) + 1;
+        const HEAP_TABLES: usize = 2 + lumen_page_wire::MAX_HEAP.div_ceil(LARGE_BYTES);
+        let mut pool = Pool::new(arena, 4 + LEAVES + if web { HEAP_TABLES } else { 0 });
         let root = pool.take();
-        Self { pool, root }
+        Self { pool, root, web }
+    }
+
+    pub fn map_heap(&mut self, offset: usize, memory: &mut [u8]) -> bool {
+        let physical = memory.as_mut_ptr() as usize;
+        if !self.web
+            || memory.is_empty()
+            || !(offset | physical | memory.len()).is_multiple_of(PAGE)
+            || offset
+                .checked_add(memory.len())
+                .is_none_or(|end| end > lumen_page_wire::MAX_HEAP)
+        {
+            return false;
+        }
+        for at in (0..memory.len()).step_by(PAGE) {
+            self.root.map(
+                &mut self.pool,
+                WEB_HEAP + offset + at,
+                physical + at,
+                USER | WRITE | NX,
+            );
+        }
+        true
     }
 
     pub fn rebuild(

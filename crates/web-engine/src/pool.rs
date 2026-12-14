@@ -6,7 +6,7 @@ use rlsf::Tlsf;
 
 type TlsfPool<'a> = Tlsf<'a, u64, u32, 64, 32>;
 const PAGE: usize = 4096;
-const LIMIT: usize = 5 * 1024 * 1024;
+const LIMIT: usize = lumen_page_wire::MAX_HEAP;
 
 pub(super) struct Pool<'a> {
     inner: TlsfPool<'a>,
