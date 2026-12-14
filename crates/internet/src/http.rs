@@ -6,7 +6,8 @@ use coding::Coding;
 
 const HEADER_LIMIT: usize = 16 * 1024;
 pub(super) const BODY_LIMIT: usize = 384 * 1024;
-const MAX_WIRE: usize = HEADER_LIMIT + BODY_LIMIT + 32 * 1024;
+const SCRIPT_WIRE_LIMIT: usize = 1024 * 1024;
+const MAX_WIRE: usize = HEADER_LIMIT + SCRIPT_WIRE_LIMIT + 32 * 1024;
 const TOO_LARGE: &str = "The page exceeds the reader limit.";
 const INVALID: &str = "Invalid or incomplete HTTPS response.";
 
@@ -115,6 +116,7 @@ fn status_error(code: &str, challenge: bool) -> &'static str {
 
 struct Body {
     start: usize,
+    limit: usize,
     length: Option<usize>,
     chunked: bool,
     media: Media,
@@ -198,7 +200,7 @@ impl Reader {
                             return Err(INVALID);
                         }
                         let n = value.parse::<usize>().map_err(|_| INVALID)?;
-                        if n > BODY_LIMIT {
+                        if n > SCRIPT_WIRE_LIMIT {
                             return Err(TOO_LARGE);
                         }
                         length = Some(n);
@@ -279,7 +281,18 @@ impl Reader {
                 mime = policy.unwrap_or(mime);
             }
             let coding = Coding::parse(coding.unwrap_or("identity"))?;
+            let limit = if self.requested == Some(Kind::Script)
+                && mime == Media::Script
+                && coding == Coding::Gzip
+            {
+                SCRIPT_WIRE_LIMIT
+            } else {
+                BODY_LIMIT
+            };
             if let Some(size) = length {
+                if size > limit {
+                    return Err(TOO_LARGE);
+                }
                 let remaining = (end + 4 + size).saturating_sub(self.input.len());
                 self.input
                     .try_reserve_exact(remaining)
@@ -288,6 +301,7 @@ impl Reader {
             self.keep = persistent && (chunked || length.is_some());
             self.body = Some(Body {
                 start: end + 4,
+                limit,
                 length,
                 chunked,
                 media: mime,
@@ -299,14 +313,17 @@ impl Reader {
             self.keep = false;
         }
         let size = if body.chunked {
-            match self.chunks.consume(&mut self.input, body.start)? {
+            match self
+                .chunks
+                .consume(&mut self.input, body.start, body.limit)?
+            {
                 Some(size) => size,
                 None if eof => return Err(INVALID),
                 None => return Ok(None),
             }
         } else {
             let size = self.input.len() - body.start;
-            if size > BODY_LIMIT {
+            if size > body.limit {
                 return Err(TOO_LARGE);
             }
             if let Some(len) = body.length {
@@ -331,7 +348,16 @@ impl Reader {
         );
         if pack
             && body.coding == Coding::Gzip
-            && member::member(&bytes, 2 * 1024 * 1024)?.size > 160 * 1024
+            && member::member(
+                &bytes,
+                if body.media == Media::Script {
+                    4 * 1024 * 1024
+                } else {
+                    2 * 1024 * 1024
+                },
+            )?
+            .size
+                > 160 * 1024
         {
             self.finished = true;
             return Ok(Some(Response::Packed(bytes, body.media)));
@@ -350,7 +376,7 @@ struct Chunks {
 }
 
 impl Chunks {
-    fn consume(&mut self, data: &mut [u8], start: usize) -> Result<Option<usize>> {
+    fn consume(&mut self, data: &mut [u8], start: usize, limit: usize) -> Result<Option<usize>> {
         self.offset = self.offset.max(start);
         while self.count < 2048 {
             let tail = &data[self.offset..];
@@ -367,7 +393,7 @@ impl Chunks {
             }
             let len = usize::from_str_radix(core::str::from_utf8(line).map_err(|_| INVALID)?, 16)
                 .map_err(|_| INVALID)?;
-            if len > BODY_LIMIT - self.written {
+            if len > limit - self.written {
                 return Err(TOO_LARGE);
             }
             let begin = self.offset + n + 2;
@@ -584,9 +610,63 @@ mod tests {
         assert!(reply(Kind::Script, "text/css", BODY_LIMIT + 1).is_err());
         assert!(reply(Kind::Style, "text/javascript", BODY_LIMIT + 1).is_err());
         assert!(reply(Kind::Fetch, "text/javascript", BODY_LIMIT + 1).is_err());
-        assert!(reply(Kind::Script, "text/javascript", 2 * 1024 * 1024 + 1).is_err());
+        assert!(reply(Kind::Script, "text/javascript", 4 * 1024 * 1024 + 1).is_err());
         assert!(reply(Kind::Style, "text/html", BODY_LIMIT + 1).is_err());
         assert!(reply(Kind::Style, "text/css", 2 * 1024 * 1024 + 1).is_err());
+    }
+
+    #[test]
+    fn large_wire_replies_are_reserved_only_for_compressed_javascript() {
+        let url = Url::parse("https://example.org/a.js").unwrap();
+        for (requested, mime, enc, n, allowed) in [
+            (
+                Kind::Script,
+                "text/javascript",
+                "gzip",
+                SCRIPT_WIRE_LIMIT,
+                true,
+            ),
+            (
+                Kind::Script,
+                "text/javascript",
+                "gzip",
+                SCRIPT_WIRE_LIMIT + 1,
+                false,
+            ),
+            (
+                Kind::Document,
+                "text/javascript",
+                "gzip",
+                BODY_LIMIT + 1,
+                false,
+            ),
+            (
+                Kind::Script,
+                "text/javascript",
+                "identity",
+                BODY_LIMIT + 1,
+                false,
+            ),
+            (Kind::Script, "text/html", "gzip", BODY_LIMIT + 1, false),
+            (Kind::Style, "text/css", "gzip", BODY_LIMIT + 1, false),
+        ] {
+            for length in [
+                format!("Content-Length: {n}\r\n\r\n"),
+                format!("Transfer-Encoding: chunked\r\n\r\n{n:x}\r\n"),
+            ] {
+                let mut reader = Reader {
+                    requested: Some(requested),
+                    ..Default::default()
+                };
+                let wire = format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Encoding: {enc}\r\n{length}");
+                let result = reader.feed(&url, wire.as_bytes(), false);
+                if allowed {
+                    assert!(matches!(result, Ok(None)));
+                } else {
+                    assert!(matches!(result, Err(TOO_LARGE)));
+                }
+            }
+        }
     }
 
     #[test]

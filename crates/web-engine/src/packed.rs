@@ -6,6 +6,7 @@ use miniz_oxide::inflate::{
 };
 
 const WINDOW: usize = 32768;
+const SCRIPT_LIMIT: usize = 4 * 1024 * 1024;
 const LIMIT: usize = 2 * 1024 * 1024;
 type Result<T> = core::result::Result<T, &'static str>;
 const INVALID: &str = "Malformed gzip member";
@@ -16,10 +17,10 @@ mod member;
 
 pub fn script(bytes: &[u8], destination: &mut [u8]) -> Option<usize> {
     use miniz_oxide::inflate::core::inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-    if bytes.len() > 384 * 1024 {
+    if bytes.len() > 1024 * 1024 {
         return None;
     }
-    let input = member::member(bytes, LIMIT).ok()?;
+    let input = member::member(bytes, SCRIPT_LIMIT).ok()?;
     if input.size == 0 || destination.len() != input.size + 1 {
         return None;
     }
