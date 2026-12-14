@@ -216,8 +216,10 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
         web_stop(1);
     JS_FreeValue(ctx, global);
 
-    JSValue handler = JS_Eval(ctx, (const char *)bootstrap, sizeof(bootstrap) - 1, "lumen:browser",
-                              JS_EVAL_TYPE_GLOBAL);
+    JSValue unit = JS_ReadObject(ctx, bootstrap, sizeof(bootstrap), JS_READ_OBJ_BYTECODE);
+    if (JS_IsException(unit))
+        web_stop(2);
+    JSValue handler = JS_EvalFunction(ctx, unit);
     if (JS_IsException(handler) || !JS_IsFunction(ctx, handler))
         web_stop(2);
     for (;;) {

@@ -94,6 +94,53 @@ def check_image(image):
         if any(struct.unpack_from("<II", image, optional + 112 + directory * 8)):
             raise ValueError(f"Forbidden image directory {directory} in the page processor.")
 
+def compile_bootstrap(work, sdk, compiler, script):
+    toolchain = sdk.msvc / "bin/Hostx64/x64"
+    libs = sdk.sdk / "Lib" / sdk.version
+    target = work / "compile-bootstrap.exe"
+    src = ENGINE / "compiler/bootstrap.c"
+    subprocess.run(
+        [*compiler, "/W4", "/WX", "/O2", "/MT", src],
+        cwd=work,
+        check=True,
+    )
+    subprocess.run(
+        [
+            toolchain / "link.exe",
+            "/nologo",
+            "/machine:x64",
+            "/subsystem:console",
+            "/nxcompat",
+            "/dynamicbase",
+            "/opt:ref,icf",
+            "/incremental:no",
+            f"/out:{target}",
+            f"/libpath:{sdk.msvc / 'lib/x64'}",
+            f"/libpath:{libs / 'um/x64'}",
+            f"/libpath:{libs / 'ucrt/x64'}",
+            "quickjs-amalgam.obj",
+            "bootstrap.obj",
+            "libcmt.lib",
+            "libucrt.lib",
+            "libvcruntime.lib",
+            "kernel32.lib",
+        ],
+        cwd=work,
+        check=True,
+    )
+    bytecode = subprocess.check_output([target], input=script, cwd=work, timeout=30)
+    if not 0 < len(bytecode) <= 512 * 1024:
+        raise ValueError("Invalid browser bootstrap length.")
+    print(
+        f"Browser bootstrap  {len(script):,} source bytes  {len(bytecode):,} compiled bytes",
+        flush=True,
+    )
+    header = "static const unsigned char bootstrap[] = {\n"
+    header += "\n".join(
+        ",".join(map(str, bytecode[n : n + 48])) + "," for n in range(0, len(bytecode), 48)
+    )
+    (work / "bootstrap.h").write_text(header + "\n};\n", encoding="ascii")
+
 def build(*, fetch=False):
     source = sources(fetch)
     OUT.mkdir(exist_ok=True)
@@ -128,11 +175,6 @@ def build(*, fetch=False):
                     raise ValueError("Check QuickJS atomic support after an engine update")
                 body = body.replace(option, b"\n")
             (work / name).write_bytes(body)
-        header = "static const unsigned char bootstrap[] = {\n"
-        header += "\n".join(
-            ",".join(map(str, script[n : n + 48])) + "," for n in range(0, len(script), 48)
-        )
-        (work / "bootstrap.h").write_text(header + "\n0};\n", encoding="ascii")
         compiler = [
             toolchain / "cl.exe",
             "/nologo",
@@ -153,6 +195,7 @@ def build(*, fetch=False):
             *[f"/I{includes / p}" for p in ("ucrt", "shared", "um")],
         ]
         subprocess.run(compiler + ["/O2", "/wd4098", "quickjs-amalgam.c"], cwd=work, check=True)
+        compile_bootstrap(work, sdk, compiler, script)
         subprocess.run(
             compiler
             + [

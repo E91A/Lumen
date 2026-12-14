@@ -7,7 +7,7 @@ Use a 64-bit Windows development machine with Python 3.13 including Tk, Rust wit
 Run these commands in PowerShell in the repository root. The first preparation needs network access. The compiled dependencies and local QEMU installation stay outside version control.
 
 ```powershell
-python -m pip install Pillow==13.0.0
+python -m pip install Pillow==12.1.1
 rustup target add x86_64-unknown-uefi
 rustup component add rustfmt clippy
 cargo fetch --locked
@@ -22,7 +22,7 @@ python tools/build.py
 python tools/launch.py --check
 ```
 
-The usual build runs Cargo offline with the committed lockfiles. The artwork step produces the icon atlas, glyphs and wallpaper data. The renderer is compiled as a freestanding user program. The build rejects unexpected executable imports and checks the images before writing `out/Lumen.img` and `out/Lumen.iso`. Use the ISO in a UEFI VM. The raw disk image has its own partition table. Keep both away from physical disks.
+The usual build runs Cargo offline with the committed lockfiles. The artwork step produces the icon atlas, glyphs and wallpaper data. The renderer is compiled as a freestanding user program. A small host tool compiles only the bundled browser bindings into bytecode. The compiler and the guest share one pinned QuickJS-NG object file. The compiler never evaluates its input. Website and file scripts remain source text and run inside the guest. The build rejects unexpected executable imports and checks the images before writing `out/Lumen.img` and `out/Lumen.iso`. Use the ISO in a UEFI VM. The raw disk image has its own partition table. Keep both away from physical disks.
 
 The Windows shortcut can be installed with `python tools/desktop.py`. It points at this checkout. Launching with `--live` excludes the saved virtual disk. Launching with `--installed` skips the build selection prompt. Do not copy `out/Lumen-PC.img` into a release or commit it.
 

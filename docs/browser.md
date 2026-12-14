@@ -19,7 +19,7 @@ Do not enter passwords, payment information or private content. This experimenta
 
 ## Engine and compatibility
 
-The isolated user process combines [QuickJS-NG 0.18.0](https://github.com/quickjs-ng/quickjs/releases/tag/v0.18.0) with a small DOM and event layer and [Taffy](https://docs.rs/taffy/0.16.1/taffy/) for layout. It uses no JIT or host JavaScript engine. The interpreter supports modern language features. The surrounding web platform is partial.
+The isolated user process combines [QuickJS-NG 0.18.0](https://github.com/quickjs-ng/quickjs/releases/tag/v0.18.0) with a small DOM and event layer and [Taffy](https://docs.rs/taffy/0.16.1/taffy/) for layout. Its own bindings are [compiled with the same interpreter](https://quickjs-ng.github.io/quickjs/developer-guide/intro/) as part of the build. Only that embedded program uses the bytecode reader. Incoming website and file scripts are parsed as text in the guest. The interpreter uses no JIT. The interpreter supports modern language features. The surrounding web platform is partial.
 
 - The parser supports headings, paragraphs, links, lists, forms, basic editable controls, inert templates, embedded SVG and selected [DOM APIs](https://dom.spec.whatwg.org/). Tab moves between controls. Shift + Tab goes back. Arrow keys move the text cursor.
 - The CSS cascade includes combinators, variables, `calc`, `clamp`, `min`, `max`, `@supports`, width and height media queries, backgrounds, cropping, block layout, [Flexbox](https://www.w3.org/TR/css-flexbox-1/) and [Grid](https://www.w3.org/TR/css-grid-1/). Image decoders support a subset of PNG, JPEG and SVG. Image decoding happens in the page process.
