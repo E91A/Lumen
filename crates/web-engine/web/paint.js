@@ -177,7 +177,6 @@
             }
             e._computed = c;
             if (e.localName === 'img') updateImage(e);
-            if (e.localName === 'svg') updateVector(e);
             if (e.localName !== 'select')
                 for (const child of e.childNodes) {
                     if (child.nodeType === 1) {
@@ -185,6 +184,7 @@
                         if (child._reactive) e._reactive = true;
                     }
                 }
+            if (e.localName === 'svg') updateVector(e);
         }
 
         if (page.scripts || page.stylesDirty || page.statesDirty) {
@@ -306,6 +306,7 @@
             const index = enqueue(box);
             if (box.backdrop && c.raw['text-indent'] && px(c.raw['text-indent'], c.font) <= -1000)
                 return;
+            if (graphic && box.picture) return;
             if (editable(el)) {
                 if (!page.scripts && document.activeElement === el && remaining >= 4096)
                     page.retained = el;
@@ -377,6 +378,7 @@
     function draw() {
         if (!page.dirty) return;
         refreshSheets();
+        if (page.scripts && lastId > 512) port.collect();
         page.dirty = false;
         const el = page.edit;
         page.edit = null;

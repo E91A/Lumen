@@ -104,6 +104,82 @@ def evaluate(pages):
 
 @unittest.skipUnless(NODE, "Node is required for JavaScript policy tests")
 class DocumentPolicy(unittest.TestCase):
+    def check_script(self, html, mask=66):
+        page = dict(mode="ACTIVE", mask=mask, nonce="", html=html)
+        result = evaluate([page])[0]
+        self.assertEqual(result["requests"], [])
+        self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
+        self.assertEqual(result["title"], "Passed", result)
+
+    def test_dom_classes_and_legacy_events(self):
+        self.check_script("""
+        <title>Waiting</title><div><label for=q>Keyword</label><input id=q></div>
+        <script>
+        const label=document.querySelector('label');
+        const q=document.getElementById('q');
+        const frame=document.createElement('iframe');
+        const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+        const child=document.createElementNS(icon.namespaceURI,'path');
+        icon.appendChild(child);
+        child.setAttributeNS(null,'fill','red');
+        const event=document.createEvent('CustomEvent');
+        event.initCustomEvent('identify',true,false,23);
+        if(label.compareDocumentPosition(q)===Node.DOCUMENT_POSITION_FOLLOWING &&
+           q.compareDocumentPosition(label)===q.DOCUMENT_POSITION_PRECEDING &&
+           document.body.compareDocumentPosition(q)===20 && q.compareDocumentPosition(document)===10 &&
+           q.compareDocumentPosition(q)===0 && (child.compareDocumentPosition(q)&33)===33 &&
+           (q.compareDocumentPosition(icon)^child.compareDocumentPosition(q))===6 &&
+           label instanceof HTMLLabelElement && label.control===q &&
+           frame instanceof HTMLIFrameElement && frame.contentWindow===null &&
+           new Image() instanceof HTMLImageElement && child.ownerSVGElement===icon &&
+           icon instanceof SVGSVGElement && child.getAttributeNS(null,'fill')==='red' &&
+           child.cloneNode().namespaceURI===icon.namespaceURI &&
+           top===window && parent===window && frameElement===null &&
+           screen.width===innerWidth && document.domain==='example.org') {
+           document.addEventListener('identify',e=>{
+              if(e.target===q && e.detail===23)document.title='Passed';
+           });
+        }
+        q.dispatchEvent(event);
+        </script>
+        """)
+
+    def test_large_stylesheet_single_class_rules_and_theme_variables(self):
+        unused = "".join(f".c{i}{{height:{i}px}}" for i in range(900))
+        variables = "".join(f"--token{i}:black;" for i in range(384))
+        self.check_script(
+            "<title>Waiting</title><style>"
+            + unused
+            + ":root{"
+            + variables
+            + "--ink:blue}"
+            + """.color{color:var(--ink)}#target{width:24px}.color{width:12px}
+            </style><div class=color id=target>text</div><script>
+            const current=getComputedStyle(document.getElementById('target'));
+            if(current.color==='blue' && current.width==='24px')document.title='Passed';
+            </script>"""
+        )
+
+    def test_form_data_entries_and_private_field_exclusion(self):
+        self.check_script("""
+        <title>Waiting</title><form>
+        <input name=q value=tea><input name=ignore disabled>
+        <input type=checkbox name=keep checked><input type=checkbox name=skip>
+        <input type=password name=private><input type=file name=file>
+        <input name=q value=water>
+        <button name=go value=yes>Go</button></form>
+        <script>
+        const form=document.forms[0];
+        let count=0;
+        form.addEventListener('formdata',e=>{count++;e.formData.append('n','4');});
+        const data = new FormData(form,form.querySelector('button'));
+        const ok=data.getAll('q').join('/')==='tea/water' && data.get('go')==='yes';
+        data.set('q','apple drink');
+        if(ok && count===1 && new URLSearchParams(data).toString()==='q=apple+drink&keep=on&go=yes&n=4')
+            document.title='Passed';
+        </script>
+        """)
+
     def test_inserted_script_nonce(self):
         cases = [
             ("ACTIVE", "abc123xy", "ABCD", 5),

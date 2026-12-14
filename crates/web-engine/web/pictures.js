@@ -29,10 +29,19 @@
     }
 
     function updateVector(element) {
-        if (page.noStyle || pictureNodes.has(element) || !vectorSources.has(element)) return;
-        const picture = decodeImage(vectorSources.get(element), true);
-        vectorSources.delete(element);
-        pictureNodes.set(element, { complete: true, picture });
+        if (page.noStyle) return;
+        const previous = pictureNodes.get(element);
+        if (vectorSources.has(element)) {
+            const picture = decodeImage(vectorSources.get(element), true);
+            vectorSources.delete(element);
+            pictureNodes.set(element, { complete: true, picture });
+            return;
+        }
+        if (!page.scripts || !element.firstElementChild || element.ownerSVGElement) return;
+        const markup = attempt(() => vectorMarkup(element));
+        if (!markup || markup === previous?.markup) return;
+        const picture = decodeImage(markup, true);
+        pictureNodes.set(element, { complete: true, picture, markup });
     }
 
     function updateImage(element) {
@@ -102,7 +111,7 @@
     });
     define(
         'Image',
-        class Image extends Element {
+        class Image extends HTMLImageElement {
             constructor(width, height) {
                 super('img');
                 if (width != null) this.setAttribute('width', width);

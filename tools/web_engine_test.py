@@ -151,6 +151,21 @@ const observer=new MutationObserver(records=>{
             rect.left!==16 || rect.bottom!==13 ||
             document.documentElement.clientWidth!==innerWidth ||
             document.createElement('div').getClientRects().length!==0) return;
+        const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
+        icon.setAttribute('viewBox','0 0 8 8');
+        icon.style.cssText='display:block;position:absolute;left:710px;top:35px;width:40px;height:40px;--accent:#375cbf';
+        const ring=document.createElementNS(icon.namespaceURI,'circle');
+        ring.setAttribute('r','3');
+        ring.setAttribute('cx','4');
+        ring.setAttribute('cy','4');
+        ring.setAttribute('fill','var(--accent)');
+        icon.appendChild(ring);
+        document.body.appendChild(icon);
+        if(statusNode.compareDocumentPosition(ring)!==Node.DOCUMENT_POSITION_FOLLOWING ||
+            ring.compareDocumentPosition(icon)!==10 || icon.compareDocumentPosition(ring)!==20) return;
+        const message=document.createEvent('MessageEvent');
+        message.initMessageEvent('message',false,false,53,'https://example.org','test');
+        if(!(message instanceof MessageEvent) || message.data!==53 || message.lastEventId!=='test') return;
         statusNode.style.backgroundColor='#208760';
         statusNode.textContent='Dynamic DOM and styles passed';
     }, 20);
@@ -382,8 +397,9 @@ def local(g, p):
     pixel(g, "web-dynamic-off", (291, 260), (169, 33, 36))
     p.click(895, 649)
     pixel(g, "web-dynamic-on", (291, 260), (32, 135, 96))
+    pixel(g, "web-dynamic-svg", (967, 233), (55, 92, 191))
     print(
-        "PASS  MutationObserver, live script list, source reflection, inert fragments, CSSOM, inline resources and UTF-8",
+        "PASS  live DOM order, style mutations, dynamic SVG, source reflection and UTF-8",
         flush=True,
     )
     mark = len(g.log())

@@ -39,6 +39,7 @@ SCRIPTS = (
     "sheets",
     "requests",
     "modules",
+    "vector",
     "pictures",
     "background",
     "forms",

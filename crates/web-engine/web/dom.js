@@ -140,6 +140,39 @@
             dirty();
         }
 
+        isSameNode(other) {
+            return this === other;
+        }
+
+        compareDocumentPosition(other) {
+            if (!(other instanceof Node)) throw new TypeError('Expected node');
+            if (other === this) return 0;
+            const a = ancestorPath(this);
+            const b = ancestorPath(other);
+            if (a.at(-1) !== b.at(-1)) {
+                const order =
+                    a.at(-1)._id < b.at(-1)._id
+                        ? Node.DOCUMENT_POSITION_FOLLOWING
+                        : Node.DOCUMENT_POSITION_PRECEDING;
+                return (
+                    Node.DOCUMENT_POSITION_DISCONNECTED |
+                    Node.DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC |
+                    order
+                );
+            }
+            let common;
+            while (a.length && b.length && a.at(-1) === b.at(-1)) {
+                common = a.pop();
+                b.pop();
+            }
+            if (!a.length)
+                return Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY;
+            if (!b.length) return Node.DOCUMENT_POSITION_PRECEDING | Node.DOCUMENT_POSITION_CONTAINS;
+            return common.childNodes.indexOf(a.at(-1)) < common.childNodes.indexOf(b.at(-1))
+                ? Node.DOCUMENT_POSITION_FOLLOWING
+                : Node.DOCUMENT_POSITION_PRECEDING;
+        }
+
         contains(item) {
             for (let i = 0; i <= LIMIT.depth + 1 && item; i++, item = item.parentNode)
                 if (item === this) return true;
@@ -229,7 +262,12 @@
         cloneNode(deep = false) {
             if (this.nodeType === 3) return new Text(this.data);
             if (this.nodeType === 8) return new Comment(this.data);
-            const copy = this.nodeType === 11 ? new DocumentFragment() : makeElement(this.localName);
+            const copy =
+                this.nodeType === 11
+                    ? new DocumentFragment()
+                    : this._ns
+                      ? document.createElementNS(this._ns, this.localName)
+                      : makeElement(this.localName);
             if (this.localName === 'script' && handledScripts.has(this)) handledScripts.add(copy);
             if (deep && this.localName === 'template') copy.content = this.content.cloneNode(true);
             if (this._attributes)
@@ -270,6 +308,34 @@
         DOCUMENT_NODE: 9,
         DOCUMENT_FRAGMENT_NODE: 11,
     });
+
+    function ancestorPath(node) {
+        const path = [];
+        while (node) {
+            if (path.length >= LIMIT.nodes) throw new RangeError('Cyclic node tree');
+            path.push(node);
+            node = node.parentNode;
+        }
+        return path;
+    }
+
+    for (const [key, value] of Object.entries({
+        ELEMENT_NODE: 1,
+        TEXT_NODE: 3,
+        COMMENT_NODE: 8,
+        DOCUMENT_NODE: 9,
+        DOCUMENT_FRAGMENT_NODE: 11,
+        DOCUMENT_POSITION_DISCONNECTED: 1,
+        DOCUMENT_POSITION_PRECEDING: 2,
+        DOCUMENT_POSITION_FOLLOWING: 4,
+        DOCUMENT_POSITION_CONTAINS: 8,
+        DOCUMENT_POSITION_CONTAINED_BY: 16,
+        DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: 32,
+    })) {
+        Object.defineProperty(Node, key, { value, enumerable: true });
+        Object.defineProperty(Node.prototype, key, { value, enumerable: true });
+    }
+
     class Text extends Node {
         constructor(value = '') {
             super(3, '#text');
@@ -675,6 +741,30 @@
             this.defaultView = globalThis;
         }
 
+        createEvent(name) {
+            switch (String(name).toLowerCase()) {
+                case 'event':
+                case 'events':
+                case 'htmlevents':
+                    return new Event('');
+                case 'customevent':
+                    return new CustomEvent('');
+                case 'mouseevent':
+                case 'mouseevents':
+                    return new MouseEvent('');
+                case 'keyboardevent':
+                    return new KeyboardEvent('');
+                case 'messageevent':
+                    return new MessageEvent('');
+                default:
+                    throw new TypeError('Unsupported event interface');
+            }
+        }
+
+        get domain() {
+            return page.location.hostname;
+        }
+
         get URL() {
             return page.location.href;
         }
@@ -722,6 +812,7 @@
         }
 
         createElementNS(ns, tag) {
+            if (String(ns) === svgNamespace) return makeVector(tag);
             const el = makeElement(tag);
             el._ns = String(ns);
             return el;
@@ -756,6 +847,7 @@
         }
     }
     for (const cls of [Document, Node, Text, Element]) define(cls.name, cls);
+    define('HTMLDocument', Document);
     define('HTMLElement', Element);
     define('window', globalThis);
     define('self', globalThis);

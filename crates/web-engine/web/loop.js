@@ -180,12 +180,18 @@
                 stats.sheets++;
                 addStyle(text, rule.media ? [rule.media] : [], 0, rule.base);
             } else stats.unavailable++;
+            if (rule.url) rule.received = !!text;
             rule.text = null;
             dirty();
         }
         page.parsed = true;
         port.stage(13);
         if (scripts.length) await runScripts(scripts, false);
+        if (page.scripts)
+            for (const rule of rules) {
+                if (rule.url && rule.el.isConnected && rule.el.sheet?._url === rule.url)
+                    rule.el.dispatchEvent(new Event(rule.received ? 'load' : 'error'));
+            }
         readyState('interactive');
         if (scripts.length) await runScripts(scripts, true);
         document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));

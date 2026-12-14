@@ -12,6 +12,16 @@
             this.defaultPrevented = false;
         }
 
+        initEvent(type, bubbles = false, cancelable = false) {
+            if (dispatching.has(this)) return;
+            this.type = String(type);
+            this.bubbles = !!bubbles;
+            this.cancelable = !!cancelable;
+            this.isTrusted = false;
+            this.stopped = this.immediate = this.defaultPrevented = false;
+            this.target = null;
+        }
+
         stopPropagation() {
             this.stopped = true;
         }
@@ -69,9 +79,45 @@
     class CustomEvent extends Event {
         constructor(type, opt = {}) {
             super(type, opt);
-            this.detail = opt.detail;
+            this.detail = opt.detail ?? null;
+        }
+
+        initCustomEvent(type, bubbles, cancelable, detail = null) {
+            if (dispatching.has(this)) return;
+            this.initEvent(type, bubbles, cancelable);
+            this.detail = detail;
         }
     }
+    class MessageEvent extends Event {
+        constructor(type, options = {}) {
+            super(type, options);
+            this.data = options.data ?? null;
+            this.origin = String(options.origin ?? '');
+            this.lastEventId = String(options.lastEventId ?? '');
+            this.source = options.source ?? null;
+            this.ports = Object.freeze(Array.from(options.ports || []));
+        }
+
+        initMessageEvent(
+            type,
+            bubbles,
+            cancelable,
+            data = null,
+            origin = '',
+            id = '',
+            source = null,
+            ports = []
+        ) {
+            if (dispatching.has(this)) return;
+            this.initEvent(type, bubbles, cancelable);
+            this.data = data;
+            this.origin = String(origin);
+            this.lastEventId = String(id);
+            this.source = source;
+            this.ports = Object.freeze(Array.from(ports));
+        }
+    }
+
     const handlers = new WeakMap();
     const dispatching = new WeakMap();
     const flags = { NONE: 0, CAPTURING_PHASE: 1, AT_TARGET: 2, BUBBLING_PHASE: 3 };
@@ -227,7 +273,15 @@
     const listens = e => !!(e.onclick || handlers.get(e)?.get('click')?.length);
     for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent'])
         define(name, EventTarget.prototype[name].bind(globalThis));
-    for (const cls of [Event, EventTarget, MouseEvent, KeyboardEvent, InputEvent, CustomEvent])
+    for (const cls of [
+        Event,
+        EventTarget,
+        MouseEvent,
+        KeyboardEvent,
+        InputEvent,
+        CustomEvent,
+        MessageEvent,
+    ])
         define(cls.name, cls);
 
     const timers = new Map();

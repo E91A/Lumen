@@ -163,7 +163,8 @@
 
     function parseDeclarations(source) {
         const result = [];
-        for (const token of splitOutside(source, /;/).slice(0, 128)) {
+        const limit = source.includes('--') ? 1536 : 128;
+        for (const token of splitOutside(source, /;/).slice(0, limit)) {
             const i = token.indexOf(':');
             if (i <= 0) continue;
             const name = token.slice(0, i).trim();
@@ -281,6 +282,14 @@
                 const declarations = parseDeclarations(value);
                 if (!declarations.length) continue;
                 if (base) declarations.base = base;
+                if (/^[.#][\w-]+$/.test(selector)) {
+                    indexStyle(
+                        { index: selector, weight: selector[0] === '#' ? 10000 : 100 },
+                        declarations,
+                        outer
+                    );
+                    continue;
+                }
                 for (const rule of selectors(selector)) {
                     if (styles.length >= LIMIT.styles) break;
                     indexStyle(rule, declarations, outer);
@@ -300,7 +309,10 @@
         for (const entry of applicable(el)) {
             if (entry.rule.dynamic && !page.scripts)
                 el._sensitive = Math.max(el._sensitive || 0, entry.rule.dynamic);
-            if ((!entry.media.length || entry.media.every(activeMedia)) && matches(el, entry.rule))
+            if (
+                (!entry.media.length || entry.media.every(activeMedia)) &&
+                (!entry.rule.parts || matches(el, entry.rule))
+            )
                 matched.push(entry);
         }
         let table, key;
@@ -341,10 +353,10 @@
 
         function apply(declarations, weight) {
             for (const [key, value] of declarations) {
+                if (key.startsWith('--')) continue;
                 const important = /\s*!important\s*$/i.test(value);
                 const score = weight + (important ? 5000000 : 0);
                 const v = value.replace(/\s*!important\s*$/i, '');
-                if (key.startsWith('--')) continue;
                 for (const [name, val] of expand(key, resolveVars(v, vars))) {
                     if (val == null || (scores[name] ?? -3) > score) continue;
                     if (name === 'background-image') imageBase = declarations.base;

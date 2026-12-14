@@ -90,7 +90,49 @@
     class HTMLStyleElement extends Element {}
     class HTMLLinkElement extends Element {}
     class HTMLFormElement extends Element {}
+    class HTMLIFrameElement extends Element {
+        get contentWindow() {
+            return null;
+        }
+
+        get contentDocument() {
+            return null;
+        }
+    }
+    class HTMLDivElement extends Element {}
+    class HTMLSpanElement extends Element {}
+    class HTMLTextAreaElement extends Element {}
+    class HTMLSelectElement extends Element {}
+    class HTMLImageElement extends Element {}
+    class HTMLCanvasElement extends Element {}
+    class HTMLLabelElement extends Element {
+        get control() {
+            if (!this.hasAttribute('for')) return this.querySelector('input,button,select,textarea');
+            const element = document.getElementById(this.htmlFor);
+            return element && ['input', 'button', 'select', 'textarea'].includes(element.localName)
+                ? element
+                : null;
+        }
+    }
     class HTMLInputElement extends Element {}
+    const svgNamespace = 'http://www.w3.org/2000/svg';
+    class SVGElement extends Element {
+        constructor(name) {
+            super(name);
+            this._ns = svgNamespace;
+            this.nodeName = this.tagName = String(name);
+        }
+
+        get ownerSVGElement() {
+            return this.parentElement?.closest('svg') || null;
+        }
+    }
+    class SVGSVGElement extends SVGElement {}
+
+    function makeVector(name) {
+        return String(name) === 'svg' ? new SVGSVGElement(name) : new SVGElement(name);
+    }
+
     class HTMLButtonElement extends Element {}
     class HTMLAnchorElement extends Element {}
     class DocumentFragment extends Node {
@@ -138,6 +180,15 @@
         button: HTMLButtonElement,
         style: HTMLStyleElement,
         input: HTMLInputElement,
+        div: HTMLDivElement,
+        span: HTMLSpanElement,
+        iframe: HTMLIFrameElement,
+        label: HTMLLabelElement,
+        textarea: HTMLTextAreaElement,
+        select: HTMLSelectElement,
+        img: HTMLImageElement,
+        canvas: HTMLCanvasElement,
+        svg: SVGSVGElement,
         a: HTMLAnchorElement,
         template: HTMLTemplateElement,
     });
@@ -150,6 +201,7 @@
 
     for (const cls of [
         DOMStringMap,
+        SVGElement,
         NodeList,
         HTMLCollection,
         DocumentFragment,
@@ -157,6 +209,40 @@
         ...Object.values(constructors),
     ])
         define(cls.name, cls);
+
+    const attributeName = (ns, key) =>
+        ns === 'http://www.w3.org/1999/xlink' ? 'xlink:' + String(key).split(':').pop() : String(key);
+
+    for (const target of [globalThis, Document.prototype, Element.prototype]) {
+        for (const name of [
+            'load',
+            'error',
+            'beforeinput',
+            'input',
+            'change',
+            'click',
+            'blur',
+            'focus',
+            'submit',
+            'message',
+            'keydown',
+            'keyup',
+            'beforeunload',
+            'unload',
+            'pageshow',
+            'pagehide',
+            'wheel',
+            'scroll',
+            'resize',
+            'visibilitychange',
+        ]) {
+            Object.defineProperty(target, 'on' + name, {
+                value: null,
+                writable: true,
+                configurable: true,
+            });
+        }
+    }
 
     function adjacent(target, position, child) {
         const parent = target.parentNode;
@@ -185,6 +271,18 @@
             const fragment = new DocumentFragment();
             parseHTML(String(html), fragment, true);
             adjacent(this, position, fragment);
+        },
+        setAttributeNS(ns, key, value) {
+            this.setAttribute(attributeName(ns, key), value);
+        },
+        getAttributeNS(ns, key) {
+            return this.getAttribute(attributeName(ns, key));
+        },
+        hasAttributeNS(ns, key) {
+            return this.hasAttribute(attributeName(ns, key));
+        },
+        removeAttributeNS(ns, key) {
+            this.removeAttribute(attributeName(ns, key));
         },
         getAttributeNames() {
             return Object.keys(this._attributes);

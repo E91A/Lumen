@@ -7,7 +7,9 @@
     const LIMIT = Object.freeze({
         nodes: 1536,
         depth: 44,
-        styles: 768,
+        get styles() {
+            return page.scripts && !page.local ? 2048 : 768;
+        },
         timers: 64,
         inline: 256 * 1024,
         resources: 16,
