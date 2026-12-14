@@ -142,6 +142,12 @@ impl BrowserService {
                     }
                 }
                 log!("READER response=page");
+                #[cfg(any(feature = "trace-apps", feature = "diagnostics"))]
+                log!(
+                    "WEB permissions script={} external={}",
+                    !passive,
+                    assets.is_some()
+                );
                 self.start(
                     view,
                     desktop.web_address(),
@@ -160,6 +166,8 @@ impl BrowserService {
             }
             _ => {
                 log!("READER response=error");
+                #[cfg(any(feature = "trace-apps", feature = "diagnostics"))]
+                super::metrics::failure(field);
                 desktop.web_result(packet);
             }
         }

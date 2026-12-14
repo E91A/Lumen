@@ -1,0 +1,144 @@
+import argparse
+import json
+import re
+import time
+from datetime import datetime, timezone
+
+import acceleration
+from guard import image_digest
+from optical import ISO
+from paths import OUT
+from vm import Guest
+from web.cases import CASES
+from web.measure import observe
+
+class Browser:
+    def __init__(self, guest):
+        self.guest = guest
+        self.position = (1153, 655)
+
+    def click(self, x, y):
+        before = self.position
+        self.guest.move(x - before[0], y - before[1])
+        self.position = (x, y)
+        time.sleep(0.18)
+        self.guest.click()
+
+    def open(self):
+        g = self.guest
+        g.wait("SETUP page=Welcome", timeout=140)
+        g.key("down")
+        g.key("ret")
+        g.wait("DESKTOP ready", timeout=90)
+        g.wait("READER response=status")
+        g.key("ctrl", "b")
+        g.wait("WEB frame=1", timeout=30)
+        if "WEB surface=content" not in g.log():
+            raise RuntimeError("The live survey requires a --trace-apps or diagnostic image.")
+        before = len(g.log())
+        self.click(1044, 151)
+        g.wait("READER response=status", after=before)
+
+    def address(self, value):
+        g = self.guest
+        g.key("ctrl", "l")
+        for ch in value:
+            if ch.isupper():
+                g.key("shift", ch.lower())
+            else:
+                g.type_text(ch)
+
+    def measure(self, case, stage, trigger):
+        mark = len(self.guest.log())
+        start = time.monotonic()
+        trigger()
+        info, events = observe(self.guest, mark, start)
+        info["stage"] = stage
+        info["capture"] = f"survey-{case.name}-{stage}.png"
+        self.guest.capture(info["capture"][:-4])
+        return info, events
+
+    def interact(self, case):
+        g = self.guest
+        mark = len(g.log())
+        g.key("tab")
+        if "editing=true" not in g.log()[mark:]:
+            g.wait("editing=true", after=mark, timeout=5)
+        g.type_text("apples" if case.activity == "list" else "56")
+        g.key("tab")
+        before = len(g.log())
+        g.key("ret")
+        g.wait("WEB frame=", after=before, timeout=5)
+        time.sleep(0.4)
+        g.capture(f"survey-{case.name}-after")
+        return "WEB page stopped" not in g.log()[mark:]
+
+    def visit(self, case):
+        self.address(case.address)
+        initial, events = self.measure(case, "default", lambda: self.guest.key("ret"))
+        stages = [initial]
+        permission = re.search(r"WEB permissions script=(true|false) external=(true|false)", events)
+        if (
+            case.scripts
+            and permission
+            and permission[1] == "true"
+            and initial["state"] != "stopped"
+        ):
+            active, _ = self.measure(case, "active", lambda: self.click(895, 649))
+            stages.append(active)
+            if case.external and permission[2] == "true" and active["state"] != "stopped":
+                external, _ = self.measure(case, "external", lambda: self.click(766, 649))
+                stages.append(external)
+            if case.activity and stages[-1]["state"] == "content":
+                try:
+                    stages[-1]["input_changed_frame"] = self.interact(case)
+                except TimeoutError:
+                    stages[-1]["input_changed_frame"] = False
+        return dict(name=case.name, address=case.address, stages=stages)
+
+def run(iso, accel, names, ram=128):
+    wanted = set(names)
+    cases = [case for case in CASES if not wanted or case.name in wanted]
+    if not cases or wanted.difference(c.name for c in cases):
+        raise ValueError("Unknown web test case")
+    report = dict(
+        image_sha256=image_digest(iso),
+        ram_mib=ram,
+        accel=accel,
+        started=datetime.now(timezone.utc).isoformat(),
+        pages=[],
+    )
+    target = OUT / "browser-survey.json"
+    with Guest(image=iso, sound="off", native="e1000", ram=ram, accel=accel) as guest:
+        browser = Browser(guest)
+        browser.open()
+        for case in cases:
+            result = browser.visit(case)
+            report["pages"].append(result)
+            target.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            end = result["stages"][-1]
+            print(
+                case.name,
+                " -> ".join(s["state"] for s in result["stages"]),
+                end["surface"],
+                end["worker_peak_kib"],
+                end.get("input_changed_frame", ""),
+                flush=True,
+            )
+    print(
+        target.name,
+        len(report["pages"]),
+        "pages observed. Review captures for visual accuracy.",
+        flush=True,
+    )
+    return report
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description="Review public signed-out sites in a disposable QEMU guest with a --trace-apps installation image."
+    )
+    parser.add_argument("--accel", choices=acceleration.CHOICES, default="auto")
+    parser.add_argument("--live", action="store_true", required=True)
+    parser.add_argument("--case", action="append", choices=[c.name for c in CASES], default=[])
+    args = parser.parse_args()
+    run(ISO, acceleration.choose(args.accel), args.case)

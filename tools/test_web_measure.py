@@ -1,0 +1,38 @@
+import unittest
+
+from web.cases import CASES
+from web.measure import describe
+
+class Measurements(unittest.TestCase):
+    def test_summary_is_not_treated_as_a_rendered_site(self):
+        report = describe(
+            "WEB surface=summary text=423 boxes=0 images=0 targets=15 fields=0\n"
+            "WEB assets js=60 missing=0\nWEB frame=1 bytes=1700 worker_kib=4016\n"
+            "WEB heap_kib=9728 ceiling_kib=32768\n"
+        )
+        self.assertEqual(report["state"], "summary")
+        self.assertEqual(report["surface"]["targets"], 15)
+        self.assertEqual(report["assets"]["js"], 60)
+        self.assertEqual(report["worker_peak_kib"], 9728)
+
+    def test_final_state_wins_and_crashes_override_frames(self):
+        log = "WEB surface=loading\nWEB frame=1\nWEB surface=content text=5 boxes=3\nWEB frame=2\n"
+        self.assertEqual(describe(log)["state"], "content")
+        self.assertEqual(describe(log + "WEB page stopped")["state"], "stopped")
+        self.assertEqual(
+            describe("READER response=error\nWEB response_failure=challenge")["state"], "challenge"
+        )
+        self.assertEqual(describe("READER response=page")["state"], "text")
+
+    def test_interaction_is_only_for_demonstration_pages(self):
+        self.assertEqual(len({case.name for case in CASES}), len(CASES))
+        for case in CASES:
+            if case.activity:
+                self.assertTrue(case.scripts)
+                self.assertTrue(case.address.startswith("mdn.github.io/learning-area/"))
+                self.assertIn(case.activity, ("guess", "list"))
+            if case.external:
+                self.assertTrue(case.scripts)
+
+if __name__ == "__main__":
+    unittest.main()

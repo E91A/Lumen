@@ -1,5 +1,7 @@
 mod heap;
 mod inbox;
+#[cfg(any(feature = "trace-apps", feature = "diagnostics"))]
+mod metrics;
 mod network;
 mod source;
 mod worker;
@@ -268,6 +270,8 @@ impl BrowserService {
                                 dst[..length].copy_from_slice(bytes);
                                 self.length = length;
                                 self.frames += 1;
+                                #[cfg(any(feature = "trace-apps", feature = "diagnostics"))]
+                                metrics::surface(frame);
                                 if self.frames == 1
                                     || cfg!(any(feature = "diagnostics", feature = "trace-apps"))
                                 {

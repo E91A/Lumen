@@ -1,0 +1,78 @@
+import re
+import time
+
+def last(pattern, text, default=None):
+    results = re.findall(pattern, text)
+    return results[-1] if results else default
+
+def fields(line):
+    return {k: int(v) for k, v in re.findall(r"([a-z]+)=(\d+)", line)}
+
+def describe(events):
+    visual = last(r"WEB surface=([a-z]+)(.*)", events)
+    failure = last(r"WEB response_failure=([a-z]+)", events)
+    counts = fields(last(r"WEB assets (.+)", events, ""))
+    if "WEB page stopped" in events:
+        state = "stopped"
+    elif "READER response=error" in events:
+        state = failure or "error"
+    elif visual:
+        state = visual[0]
+    elif "WEB frame=" in events:
+        state = "no_metrics"
+    elif "WEB start" in events:
+        state = "no_frame"
+    elif "READER response=page" in events:
+        state = "text"
+    else:
+        state = "timeout"
+    sizes = re.findall(r"(?:worker|heap)_kib=(\d+)", events)
+    return dict(
+        state=state,
+        surface=fields(visual[1]) if visual else {},
+        assets=counts,
+        frames=len(re.findall(r"WEB frame=\d+", events)),
+        resource_rejections=events.count("WEB subresource=false"),
+        resources=events.count("WEB subresource="),
+        worker_peak_kib=max(map(int, sizes), default=0),
+    )
+
+def observe(guest, mark, start, timeout=70):
+    first = None
+    changed = start
+    count = 0
+    while True:
+        events = guest.log()[mark:]
+        if "KERNEL PANIC" in events or "KERNEL FAULT" in events:
+            raise RuntimeError("Kernel stopped during a web visit")
+        now = time.monotonic()
+        if first is None and (
+            "WEB frame=" in events
+            or "READER response=error" in events
+            or ("READER response=page" in events and "WEB start" not in events)
+        ):
+            first = now
+        if "WEB page stopped" in events or "READER response=error" in events:
+            break
+        updates = (
+            events.count("WEB subresource=")
+            + events.count("NETWORK resource")
+            + events.count("WEB frame=")
+            + events.count("WEB assets")
+        )
+        if updates != count:
+            changed = now
+            count = updates
+        pending = events.count("NETWORK resource") > events.count("WEB subresource=")
+        if first and not pending and now - max(changed, first) > 1.6:
+            break
+        if now - start >= timeout:
+            break
+        time.sleep(0.04)
+    result = describe(events)
+    result.update(
+        first_ms=None if first is None else round((first - start) * 1000),
+        elapsed_ms=round((now - start) * 1000),
+        timed_out=now - start >= timeout,
+    )
+    return result, events
