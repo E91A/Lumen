@@ -1,0 +1,412 @@
+from pathlib import Path
+import re
+import tempfile
+import time
+
+from PIL import Image
+from guard import image_digest
+from optical import ISO
+from paths import OUT
+from vm import Guest
+from volume_fixture import prepare
+from volume_test import open_tools
+
+PAGE = b"""<!DOCTYPE html>
+<html><head><title>DOM and layout</title><style>
+:root { --ink: #912048 }
+body { margin: 0; background: #f7f8fb; }
+main { display: grid; grid-template-columns: 2fr 1fr; gap: 12px }
+#swatch { height: 110px; background: var(--ink) }
+#info { padding: 18px; font-size: 15px }
+@media (min-width: 700px) { #swatch.ready { background: rgb(7,109,66) } }
+#swatch.entered { background: #2464be }
+input { width: 250px; height: 42px; margin: 12px; }
+</style></head>
+<body><main><div id="swatch"></div><div id="info">Scripts are off</div></main>
+<form method="get" action="/find"><input name="q" id="value" maxlength="6" aria-label="Number" placeholder="Enter a number">
+<button hidden type="submit" id="lookup">Search</button></form>
+<div style="display:flex;gap:12px">
+<img alt="PNG" width="72" height="48" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAE0lEQVR42mMUSrvcwQAFTAxIAAAqRQHXteUNYQAAAABJRU5ErkJggg==">
+<img alt="JPEG" width="72" height="48" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAMDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCMAGv3/9k=">
+<svg width="72" height="48" viewBox="0 0 36 24">
+<path fill="#f3a927" d="M0 0 H36 V24 H0Z"/><script>window.svgRan=true</script></svg>
+<div style="width:72px;height:48px;background-image:linear-gradient(transparent,transparent),url('data:image/svg+xml,%3Csvg%20viewBox%3D%220%200%2072%2096%22%3E%3Crect%20width%3D%2272%22%20height%3D%2248%22%20fill%3D%22red%22/%3E%3Crect%20y%3D%2248%22%20width%3D%2272%22%20height%3D%2248%22%20fill%3D%22%23467499%22/%3E%3C/svg%3E');background-position:0 -48px;background-repeat:no-repeat"></div>
+<img alt="Unsupported" width="72" height="48" src="data:image/png;base64,YmFk">
+</div>
+<noscript><div style="background:#5b37a0;height:26px">No page scripts</div></noscript>
+<div style="height:600px"></div>
+<button type="button" id="check" style="width:160px;height:40px">Check selection</button>
+<script nomodule>window.nomoduleRan=true</script>
+<template><script>window.templateRan=true</script></template>
+<script type="importmap">
+{"imports":{"math":"data:text/javascript,export%20const%20seven%20%3D%207%3B"}}
+</script>
+<script type="module">
+import { seven } from 'math';
+import { eight } from 'data:application/javascript,export%20const%20eight%20%3D%208%3B';
+// import text from './not-an-import.js'
+const decoy = "import('file:///not-an-import')";
+const privateNumber = await Promise.resolve(seven * eight);
+export const answer = privateNumber;
+window.moduleReady = this === undefined && document.currentScript === null &&
+    document.readyState === 'interactive' && import.meta.url === document.URL &&
+    window.classicRan && answer === 56;
+</script>
+<script type="module">import './disallowed.js';window.badModuleRan=true</script>
+<script type="module">import 'https://example.org/cross.js';window.badModuleRan=true</script>
+<script>
+window.classicRan = true;
+const data = new Map([['numbers', [4,8]]]);
+const tile = document.querySelector('#swatch');
+const info = document.getElementById('info');
+const input = document.getElementById('value');
+document.addEventListener('DOMContentLoaded', async function () {
+    const n = await Promise.resolve(data.get('numbers').map(n => n ** 2).reduce((a,b) => a+b));
+    if (!window.moduleReady || window.nomoduleRan || window.badModuleRan ||
+        typeof privateNumber !== 'undefined' || window.templateRan) return;
+    if (!matchMedia('screen and (40em < width <= 64rem)').matches ||
+        matchMedia('(width > 1024px)').matches || !matchMedia('(1000px >= width)').matches ||
+        matchMedia('(height > 0fish)').matches || !matchMedia('(resolution: 96dpi)').matches) return;
+    if (n !== 80 || window.svgRan || typeof __lumen !== 'undefined') return;
+    const pictures=document.querySelectorAll('img');
+    if (pictures[0].naturalWidth!==3 || pictures[1].naturalHeight!==2 || pictures[2].naturalWidth!==0) return;
+    try {
+        await fetch('https://www.iana.org/');
+        return;
+    } catch (error) {
+        setTimeout(() => requestAnimationFrame(() => {
+            tile.classList.add('ready');
+            info.textContent = 'Ready';
+        }), 50);
+    }
+});
+const record = [];
+let submitted = false;
+input.form.addEventListener('submit', event => {
+    event.preventDefault();
+    submitted = event instanceof SubmitEvent && event.cancelable && event.bubbles &&
+        event.defaultPrevented && event.target === document.forms[0] &&
+        event.submitter === document.getElementById('lookup') && input.value === '5';
+});
+input.onbeforeinput = event => {
+    if (event.data === 'z') event.preventDefault();
+};
+input.oninput = event => {
+    if (event instanceof InputEvent) record.push([input.value,input.selectionStart,input.selectionEnd]);
+    if (input.value === '42') tile.classList.add('entered');
+};
+document.getElementById('check').onclick=()=>{
+    if (submitted && record.map(r=>r.join(':')).join('|')==='4:1:1|42:2:2|92:1:1|9:1:1|29:1:1|x:1:1|5:1:1') {
+        tile.style.backgroundColor = '#6930b4';
+        input.setSelectionRange(0,1);
+    }
+};
+</script></body></html>"""
+
+MUTATION = r"""<!doctype html><meta charset="UTF-8"><title>Browser API test</title>
+<link rel=stylesheet href="data:text/css;base64,cCB7Y29sb3I6cmVkfQ==">
+<style>body{margin:0} #state{height:92px;background:#a92124;padding:1em} </style>
+<div id=state>Initial document</div><p>Color from an embedded stylesheet</p>
+<template id=model><span id=copy>Inert copy</span><script>window.leaked=true</script></template>
+<script src="data:application/x-javascript; charset=utf-8;base64,d2luZG93LmNvZGVkPXRydWU="></script>
+<script>
+const statusNode=document.getElementById('state');
+const old=document.scripts;
+const count=old.length;
+let ready=false;
+const observer=new MutationObserver(records=>{
+    observer.disconnect();
+    const item=records.find(r=>r.type==='attributes' && r.attributeName==='data-value');
+    if (!ready || !item || item.oldValue!=='first' || item.target.dataset.value!=='other') return;
+    if (records.filter(r=>r.type==='childList').length<2) return;
+    const style=document.createElement('style');
+    document.head.append(style);
+    style.textContent='@supports (display:grid) and (height:clamp(20px, 2em, 60px)) { #state { background:#208760; height:calc(20px * 4 + 12px); color:var(--Test); --Test:white } }';
+    style.sheet.insertRule('#state {padding-inline:26px}',0);
+    if (getComputedStyle(statusNode).color!=='white') return;
+    statusNode.textContent='Dynamic DOM and styles passed';
+});
+const stages=[];
+const controller=new AbortController();
+const capture=e=>{if(e.composedPath()[0]===statusNode) stages.push(e.eventPhase);};
+document.addEventListener('check',capture,{capture:true,once:true});
+document.addEventListener('check',capture,{signal:controller.signal});
+statusNode.addEventListener('check',e=>{stages.push(e.eventPhase);e.preventDefault();},{passive:true});
+const testEvent=new Event('check',{bubbles:true,cancelable:true});
+statusNode.dispatchEvent(testEvent);
+controller.abort();
+statusNode.dispatchEvent(testEvent);
+if (stages.join()!=='1,2,3,2' || testEvent.defaultPrevented || testEvent.composedPath().length)
+    throw new Error('capture, once, passive and signal');
+const map=statusNode.dataset;
+map.ajaxToken='test';
+if (!(map instanceof DOMStringMap) || !('ajaxToken' in map) ||
+    !Object.keys(map).includes('ajaxToken') || statusNode.getAttribute('data-ajax-token')!=='test')
+    throw new Error('DOMStringMap reflection');
+delete map.ajaxToken;
+if (statusNode.hasAttribute('data-ajax-token') || new URL(old[0].src).origin!=='null')
+    throw new Error('dataset or embedded script URL');
+statusNode.dataset.value='first';
+observer.observe(statusNode,{subtree:true,attributes:true,childList:true,attributeOldValue:true});
+statusNode.dataset.value='other';
+statusNode.innerHTML='<script>window.leaked=true<\/script>';
+statusNode.append(document.getElementById('model').content.cloneNode(true));
+const script=document.createElement('script');
+script.text='window.scriptInsert=(window.scriptInsert||0)+1';
+document.head.appendChild(script);
+script.remove();
+document.head.appendChild(script);
+const input='東京 café \u{1F499}';
+const decoder=new TextDecoder();
+const bytes=new TextEncoder().encode(input);
+const decoded=decoder.decode(bytes.slice(0,1),{stream:true})+decoder.decode(bytes.slice(1));
+ready=!!window.coded && !window.leaked && window.scriptInsert===1 &&
+    old.length===count+3 && old.item(0) instanceof HTMLScriptElement &&
+    statusNode.getAttributeNode('data-value').value==='other' &&
+    document.currentScript instanceof HTMLScriptElement &&
+    atob(btoa('lumen'))==='lumen' && decoded===input;
+</script>""".encode("utf-8")
+
+STYLESHEET = (
+    b"<!doctype html><title>Stylesheet</title><style>body{margin:0}"
+    + b"".join(
+        f".unused{n}{{padding:14px;color:#ff2211;display:grid}}".encode() for n in range(2500)
+    )
+    + b"@media screen and (700px <= width < 1000px){main > .field{background:#1a755d;height:120px}}"
+    b"@media (width > 1000px){main > .field{background:red}}"
+    b"</style><main><div class='field'></div></main>"
+)
+LOOP = b"""<!doctype html><title>Time limit</title><p>Script disabled.</p>
+<script>let i=0; for (;;) { i = (i + 1) & 255; }</script>"""
+
+class Pointer:
+    def __init__(self, guest):
+        self.guest = guest
+        self.x, self.y = 1153, 655
+
+    def click(self, x, y):
+        self.guest.move(x - self.x, y - self.y)
+        self.x, self.y = x, y
+        time.sleep(0.35)
+        self.guest.click()
+        time.sleep(0.45)
+
+def pixel(g, name, xy, expected, timeout=14):
+    deadline = time.monotonic() + timeout
+    while True:
+        g.capture(name)
+        with Image.open(OUT / (name + ".png")) as image:
+            color = image.getpixel(xy)[:3]
+        if color == expected:
+            return
+        if time.monotonic() > deadline:
+            raise AssertionError(f"Expected {expected} at {xy}, got {color}.\n{g.log()[-1200:]}")
+        time.sleep(0.25)
+
+def home(g, pointer):
+    g.wait("SETUP page=Welcome", timeout=140)
+    g.key("down")
+    g.key("ret")
+    g.wait("DESKTOP ready", timeout=90)
+    for trial in range(2):
+        mark = len(g.log())
+        g.key("ctrl", "b")
+        g.wait("WEB frame=1", after=mark, timeout=30)
+        time.sleep(0.7)
+        if trial == 0:
+            g.capture("web-start")
+            pointer.click(405, 288)
+            g.capture("web-filter")
+            marker = len(g.log())
+            pointer.click(436, 345)
+            g.wait("WEB frame=1", after=marker, timeout=30)
+            time.sleep(0.7)
+            g.capture("web-convert")
+            pointer.click(468, 296)
+            pointer.click(416, 393)
+            g.key("0")
+            time.sleep(0.65)
+            g.capture("web-temperature")
+            pointer.click(675, 393)
+            time.sleep(0.5)
+            g.capture("web-reverse")
+        else:
+            for _ in range(5):
+                g.key("tab")
+                time.sleep(0.35)
+            marker = len(g.log())
+            g.key("ret")
+            g.wait("WEB frame=1", after=marker, timeout=30)
+            time.sleep(0.5)
+            g.capture("web-keyboard-navigation")
+            print("PASS  keyboard focus and Enter on the converter link", flush=True)
+        g.key("alt", "f4")
+        g.wait("WEB closed", after=mark)
+        time.sleep(0.5)
+    workers = [int(k) for k in re.findall(r"WEB frame=1 .+?worker_kib=(\d+)", g.log())]
+    if len(workers) != 4 or max(workers) > 3 * 1024:
+        raise AssertionError(f"Unexpected start page or converter working set (KiB) {workers}")
+    print(f"PASS  page worker memory in KiB {workers}", flush=True)
+    closed = re.findall(r"WEB closed pool_kib=(\d+)", g.log())
+    if len(closed) != 4 or len(set(closed)) != 1:
+        raise AssertionError(
+            "Page memory was not reclaimed or a navigation was lost.\n" + g.log()[-1100:]
+        )
+    if "WEB page stopped" in g.log() or "KERNEL PANIC" in g.log():
+        raise AssertionError(g.log()[-1200:])
+    print(
+        f"PASS  two page activations and two navigations, pool returns to {closed[0]} KiB",
+        flush=True,
+    )
+
+def local(g, p):
+    open_tools(g, 4)
+    g.key("spc")
+    g.wait("FILES text ready")
+    if "WEB start" in g.log():
+        raise AssertionError("Source preview created a page process")
+    g.key("esc")
+    g.key("ret")
+    g.wait("FILES local page ready")
+    g.wait("WEB frame=1", timeout=35)
+    pixel(g, "web-file-static", (361, 233), (145, 32, 72))
+    pixel(g, "web-file-grid", (849, 233), (247, 248, 251))
+    with Image.open(OUT / "web-file-grid.png") as screen:
+        for point, expected in [
+            ((261, 377), (125, 170, 230)),
+            ((345, 377), (202, 57, 79)),
+            ((429, 377), (243, 169, 39)),
+            ((513, 377), (70, 116, 153)),
+            ((550, 414), (91, 55, 160)),
+        ]:
+            actual = screen.getpixel(point)[:3]
+            if max(abs(a - b) for a, b in zip(actual, expected)) > 3:
+                raise AssertionError(
+                    f"Image or noscript paint at {point} expected {expected}, got {actual}"
+                )
+    print(
+        "PASS  isolated PNG alpha, JPEG, inline SVG and CSS sprite crop, invalid image fallback and noscript paint",
+        flush=True,
+    )
+    p.click(895, 649)
+    pixel(g, "web-file-active", (361, 233), (7, 109, 66))
+    p.click(309, 320)
+    g.type_text("42")
+    pixel(g, "web-file-input", (361, 233), (36, 100, 190))
+
+    for keys in [
+        ("left",),
+        ("shift", "left"),
+        ("9",),
+        ("delete",),
+        ("home",),
+        ("2",),
+        ("home",),
+        ("shift", "end"),
+        ("x",),
+        ("ctrl", "a"),
+        ("5",),
+        ("z",),
+        ("ret",),
+    ]:
+        g.key(*keys)
+        time.sleep(0.12)
+    g.key("tab")
+    time.sleep(0.8)
+    g.capture("web-keyboard-scroll")
+    g.key("ret")
+    time.sleep(0.4)
+    g.key("shift", "tab")
+    time.sleep(0.6)
+    g.key("esc")
+    time.sleep(0.6)
+    g.key("home")
+    pixel(g, "web-file-edited", (361, 233), (105, 48, 180))
+    print(
+        "PASS  form caret, selection, deletion, beforeinput, canceled form submission, Shift-Tab and Enter",
+        flush=True,
+    )
+    print(
+        "PASS  CSS Grid, cascade, event, promise, timer, animation frame, typed input and local network denial",
+        flush=True,
+    )
+    print(
+        "PASS  deferred ES modules, two imports, import map, top-level await and blocked external modules",
+        flush=True,
+    )
+    mark = len(g.log())
+    g.key("alt", "f4")
+    g.wait("focus=Some(Files)", after=mark)
+    time.sleep(0.5)
+    g.key("down")
+    g.key("ret")
+    g.wait("WEB frame=1", after=mark, timeout=35)
+    pixel(g, "web-large-sheet", (361, 233), (26, 117, 93))
+    print("PASS  matched a late media rule after 2,500 unrelated CSS selectors", flush=True)
+    mark = len(g.log())
+    g.key("alt", "f4")
+    g.wait("focus=Some(Files)", after=mark)
+    time.sleep(0.4)
+    g.key("down")
+    g.key("ret")
+    g.wait("WEB frame=1", after=mark, timeout=35)
+    pixel(g, "web-dynamic-off", (291, 260), (169, 33, 36))
+    p.click(895, 649)
+    pixel(g, "web-dynamic-on", (291, 260), (32, 135, 96))
+    print(
+        "PASS  MutationObserver, live script list, inert fragments, CSSOM, inline resources and UTF-8",
+        flush=True,
+    )
+    mark = len(g.log())
+    g.key("alt", "f4")
+    g.wait("focus=Some(Files)", after=mark)
+    time.sleep(0.4)
+    g.key("down")
+    g.key("ret")
+    g.wait("WEB frame=1", after=mark, timeout=35)
+    time.sleep(0.6)
+    mark = len(g.log())
+    p.click(895, 649)
+    g.wait("WEB start isolated=true", after=mark)
+    g.key("ctrl", "t")
+    g.wait("focus=Some(Terminal)", after=mark, timeout=8)
+    g.type_text("hello.exe\n")
+    g.wait("APP exit=hello.exe code=0", after=mark, timeout=20)
+    g.wait("WEB page stopped", after=mark, timeout=35)
+    time.sleep(0.4)
+    if (
+        "KERNEL PANIC" in g.log()
+        or "WEB renderer fault" in g.log()
+        or "WEB subresource=" in g.log()
+    ):
+        raise AssertionError(g.log()[-1200:])
+    print("PASS  another process ran during a runaway script and the page was stopped", flush=True)
+
+def run():
+    with Guest(image=ISO, sound="off") as guest:
+        home(guest, Pointer(guest))
+    with tempfile.TemporaryDirectory(dir=OUT) as directory:
+        disk = Path(directory) / "web-test.img"
+        prepare(
+            disk,
+            files=[
+                (b"DEMO    HTM", "Browser test.html", PAGE),
+                (b"LAYOUT  HTM", "Layout test.html", STYLESHEET),
+                (b"MUTATE  HTM", "Live styles.html", MUTATION),
+                (b"LOOP    HTM", None, LOOP),
+            ],
+        )
+        before = image_digest(disk)
+        with Guest(image=ISO, sound="off", system=disk) as guest:
+            try:
+                local(guest, Pointer(guest))
+            except Exception:
+                if guest.process.poll() is None:
+                    guest.capture("web-local-failure")
+                    print(guest.log()[-1250:])
+                raise
+        if image_digest(disk) != before:
+            raise AssertionError("External document volume changed")
+
+if __name__ == "__main__":
+    run()
