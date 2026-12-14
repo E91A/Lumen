@@ -1,0 +1,33 @@
+# Security model
+
+Use an isolated test VM with replaceable data. Lumen is experimental, unsigned and unaudited. It has no production secure-boot chain, kernel driver ecosystem, comprehensive antivirus, signed update service, trusted storage rollback counter or recovery service. A malicious host, firmware, boot image or device is outside its protections. The testing tools deliberately avoid passthrough of physical disks and host shares.
+
+## Boot and installation
+
+- The UEFI startup code checks the EFI file against its medium's SHA-256 record. The optional helper checks a private image snapshot against its adjacent checksum. An attacker who can replace both data and checksums can bypass these checks. Use a trusted release and an isolated VM.
+- Setup accepts a separate, zero-filled test drive after explicit confirmation. A fast initial eligibility check is followed by a full read before the first write. A read error or any existing content stops installation. A write failure after copying begins can leave a partly initialized disk.
+- A supported source of CPU randomness is required for installation, encrypted saves and TLS. The kernel uses [getrandom](https://docs.rs/getrandom/0.4.4/getrandom/) with its RDRAND backend. The test tools select a CPU model with usable hardware-random instructions. No time-based substitute is used for storage keys.
+- **Never install a diagnostic or lab disk as a personal system.** The lab profile is disposable and unencrypted. The packaged setup images use the standalone installation path.
+
+## Encrypted profiles
+
+Lumen derives a 256-bit key using Argon2id with 19 MiB, two passes and one lane. The installer's independently generated disk identifier supplies a public salt. See the [OWASP Argon2id guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html). Key derivation holds a reserved contiguous workspace only while needed. The password buffer and scratch blocks are wiped after use. Pick a long, unique passphrase. Anyone with the disk can attempt offline guesses.
+
+Two alternating encrypted slots hold the notes, settings and program catalog. Each uses [XChaCha20-Poly1305](https://docs.rs/chacha20poly1305/0.10.1/chacha20poly1305/) with a fresh 24-byte nonce, authenticated disk and slot metadata, and a generation number. Loading chooses the newest authentic copy. Interruptions can leave only the previous generation readable. Replacing the whole disk with an older consistent snapshot can roll back all changes.
+
+An installed profile can store up to eight 4 MiB program snapshots depending on disk size, including their private DLLs. A separate program key is derived with [HKDF](https://www.rfc-editor.org/rfc/rfc5869.html). Each saved file binds the slot, disk, size and name to its authenticated ciphertext. Read-back precedes the journal update. Removal drops the reference. It does not securely erase all historical disk sectors.
+
+**Scope** includes the saved profile and program copies. The EFI partition, disk structure and original external files are outside it. Lock suspends the interactive session, clears the disk key, closes page execution and requires the passphrase again. Session content can remain in RAM. Shutdown is the appropriate end of a shared session. There is no password recovery mechanism.
+
+## Applications
+
+- The kernel gives each user process its own page tables, register state, floating-point state, handles and buffers. Mappings distinguish read-only data, writable non-executable data, executable code and unmapped gaps. The supervisor uses write protection and NX. Diagnostics exercise real CPU faults on forbidden accesses.
+- The [PE reader](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format) checks headers, sections, ranges, relocation blocks, TLS, resource records, imports and supported subsystems. Kernel drivers, writable executable pages and unsupported formats are refused. Private dependencies come from a frozen selection in the executable's directory. System providers cannot be replaced with a sibling DLL. See [Microsoft's DLL search guidance](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security).
+- The review dialog defaults to Cancel. A click on Run once authorizes the checked bytes for that launch. The broker checks every API request against the linked image set, validates user ranges, and schedules callbacks back in user mode. There is no general Win32 access to raw disks, the desktop's profile, host processes, drivers or sockets. Application scratch files are limited and private.
+- Closing an app returns its backing to the kernel. A process must receive initialized pages before they become visible to it. The page renderer has a separate, smaller interface. See [browser isolation](browser.md).
+
+### File checks and antivirus
+
+The built-in [signature table](../assets/security/signatures.rs) blocks exact SHA-256 matches. It contains seven executable indicators from [CISA AA24-131A, Table 7](https://www.cisa.gov/sites/default/files/2024-07/aa24-131a-joint-csa-stopransomware-black-basta_2.pdf#page=6), a Truebot indicator from [CISA AA23-187A](https://www.cisa.gov/sites/default/files/2023-07/aa23-187a-increased-truebot-activity-infects-us-and-canada-based-networks_1.pdf#page=21), and the [digest](https://github.com/Yassine-ElJide/malware-analysis-lab/blob/main/reports/eicar-example.md) of the standard [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/). No malware samples are included. The table has no automatic updates and altered files can evade exact matching. **Verify files** compares program digests and authenticated storage. A matching checksum cannot establish that an application is safe.
+
+The optional Windows picker, `--app` import path and build-time extras ask [AMSI](https://learn.microsoft.com/en-us/windows/win32/api/amsi/nf-amsi-amsiscanbuffer) to scan the entire selected executable on the development computer. Only the [clean or not-detected results](https://learn.microsoft.com/en-us/windows/win32/api/amsi/ne-amsi-amsi_result) are accepted. Scan errors and ambiguous verdicts stop import. Files opened directly in the OS receive **no Windows antivirus scan**. The host checks rely on its trusted software and installed provider. Only run programs you trust.

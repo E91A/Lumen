@@ -1,0 +1,45 @@
+# Performance measurements
+
+The default desktop shortcut gives QEMU 128 MiB of guest RAM. It selects [WHPX](https://www.qemu.org/docs/master/system/whpx.html) when available and uses TCG software emulation otherwise. The launcher prints the selected mode. A live desktop can also run with 96 MiB under the test configuration. Installation and a busy browser can need more contiguous memory.
+
+## What the numbers mean
+
+The kernel reports memory in active allocations, the resident EFI image and fixed boot and stack pages. It separately tracks the space reserved for future kernel allocations. This number excludes free pages, the virtual hardware and the host process. It cannot be used to infer QEMU’s Windows working set. The encrypted unlock path needs a contiguous 19 MiB allocation.
+
+Elapsed times include emulation, device latency, logging and host scheduling. For each sample the harness sends a key through QEMU and waits for a guest marker. Startup here begins at the **Try without installing** selection, after the firmware and Setup have started. The application timing ends at the instrumented marker. Display and monitor latency are outside the measurement.
+
+## Development comparison
+
+Three TCG runs of the early live image were compared with an optimized development build on the same host. Both runs used the live desktop with audio and networking disabled. Values are medians. These are historical development measurements. The current build is measured again during full verification.
+
+| Test | Early build | Optimized development build |
+| --- | ---: | ---: |
+| Active memory at desktop | 94,956 KiB | 21,492 KiB |
+| Live selection to desktop | 400 ms | 75 ms |
+| Open Files | 154 ms | 73 ms |
+| Open Terminal | 196 ms | 74 ms |
+| Run hello.exe | 110 ms | 22 ms |
+
+## Where memory goes
+
+- The desktop keeps packed wallpaper rows, indexed artwork and shared glyphs. It redraws damaged rectangles. A small machine can decode just the visible area.
+- An EXE commits its image and initial stack. Its private heap and stack grow in pages as needed. Closing a program returns its allocation.
+- Browser navigation starts an isolated process. Read-only executable pages can be shared after the loader verifies the relocated image. A page grows its display buffer on demand.
+- The native network client uses a 512 KiB control heap while enabled. The extra 5.5 MiB transfer heap is acquired for a request and returned after the TLS channel goes idle. Turning web access off releases both.
+- A large compressed stylesheet is scanned with a 32 KiB sliding window. The selected rules, the compressed input and the DOM have separate limits. The window size describes the decompressor only.
+
+## Reproduce
+
+After [building the project](development.md), run the tests from PowerShell.
+
+```powershell
+python tools/performance_test.py --name current --trials 5
+python tools/ram_test.py --ram 128 --ram 96 --web
+python tools/build.py --quick --trace-apps
+python tools/browser_benchmark.py --accel whpx --trials 3
+python tools/browser_benchmark.py --accel whpx --live
+python tools/browser_benchmark.py --accel tcg --live
+python tools/build.py
+```
+
+The optional live browser test loads the public Wikipedia landing page and measures the time from each keypress to a validated frame. It stops before submitting the form. Internet latency, server content, cache behavior and the host's available CPU time can change the results. Results are saved under `out`. Keep launch, network, focus and typing measurements separate.
