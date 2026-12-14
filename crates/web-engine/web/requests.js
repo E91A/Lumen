@@ -212,14 +212,15 @@
                 page.local ||
                 url.protocol !== 'https:' ||
                 url.href.length > 480 ||
-                ++nextResource > LIMIT.resources ||
+                (nextResource >= LIMIT.resources &&
+                    (kind !== 'IMAGE' || nextResource >= LIMIT.resources + 8)) ||
                 (kind !== 'CSS' && !(kind === 'IMAGE' && page.images) && !page.scripts)
             )
                 throw new TypeError('This request is not allowed');
             pendingResources.push({
                 kind: external ? 'X' + kind : kind,
                 url: url.href.split('#')[0],
-                id: nextResource,
+                id: ++nextResource,
                 accept,
                 reject,
             });

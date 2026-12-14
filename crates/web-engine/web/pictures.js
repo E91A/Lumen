@@ -3,7 +3,8 @@
     const vectorSources = new WeakMap();
 
     function decodeImage(encoded, vector = false) {
-        const value = port.image(encoded, vector);
+        const count = vector ? 1 : document.querySelectorAll('img').length;
+        const value = port.image(encoded, vector, count);
         if (!value) return null;
         return { id: value >>> 22, width: 1 + ((value >>> 11) & 2047), height: 1 + (value & 2047) };
     }
@@ -92,6 +93,7 @@
         if (!css.aspect) css.aspect = picture.width / picture.height;
         if (!css.max) css.max = ['100%', null];
         box.picture = picture.id;
+        if (typeof w === 'string' && w.endsWith('%')) box.natural = picture.width;
     }
 
     for (const [name, key] of [

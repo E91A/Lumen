@@ -5,7 +5,7 @@ use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOpt
 use zune_jpeg::JpegDecoder;
 use zune_png::PngDecoder;
 
-const MAX_ENTRIES: usize = 12;
+const MAX_ENTRIES: usize = 24;
 const MAX_INPUT: usize = 120 * 1024;
 const MAX_EDGE: usize = 2048;
 const MAX_PIXELS: usize = 192 * 1024;
@@ -189,7 +189,7 @@ impl Bitmap {
 }
 
 impl Pictures {
-    pub fn insert(&mut self, encoded: &[u8]) -> Option<u32> {
+    pub fn insert(&mut self, encoded: &[u8], count: usize) -> Option<u32> {
         if self.decoded.len() >= MAX_ENTRIES
             || encoded.len() > MAX_INPUT.div_ceil(3) * 4
             || self.used >= MAX_RASTER_BYTES
@@ -200,7 +200,7 @@ impl Pictures {
         if data.starts_with(b"\x89PNG") || data.starts_with(b"\xff\xd8") {
             let bitmap = decode(&data)?;
             let natural = (bitmap.width, bitmap.height);
-            self.retain(bitmap, natural)
+            self.retain(bitmap, natural, count)
         } else {
             self.vector(&data)
         }
@@ -233,12 +233,22 @@ impl Pictures {
             channels: 4,
             samples: pixels.take(),
         };
-        self.retain(bitmap, (width, height))
+        self.retain(bitmap, (width, height), 1)
     }
 
-    fn retain(&mut self, bitmap: Bitmap, (width, height): (usize, usize)) -> Option<u32> {
+    fn retain(
+        &mut self,
+        bitmap: Bitmap,
+        (width, height): (usize, usize),
+        count: usize,
+    ) -> Option<u32> {
         let dimensions = (((width - 1) as u32) << 11) | (height - 1) as u32;
-        let picture = bitmap.fit(MAX_RASTER_BYTES - self.used)?;
+        let share = if count <= 1 {
+            MAX_RASTER_BYTES
+        } else {
+            (MAX_RASTER_BYTES - 48 * 1024) / count.min(12)
+        };
+        let picture = bitmap.fit(share.min(MAX_RASTER_BYTES - self.used))?;
         self.used += picture.rgba.len();
         self.decoded.push(picture);
         Some((self.decoded.len() as u32) << 22 | dimensions)
@@ -321,7 +331,7 @@ mod tests {
     fn png_alpha_grayscale_and_jpeg_use_bounded_rgba() {
         let mut images = Pictures::default();
         for (i, s) in [PNG, GRAY, JPEG].into_iter().enumerate() {
-            let code = images.insert(s).unwrap();
+            let code = images.insert(s, 1).unwrap();
             assert_eq!(code, ((i as u32 + 1) << 22) | (2 << 11) | 1);
             assert_eq!(images.decoded[i].rgba.len(), 24);
         }
@@ -342,15 +352,30 @@ mod tests {
             &PNG[..48],
             &JPEG[..44],
         ] {
-            assert!(pictures.insert(invalid).is_none());
+            assert!(pictures.insert(invalid, 1).is_none());
         }
         assert!(buffer((2048, 2048), 16 * 1024 * 1024, ColorSpace::RGBA).is_none());
         assert!(buffer((1, 1), 2, ColorSpace::RGBA).is_none());
         for _ in 0..MAX_ENTRIES {
-            assert!(pictures.insert(PNG).is_some());
+            assert!(pictures.insert(PNG, 1).is_some());
         }
-        assert!(pictures.insert(PNG).is_none());
+        assert!(pictures.insert(PNG, 1).is_none());
         assert_eq!(pictures.used, 24 * MAX_ENTRIES);
+    }
+
+    #[test]
+    fn multi_picture_pages_share_the_same_cache_and_keep_natural_dimensions() {
+        let mut images = Pictures::default();
+        for index in 1..=4 {
+            let rgba = buffer((312, 200), 312 * 200 * 4, ColorSpace::RGBA).unwrap();
+            let id = images.retain(rgba, (312, 200), 4).unwrap();
+            assert_eq!(id, index << 22 | 311 << 11 | 199);
+        }
+        assert!(images.used <= MAX_RASTER_BYTES - 48 * 1024);
+        assert!(images
+            .decoded
+            .iter()
+            .all(|p| p.width > 160 && p.width < 312));
     }
 
     #[test]

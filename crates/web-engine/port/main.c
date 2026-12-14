@@ -49,7 +49,8 @@ extern size_t web_packed_css(const uint8_t *data, size_t length, const char *nam
 extern size_t web_packed_script(const uint8_t *input, size_t length, uint8_t *out, size_t capacity);
 extern int web_bounds(const void *state, uint32_t element, int32_t *rect);
 extern int web_render(void *state, const char *text, size_t length, int batch);
-extern uint32_t web_decode(void *images, const char *encoded, size_t length, int inline_svg);
+extern uint32_t web_decode(void *images, const char *encoded, size_t length, int inline_svg,
+                           uint32_t count);
 
 static int check_time(JSContext *ctx, void *unused) {
     (void)ctx;
@@ -150,14 +151,17 @@ static JSValue page_unpack_css(JSContext *ctx, JSValueConst self, int argc, JSVa
 
 static JSValue page_image(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     (void)self;
-    if ((argc != 1 && argc != 2) || !JS_IsString(argv[0]))
+    uint32_t count = 0;
+    if (argc != 3 || !JS_IsString(argv[0]))
         return JS_NewUint32(ctx, 0);
+    if (JS_ToUint32(ctx, &count, argv[2]))
+        return JS_EXCEPTION;
     size_t length;
     const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
     if (!text)
         return JS_EXCEPTION;
     uint32_t id =
-        web_decode(JS_GetContextOpaque(ctx), text, length, argc == 2 && JS_ToBool(ctx, argv[1]));
+        web_decode(JS_GetContextOpaque(ctx), text, length, JS_ToBool(ctx, argv[1]), count);
     JS_FreeCString(ctx, text);
     return JS_NewUint32(ctx, id);
 }
@@ -317,7 +321,7 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     bind(ctx, port, "collect", page_collect, 0);
     bind(ctx, port, "draw", page_draw, 2);
     bind(ctx, port, "bounds", page_bounds, 1);
-    bind(ctx, port, "image", page_image, 1);
+    bind(ctx, port, "image", page_image, 3);
     bind(ctx, port, "filterStyles", page_filter_css, 2);
     bind(ctx, port, "unpackStyles", page_unpack_css, 2);
     bind(ctx, port, "execute", page_execute, 1);

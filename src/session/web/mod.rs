@@ -345,7 +345,8 @@ impl BrowserService {
                             };
                         permitted
                             && self.ticket.is_none()
-                            && self.requests < 16
+                            && (self.requests < 16
+                                || (self.requests < 24 && message.starts_with("IMAGE ")))
                             && self.attempts <= 48
                             && ticket != 0
                             && self.inbox.bytes().is_none()

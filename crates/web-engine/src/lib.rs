@@ -80,13 +80,14 @@ unsafe extern "C" fn web_decode(
     text: *const u8,
     len: usize,
     inline_svg: i32,
+    count: u32,
 ) -> u32 {
     let cache = unsafe { &mut (*state).images };
     let encoded = unsafe { core::slice::from_raw_parts(text, len) };
     if inline_svg != 0 {
         cache.vector(encoded)
     } else {
-        cache.insert(encoded)
+        cache.insert(encoded, count as usize)
     }
     .unwrap_or(0)
 }
