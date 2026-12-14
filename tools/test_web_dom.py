@@ -30,16 +30,22 @@ async function test(page) {
         request(text) {
             if (text.startsWith('REPORT ')) report = text.slice(7).split(' ').map(Number);
             else requests.push(text);
-            return false;
+            return !!page.stub;
         },
     };
     const handler = evaluate(input.engine);
-    const header = ['LOAD', 800, 450, 0, page.mode, 'https://example.org/', 1, page.mask, page.nonce, 0];
+    const header = ['LOAD', 800, 450, 0, page.mode, 'https://example.org/', 1, page.mask, page.nonce, 0, page.external?1:0];
     handler(header.join('\t') + '\n' + page.html);
     await new Promise(resolve => setImmediate(resolve));
     handler();
+    const first=frame.title;
+    if(page.stub && requests.length===1){
+        handler('RESOURCE\t1\t1\n'+page.stub);
+        await new Promise(resolve=>setImmediate(resolve));
+        handler();
+    }
     const text = frame.nodes.flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
-    return {text, report, requests, title: frame.title};
+    return {text, first, report, requests, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -160,6 +166,27 @@ class DocumentPolicy(unittest.TestCase):
             </script>"""
         )
 
+    def test_style_properties_preserve_case_and_nested_fallbacks(self):
+        self.check_script("""
+        <title>Waiting</title><article id=sample>Example</article>
+        <script>
+        const el=document.getElementById('sample');
+        el.style.setProperty('--Size','1.25');
+        el.style.setProperty('--size','0.5');
+        el.style.setProperty('--Next','var(--Next)');
+        el.style.fontSize='var(--missing,calc(var(--Size) * 1rem))';
+        el.style.color='var(--Next, rgb(5, 6, 7))';
+        el.style.border='1px solid red';
+        el.style.borderInlineStartWidth='3px';
+        el.style.borderStartStartRadius='6px';
+        const s=getComputedStyle(el);
+        if(s.fontSize==='20px' && s.color==='rgb(5, 6, 7)' &&
+           s.borderLeftWidth==='3px' && s.borderRightWidth==='1px' &&
+           s.borderTopLeftRadius==='6px' && el.style.getPropertyValue('--Size')==='1.25')
+            document.title='Passed';
+        </script>
+        """)
+
     def test_form_data_entries_and_private_field_exclusion(self):
         self.check_script("""
         <title>Waiting</title><form>
@@ -179,6 +206,36 @@ class DocumentPolicy(unittest.TestCase):
             document.title='Passed';
         </script>
         """)
+
+    def test_loading_and_permission_messages_do_not_replace_live_dom(self):
+        html = '<title>Reports</title><div></div><script src="/app.js"></script>'
+        stub = "document.querySelector('div').textContent='Page rendered';"
+        pages = [
+            dict(mode="ACTIVE", mask=32, nonce="", html=html, stub=stub),
+            dict(mode="READ", mask=32, nonce="", html=html, external=True),
+            dict(mode="ACTIVE", mask=2, nonce="", html=html, external=True),
+            dict(mode="STYLED", mask=0, nonce="", html=html),
+        ]
+        live, quiet, no_assets, restricted = evaluate(pages)
+        self.assertEqual(live["first"], "Loading page")
+        self.assertEqual(live["text"], "Page rendered")
+        self.assertEqual(live["title"], "Reports")
+        self.assertIn("Run scripts", quiet["text"])
+        self.assertIn("Load external", no_assets["text"])
+        self.assertNotIn("Run scripts", restricted["text"])
+        for value in (quiet, no_assets, restricted):
+            self.assertEqual(value["title"], "Page summary")
+            self.assertEqual(value["requests"], [])
+
+    def test_labelled_password_stays_empty_and_control_reset_is_inline(self):
+        html = """<style>a{border:0;padding:0;display:inline}</style>
+        <p>Click <a href="/news">here</a> for articles.</p>
+        <label for=p>Access key</label><input id=p type=password value=hidden>"""
+        result = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]
+        self.assertTrue(result["password"])
+        self.assertNotIn("hidden", result["text"])
+        self.assertNotIn("unavailable", result["text"])
+        self.assertLessEqual(result["nodes"], 5)
 
     def test_inserted_script_nonce(self):
         cases = [

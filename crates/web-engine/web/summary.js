@@ -110,12 +110,15 @@
     function needsSummary(body, level = 0) {
         if (
             page.local ||
-            !page.loaded ||
-            (!information.title && !information.links.length && !information.body)
+            (!page.scripts && !information.title && !information.links.length && !information.body)
         )
             return false;
         if (!body?._computed || level > LIMIT.depth) return true;
-        if (interactive.has(body.localName) || pictureNodes.get(body)?.picture || listens(body))
+        if (
+            interactive.has(body.localName) ||
+            pictureNodes.get(body)?.picture ||
+            body._computed.raw['background-image']?.includes('url(')
+        )
             return false;
         for (const n of body.childNodes) {
             if (
@@ -129,6 +132,7 @@
 
     function summaryInput(type, content, mods) {
         if (!information.visible) return false;
+        if (information.loading) return true;
         const total = information.links.length;
         if (type === 'BLUR') {
             information.index = -1;
@@ -150,8 +154,8 @@
         const dark = page.dark;
         const ink = dark ? 0xfff0f0f3 : 0xff20242a,
             secondary = dark ? 0xffb3b4ba : 0xff555d65;
-        const accent = dark ? 0xffff995d : 0xffa53e0e;
-        const pad = clamp(Math.round((page.width - 700) / 2), 24, 160);
+        const accent = dark ? 0xff96c2f0 : 0xff295b94;
+        const pad = clamp(Math.round((page.width - 620) / 2), 20, 240);
         const items = [{ parent: 0 }, { parent: 0, css: { padding: [28, pad, 32, pad] } }];
 
         function paragraph(value, font, color, line, space) {
@@ -164,25 +168,55 @@
                 });
         }
 
-        paragraph(information.title || page.location.host, 10, ink, 32, 8);
-        paragraph(information.description, 5, ink, 22, 14);
-        paragraph(information.body, 5, ink, 22, 14);
-        const links = information.links;
-        let note = page.scripts
-            ? 'The interactive page didn’t finish loading.'
-            : 'The page has no visible content with scripts off.';
-        if (links.length) note += ' These links came with the page.';
-        paragraph(note, 3, secondary, 20, 16);
-        const columns = page.width >= 730 ? 3 : page.width >= 510 ? 2 : 1;
-        const parent = items.length;
+        information.loading = !page.loaded || (page.scripts && !finished && loadCount > 0);
+        const background = dark ? 0xff18181b : 0xfffcfcfc;
+        if (information.loading) {
+            information.index = -1;
+            const host = publicLabel(page.location.host, 160);
+            items[1].css.padding = [Math.max(20, Math.round(page.height * 0.34)), pad, 20, pad];
+            items[1].align = 'center';
+            paragraph('Opening ' + host + '…', 8, ink, 28, 8);
+            paragraph(
+                page.loaded ? 'Loading scripts and styles' : 'Loading the page',
+                3,
+                secondary,
+                20,
+                0
+            );
+            for (const item of items.slice(2)) item.align = 'center';
+            return {
+                width: page.width,
+                height: page.height,
+                title: 'Loading page',
+                background,
+                nodes: items,
+            };
+        }
+        let heading = 'Page summary';
+        let note = 'Lumen could not display the full page.';
+        if (page.canRun && !page.scripts) {
+            heading = 'Scripts are off';
+            note = 'This page needs JavaScript. If you trust this site, choose Run scripts below.';
+            if (page.canLoadExternal && !page.external)
+                note += ' It may also need Load external for files from other domains.';
+        } else if (page.canLoadExternal && !page.external) {
+            heading = 'External files are off';
+            note =
+                'This site uses files from other domains. Choose Load external below to allow its styles and scripts for this visit.';
+        }
+        paragraph(heading, 10, ink, 32, 8);
+        paragraph(note, 5, secondary, 22, 22);
         items.push({
             parent: 1,
-            css: {
-                display: 'grid',
-                columns: Array.from({ length: columns }, () => ({ min: 0, fr: 1 })),
-                gap: [16, 3],
-            },
+            background: dark ? 0xff343438 : 0xffdce0e4,
+            css: { size: [null, 1], margin: [0, 0, 20, 0] },
         });
+        paragraph(information.title || page.location.host, 7, ink, 24, 7);
+        paragraph(information.description, 5, secondary, 22, 12);
+        paragraph(information.body, 5, ink, 22, 14);
+        const links = information.links;
+        if (links.length) paragraph('Links from this page', 4, ink, 21, 5);
+        const parent = 1;
         const start = 32768;
         for (let i = 0; i < links.length; i++) {
             const { url, label } = links[i];
@@ -200,7 +234,7 @@
             width: page.width,
             height: page.height,
             title: 'Page summary',
-            background: dark ? 0xff18181b : 0xfffcfcfc,
+            background,
             editing: false,
             focus: information.index < 0 ? 0 : start + information.index,
             nodes: items,

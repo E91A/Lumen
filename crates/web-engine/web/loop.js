@@ -125,6 +125,7 @@
         ) {
             page.scripts = false;
             page.noStyle = true;
+            page.canRun = page.canLoadExternal = false;
             page.external = false;
             page.images = false;
         }

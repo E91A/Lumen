@@ -19,6 +19,8 @@
         page.protected = protectedPage;
         allowed = protectedPage ? Number(fields[7]) & 511 : 511;
         nonce = protectedPage ? fields[8] || '' : '';
+        page.canRun = mode === 'READ' || mode === 'ACTIVE';
+        page.canLoadExternal = fields[10] === '1';
         page.external = protectedPage && !page.local && fields[9] === '1';
         page.forms = !protectedPage && !page.local && (mode === 'READ' || mode === 'ACTIVE');
         page.images = !!(allowed & (rights.image | rights.dataImage));
