@@ -284,7 +284,7 @@
         }
 
         function add(el, parent, depth) {
-            if (count >= LIMIT.boxes || depth > 26 || remaining <= 0) return;
+            if (count >= LIMIT.boxes || depth > LIMIT.depth || remaining <= 0) return;
             const c = el._computed;
             if (!c) return;
             const graphic = el.localName === 'img' || el.localName === 'svg';

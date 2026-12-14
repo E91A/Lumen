@@ -16,7 +16,7 @@ use taffy::{compute_leaf_layout, prelude::*};
 use update::{Layer, Retained, Target};
 
 const MAX_NODES: usize = 512;
-const MAX_DEPTH: usize = 28;
+const MAX_DEPTH: usize = 46;
 const MAX_TEXT: usize = 64 * 1024;
 
 #[derive(Default, Deserialize)]

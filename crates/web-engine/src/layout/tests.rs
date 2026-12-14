@@ -222,3 +222,24 @@ fn element_geometry_stays_local_to_the_last_layout() {
         .unwrap();
     assert_eq!(scene.bounds(38), None);
 }
+
+#[test]
+fn nested_form_fits_the_dom_depth_budget() {
+    fn nested(depth: usize) -> String {
+        let mut scene = String::from(r#"{"width":600,"height":420,"nodes":[{}"#);
+        for parent in 0..depth {
+            scene.push_str(&std::format!(
+                r#",{{"parent":{parent},"css":{{"display":"flex","direction":"column"}}}}"#
+            ));
+        }
+        scene.push_str(&std::format!(
+            r#",{{"parent":{depth},"node":8,"runs":[{{"text":"Field"}}]}}]}}"#
+        ));
+        scene
+    }
+
+    let bytes = render(nested(42).as_bytes()).unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    assert_eq!(frame.target(2, 4), Some((8, "")));
+    assert!(render(nested(MAX_DEPTH).as_bytes()).is_none());
+}
