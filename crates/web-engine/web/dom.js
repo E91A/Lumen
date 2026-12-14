@@ -234,6 +234,8 @@
             if (deep && this.localName === 'template') copy.content = this.content.cloneNode(true);
             if (this._attributes)
                 for (const [k, v] of Object.entries(this._attributes)) copy.setAttribute(k, v);
+            if (nonceValues.has(this)) nonceValues.set(copy, nonceValues.get(this));
+            if (invalidNonces.has(this)) invalidNonces.add(copy);
             if (deep) for (const n of this.childNodes) copy.appendChild(n.cloneNode(true));
             return copy;
         }
@@ -403,11 +405,11 @@
         }
 
         get nonce() {
-            return nonceValues.get(this) || this.getAttribute('nonce') || '';
+            return nonceValues.get(this) ?? '';
         }
 
         set nonce(value) {
-            this.setAttribute('nonce', value);
+            nonceValues.set(this, String(value));
         }
 
         get innerText() {
@@ -548,8 +550,8 @@
             const previous = this.getAttribute(k);
             this._attributes[k] = String(v);
             if (k === 'nonce') {
-                nonceValues.delete(this);
-                approved.delete(this);
+                nonceValues.set(this, this._attributes[k]);
+                if (this.isConnected) concealNonce(this);
             }
             if (k === 'style') {
                 if (this._style) this._style.cssText = v;
@@ -567,10 +569,7 @@
             if (!this.hasAttribute(k)) return;
             const previous = this.getAttribute(k);
             delete this._attributes[k];
-            if (k === 'nonce') {
-                nonceValues.delete(this);
-                approved.delete(this);
-            }
+            if (k === 'nonce') nonceValues.delete(this);
             if (k === 'style') {
                 delete this._inline;
                 delete this._style;

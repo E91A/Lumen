@@ -94,7 +94,7 @@
             if (key === 'style' && page.inlineStyle) el.setAttribute(key, value);
             else el._attributes[key] = value;
         }
-        if (nonce) authorizeNonce(el, raw, invalid || count > 64);
+        readNonce(el, invalid || count > 64 || raw.includes('<'));
     }
 
     function vectorEnd(source, pos) {

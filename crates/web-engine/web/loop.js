@@ -128,7 +128,6 @@
             page.external = false;
             page.images = false;
         }
-        nonce = '';
         for (const e of elements) {
             if (page.noStyle) continue;
             if (!page.scripts && e.localName !== 'style' && e.localName !== 'link') continue;

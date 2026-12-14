@@ -47,7 +47,7 @@
     function dataText(url, kind, element) {
         const permitted =
             kind === 'SCRIPT'
-                ? page.scripts && (page.dataScripts || approved.has(element)) && dataScript.test(url)
+                ? page.scripts && (page.dataScripts || matchesNonce(element)) && dataScript.test(url)
                 : kind === 'CSS' && page.dataStyles && !page.noStyle && dataCSS.test(url);
         if (!permitted || url.length > 163900) throw new TypeError('Unsupported inline resource');
         const start = url.indexOf(',');

@@ -143,6 +143,7 @@
 
     function inserted(el) {
         if (el.nodeType !== 1) return;
+        concealNonce(el);
         switch (el.localName) {
             case 'script':
                 connectedScript(el);

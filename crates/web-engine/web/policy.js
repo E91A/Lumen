@@ -11,11 +11,12 @@
     };
     let allowed = 0,
         nonce = '';
-    const approved = new WeakSet(),
+    const invalidNonces = new WeakSet(),
         nonceValues = new WeakMap();
 
     function permissions(mode, fields) {
         const protectedPage = fields[6] === '1';
+        page.protected = protectedPage;
         allowed = protectedPage ? Number(fields[7]) & 511 : 511;
         nonce = protectedPage ? fields[8] || '' : '';
         page.external = protectedPage && !page.local && fields[9] === '1';
@@ -31,19 +32,25 @@
         page.handlers = !!(allowed & rights.inlineScript);
     }
 
-    function authorizeNonce(el, raw, duplicate) {
-        if (
-            !nonce ||
-            el.localName !== 'script' ||
-            duplicate ||
-            raw.includes('<') ||
-            el._attributes.nonce !== nonce ||
-            Object.values(el._attributes).some(s => /<(?:script|style)/i.test(s))
-        )
-            return;
-        approved.add(el);
-        nonceValues.set(el, el._attributes.nonce);
-        el._attributes.nonce = '';
+    function readNonce(el, invalid) {
+        if (invalid && nonce && el.localName === 'script') invalidNonces.add(el);
+        const value = el._attributes.nonce;
+        if (value === undefined) return;
+        nonceValues.set(el, value);
+        concealNonce(el);
+    }
+
+    function concealNonce(el) {
+        if (page.protected && el._attributes.nonce !== undefined) el._attributes.nonce = '';
+    }
+
+    function matchesNonce(el) {
+        if (!nonce || nonceValues.get(el) !== nonce || invalidNonces.has(el)) return false;
+        const markup = /<(?:link|script|style)/i;
+        for (const [k, v] of Object.entries(el._attributes)) {
+            if (markup.test(k) || markup.test(v)) return false;
+        }
+        return true;
     }
 
     function permitNetwork(kind) {
@@ -62,8 +69,8 @@
 
     function permittedScript(el) {
         if (!page.scripts) return false;
-        if (!el.hasAttribute('src')) return page.handlers || approved.has(el);
-        if (dataScript.test(el.src)) return page.dataScripts || approved.has(el);
+        if (!el.hasAttribute('src')) return page.handlers || matchesNonce(el);
+        if (dataScript.test(el.src)) return page.dataScripts || matchesNonce(el);
         if (permitNetwork('SCRIPT')) return true;
         if (!page.external) return false;
         const url = URL.parse(el.src, page.location.href);
