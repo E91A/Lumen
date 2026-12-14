@@ -83,6 +83,10 @@ impl<'a> Pool<'a> {
         }
     }
 
+    pub unsafe fn usable_size(ptr: NonNull<u8>) -> usize {
+        unsafe { TlsfPool::allocation_usable_size(ptr) }
+    }
+
     pub unsafe fn reallocate(
         &mut self,
         ptr: NonNull<u8>,
@@ -126,6 +130,27 @@ mod tests {
 
     fn layout(size: usize) -> Layout {
         Layout::from_size_align(size, 16).unwrap()
+    }
+
+    #[test]
+    fn usable_size_survives_rounding_reuse_and_reallocation() {
+        let (_storage, mut pool) = setup(16 * PAGE);
+        let mut grow = |n: usize| n.next_power_of_two().min(16 * PAGE);
+        for n in [1, 15, 16, 17, 47, 48, 49, 1024, 4095, 8192] {
+            unsafe {
+                let p = pool.allocate(layout(n), &mut grow).unwrap();
+                assert_eq!(p.as_ptr() as usize % 16, 0);
+                let extra = Pool::usable_size(p);
+                assert!(extra >= n && extra <= 16 * PAGE);
+                p.as_ptr().write_bytes(0xd3, extra);
+                let next = pool.reallocate(p, layout(extra + 128), &mut grow).unwrap();
+                assert!(Pool::usable_size(next) >= extra + 128);
+                assert!(core::slice::from_raw_parts(next.as_ptr(), extra)
+                    .iter()
+                    .all(|&b| b == 0xd3));
+                pool.deallocate(next, 16);
+            }
+        }
     }
 
     #[test]

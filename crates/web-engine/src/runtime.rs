@@ -45,19 +45,8 @@ unsafe impl GlobalAlloc for Heap {
     }
 }
 
-fn c_layout(size: usize) -> Option<Layout> {
-    Layout::from_size_align(size.max(1).checked_add(C_ALIGNMENT)?, C_ALIGNMENT).ok()
-}
-
-unsafe fn payload(base: *mut u8, size: usize) -> *mut u8 {
-    if base.is_null() {
-        return base;
-    }
-
-    unsafe {
-        base.cast::<usize>().write(size.max(1));
-        base.add(C_ALIGNMENT)
-    }
+fn c_layout(bytes: usize) -> Option<Layout> {
+    Layout::from_size_align(bytes.max(1), C_ALIGNMENT).ok()
 }
 
 #[no_mangle]
@@ -65,46 +54,34 @@ pub extern "C" fn malloc(bytes: usize) -> *mut u8 {
     let Some(layout) = c_layout(bytes) else {
         return ptr::null_mut();
     };
-
-    unsafe { payload(HEAP.alloc(layout), bytes) }
+    unsafe { HEAP.alloc(layout) }
 }
 
 #[no_mangle]
 pub extern "C" fn calloc(count: usize, bytes: usize) -> *mut u8 {
-    let Some(size) = count.checked_mul(bytes) else {
+    let Some(layout) = count.checked_mul(bytes).and_then(c_layout) else {
         return ptr::null_mut();
     };
-    let Some(layout) = c_layout(size) else {
-        return ptr::null_mut();
-    };
-
-    unsafe { payload(HEAP.alloc_zeroed(layout), size) }
+    unsafe { HEAP.alloc_zeroed(layout) }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn _msize(addr: *mut u8) -> usize {
-    if addr.is_null() {
-        return 0;
-    }
-
-    unsafe { addr.sub(C_ALIGNMENT).cast::<usize>().read() }
+    NonNull::new(addr).map_or(0, |p| unsafe { Pool::usable_size(p) })
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn free(addr: *mut u8) {
-    if !addr.is_null() {
-        unsafe {
-            let p = NonNull::new_unchecked(addr.sub(C_ALIGNMENT));
-            (*HEAP.0.get()).deallocate(p, C_ALIGNMENT);
-        }
+    if let Some(p) = NonNull::new(addr) {
+        unsafe { (*HEAP.0.get()).deallocate(p, C_ALIGNMENT) }
     }
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn realloc(addr: *mut u8, size: usize) -> *mut u8 {
-    if addr.is_null() {
+    let Some(p) = NonNull::new(addr) else {
         return malloc(size);
-    }
+    };
     if size == 0 {
         unsafe {
             free(addr);
@@ -114,10 +91,5 @@ pub unsafe extern "C" fn realloc(addr: *mut u8, size: usize) -> *mut u8 {
     let Some(layout) = c_layout(size) else {
         return ptr::null_mut();
     };
-
-    unsafe {
-        let p = NonNull::new_unchecked(addr.sub(C_ALIGNMENT));
-        let next = (*HEAP.0.get()).reallocate(p, layout, grow);
-        payload(next.map_or(ptr::null_mut(), NonNull::as_ptr), size)
-    }
+    unsafe { (*HEAP.0.get()).reallocate(p, layout, grow) }.map_or(ptr::null_mut(), NonNull::as_ptr)
 }
