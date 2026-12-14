@@ -1,3 +1,48 @@
+    const constructingForms = new WeakSet();
+    class FormDataEvent extends Event {
+        constructor(type, options = {}) {
+            if (!(options.formData instanceof FormData)) throw new TypeError('Expected form data');
+            super(type, options);
+            this.formData = options.formData;
+        }
+    }
+
+    class FormData extends StringPairs {
+        constructor(form, submitter = null) {
+            super();
+            if (form === undefined) return;
+            if (!(form instanceof HTMLFormElement)) throw new TypeError('Expected a form');
+            if (
+                submitter !== null &&
+                (!(submitter instanceof Element) || !submitButton(submitter) || submitter.form !== form)
+            )
+                throw new TypeError('Invalid submit button');
+            if (constructingForms.has(form)) throw new Error('Already reading this form');
+            constructingForms.add(form);
+            try {
+                for (const el of form.elements) {
+                    const type = el.type.toLowerCase(),
+                        name = el.name;
+                    if (!name || el.disabled || el.closest('fieldset[disabled],datalist')) continue;
+                    if (['password', 'file', 'image', 'reset', 'button'].includes(type)) continue;
+                    if ((el.localName === 'button' || type === 'submit') && el !== submitter) continue;
+                    if (type === 'radio' || type === 'checkbox') {
+                        if (el.checked) this.append(name, el.hasAttribute('value') ? el.value : 'on');
+                    } else if (el.localName === 'select' && el.multiple) {
+                        for (const option of el.options)
+                            if (option.hasAttribute('selected') && !option.disabled)
+                                this.append(name, option.value);
+                    } else this.append(name, el.value);
+                }
+                form.dispatchEvent(new FormDataEvent('formdata', { formData: this, bubbles: true }));
+            } finally {
+                constructingForms.delete(form);
+            }
+        }
+    }
+    define('FormData', FormData);
+    define('FormDataEvent', FormDataEvent);
+
     class SubmitEvent extends Event {
         constructor(type, options = {}) {
             super(type, options);

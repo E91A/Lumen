@@ -1,17 +1,6 @@
-    class URLSearchParams {
-        constructor(source = '') {
+    class StringPairs {
+        constructor() {
             this.items = [];
-            if (typeof source === 'string') {
-                const decode = v => attempt(() => decodeURIComponent(v.replace(/\+/g, ' '))) ?? '';
-                for (const pair of source.replace(/^\?/, '').split('&')) {
-                    if (!pair) continue;
-                    const [key, ...value] = pair.split('=');
-                    this.append(decode(key), decode(value.join('=')));
-                }
-            } else {
-                for (const [k, v] of Array.isArray(source) ? source : Object.entries(source))
-                    this.append(k, v);
-            }
         }
 
         append(k, v) {
@@ -23,8 +12,14 @@
         }
 
         set(k, v) {
-            this.delete(k);
-            this.append(k, v);
+            const key = String(k),
+                value = String(v);
+            const first = this.items.findIndex(([name]) => name === key);
+            if (first < 0) this.items.push([key, value]);
+            else {
+                this.items[first][1] = value;
+                this.items = this.items.filter(([name], i) => i === first || name !== key);
+            }
         }
 
         get(k) {
@@ -37,6 +32,42 @@
 
         has(k) {
             return this.get(k) !== null;
+        }
+
+        entries() {
+            return this.items[Symbol.iterator]();
+        }
+
+        *keys() {
+            for (const [k] of this.items) yield k;
+        }
+
+        *values() {
+            for (const [, v] of this.items) yield v;
+        }
+
+        forEach(fn, thisArg) {
+            for (const [k, v] of this.items) fn.call(thisArg, v, k, this);
+        }
+
+        [Symbol.iterator]() {
+            return this.entries();
+        }
+    }
+    class URLSearchParams extends StringPairs {
+        constructor(source = '') {
+            super();
+            if (typeof source === 'string') {
+                const decode = v => attempt(() => decodeURIComponent(v.replace(/\+/g, ' '))) ?? '';
+                for (const pair of source.replace(/^\?/, '').split('&')) {
+                    if (!pair) continue;
+                    const [key, ...value] = pair.split('=');
+                    this.append(decode(key), decode(value.join('=')));
+                }
+            } else {
+                for (const [k, v] of source?.[Symbol.iterator] ? source : Object.entries(source))
+                    this.append(k, v);
+            }
         }
 
         toString() {
@@ -60,28 +91,8 @@
             return this.items.length;
         }
 
-        entries() {
-            return this.items[Symbol.iterator]();
-        }
-
-        *keys() {
-            for (const [k] of this.items) yield k;
-        }
-
-        *values() {
-            for (const [, v] of this.items) yield v;
-        }
-
-        forEach(fn, thisArg) {
-            for (const [k, v] of this.items) fn.call(thisArg, v, k, this);
-        }
-
         sort() {
             this.items.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-        }
-
-        [Symbol.iterator]() {
-            return this.entries();
         }
     }
     class URL {
