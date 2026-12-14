@@ -34,7 +34,7 @@ fn abort(_: &core::panic::PanicInfo<'_>) -> ! {
 
 #[cfg(not(test))]
 #[no_mangle]
-pub unsafe extern "C" fn web_start(pool: *mut u8, len: usize, seed: usize, epoch_ms: u64) -> ! {
+unsafe extern "C" fn web_start(pool: *mut u8, len: usize, seed: usize, epoch_ms: u64) -> ! {
     unsafe {
         runtime::init(pool, len);
         let mut state = State::default();
