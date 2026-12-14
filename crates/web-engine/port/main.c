@@ -14,6 +14,18 @@ static uint64_t deadline;
 static int expired;
 static uint32_t stage;
 
+static struct {
+    JSValue script;
+    const uint8_t *body;
+    size_t length;
+    size_t size;
+} archive;
+
+typedef int (*ScriptReader)(const uint8_t *, size_t, size_t, uint8_t *, size_t);
+extern int web_script_slice(const uint8_t *, size_t, size_t, uint8_t *, size_t);
+extern JSValue eval_packed(JSContext *, const char *, size_t, const uint8_t *, size_t,
+                           ScriptReader);
+
 static JSValue page_stage(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     (void)self;
     uint32_t value = 0;
@@ -172,9 +184,14 @@ static JSValue page_execute(JSContext *ctx, JSValueConst self, int argc, JSValue
     const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
     if (!text)
         return JS_EXCEPTION;
-    JSValue result = length <= MAX_SCRIPT
-                         ? JS_Eval(ctx, text, length, "page.js", JS_EVAL_TYPE_GLOBAL)
-                         : JS_ThrowRangeError(ctx, "Script exceeds the page limit");
+    JSValue result;
+    if (length > MAX_SCRIPT)
+        result = JS_ThrowRangeError(ctx, "Script exceeds the page limit");
+    else if (archive.body && archive.size == length &&
+             JS_VALUE_GET_PTR(archive.script) == JS_VALUE_GET_PTR(argv[0]))
+        result = eval_packed(ctx, text, length, archive.body, archive.length, web_script_slice);
+    else
+        result = JS_Eval(ctx, text, length, "page.js", JS_EVAL_TYPE_GLOBAL);
     JS_FreeCString(ctx, text);
     return result;
 }
@@ -216,6 +233,12 @@ static JSValue read_script(JSContext *ctx, const uint8_t *body, size_t length) {
     JSValue result =
         written == size ? JS_NewStringLen(ctx, (const char *)source, size) : JS_UNDEFINED;
     free(source);
+    if (JS_IsString(result) && length < size) {
+        archive.script = JS_DupValue(ctx, result);
+        archive.body = body;
+        archive.length = length;
+        archive.size = size;
+    }
     if (JS_IsException(result)) {
         JS_FreeValue(ctx, JS_GetException(ctx));
         return JS_UNDEFINED;
@@ -275,8 +298,12 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     if (!runtime)
         web_stop(1);
     const size_t heap = web_heap_limit();
-    const size_t limit =
-        heap > 5u * 1024u * 1024u ? (heap - 1536u * 1024u) * 4u / 5u : 3200u * 1024u;
+    const size_t mib = 1024u * 1024u;
+    size_t limit = 3200u * 1024u;
+    if (heap >= 32u * mib)
+        limit = heap - 4u * mib;
+    else if (heap > 5u * mib)
+        limit = (heap - 1536u * 1024u) * 4u / 5u;
     JS_SetMemoryLimit(runtime, limit);
     JS_SetMaxStackSize(runtime, 768u * 1024u);
     JS_SetInterruptHandler(runtime, check_time, NULL);
@@ -324,7 +351,7 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
         deadline = web_milliseconds() + 3500;
         JSValue script = JS_UNDEFINED;
         JSValue text = read_message(ctx, message, used, &script);
-        if (message != input)
+        if (!archive.body && message != input)
             free(message);
         if (JS_IsException(text))
             web_stop(1);
@@ -341,6 +368,12 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
                 JS_FreeValue(job, JS_GetException(job));
         }
 
+        if (archive.body) {
+            JS_FreeValue(ctx, archive.script);
+            archive.body = NULL;
+            if (message != input)
+                free(message);
+        }
         deadline = web_milliseconds() + 3500;
         dispatch(ctx, handler, JS_UNDEFINED, JS_UNDEFINED, 1);
     }

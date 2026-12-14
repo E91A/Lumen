@@ -8,6 +8,7 @@ def share_sources(source: bytes) -> bytes:
     for name in (b"JSFunctionDef", b"JSFunctionBytecode", b"JSParseState"):
         end = b"} " + name + b";"
         replace(end, b"    struct ScriptText *script_owner;\n" + end)
+    replace(b"    int source_len;\n", b"    int source_len;\n    uint32_t script_offset;\n", 2)
     replace(b"} JSParseState;", b'} JSParseState;\n#include "script_text.h"')
     replace(
         b"err = js_parse_program(s);",
@@ -32,7 +33,11 @@ def share_sources(source: bytes) -> bytes:
     )
     replace(
         b"b->source = fd->source;",
-        b"b->source = fd->source;\n    b->script_owner = fd->script_owner;",
+        b"b->script_owner = fd->script_owner;\n    b->script_offset = fd->script_offset;\n    b->source = b->script_owner && b->script_owner->packed ? NULL : fd->source;",
+    )
+    replace(
+        b"if (b->source)\n            return JS_NewStringLen(ctx, b->source, b->source_len);",
+        b"if (b->script_owner && b->script_owner->packed)\n            return archived_text(ctx,b);\n        if (b->source)\n            return JS_NewStringLen(ctx, b->source, b->source_len);",
     )
     replace(
         b"js_free_rt(rt, b->source);",

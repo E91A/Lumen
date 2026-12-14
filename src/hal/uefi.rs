@@ -244,7 +244,7 @@ unsafe fn prepare(image: Handle, system: *const SystemTable) -> Option<(Boot, us
     let mut banks = [Region::default(); MAX_BANKS];
     let mut total = 0usize;
 
-    let minimum = 52 * 1024 * 1024 + extra * PAGE;
+    let minimum = 76 * 1024 * 1024 + extra * PAGE;
     for (i, bank) in banks.iter_mut().enumerate() {
         let more = if i == 0 { extra } else { 0 };
         let Some(region) = ARENA_MIB.into_iter().find_map(|mib| {

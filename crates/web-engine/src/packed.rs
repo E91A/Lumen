@@ -52,6 +52,35 @@ pub fn filter(bytes: &[u8], keys: &str) -> Option<String> {
     }
     let input = member::member(bytes, LIMIT).ok()?;
     let mut rules = Rules::new(keys)?;
+    stream(input, |_, chunk| rules.push(chunk))?;
+    rules.finish()
+}
+
+pub fn script_slice(bytes: &[u8], offset: usize, output: &mut [u8]) -> Option<()> {
+    if bytes.len() > 1024 * 1024 || output.is_empty() {
+        return None;
+    }
+    let input = member::member(bytes, SCRIPT_LIMIT).ok()?;
+    let end = offset.checked_add(output.len())?;
+    if end > input.size {
+        return None;
+    }
+    stream(input, |start, chunk| {
+        let lo = offset.max(start);
+        let hi = end.min(start + chunk.len());
+        if lo < hi {
+            output[lo - offset..hi - offset].copy_from_slice(&chunk[lo - start..hi - start]);
+        }
+        Some(())
+    })?;
+    core::str::from_utf8(output).ok()?;
+    (!output.contains(&0)).then_some(())
+}
+
+fn stream(
+    input: member::Member<'_>,
+    mut visit: impl FnMut(usize, &[u8]) -> Option<()>,
+) -> Option<()> {
     let mut window = Vec::new();
     window.try_reserve_exact(WINDOW).ok()?;
     window.resize(WINDOW, 0);
@@ -68,7 +97,7 @@ pub fn filter(bytes: &[u8], keys: &str) -> Option<String> {
         }
         let chunk = &window[..len];
         hash.update(chunk);
-        rules.push(chunk)?;
+        visit(written - len, chunk)?;
         match status {
             TINFLStatus::HasMoreOutput if len == WINDOW => continue,
             TINFLStatus::Done if consumed == input.deflated.len() && written == input.size => break,
@@ -78,7 +107,7 @@ pub fn filter(bytes: &[u8], keys: &str) -> Option<String> {
     if hash.finalize() != input.crc {
         return None;
     }
-    rules.finish()
+    Some(())
 }
 
 #[cfg(test)]
@@ -114,6 +143,26 @@ mod tests {
         for body in [b"hi\0!".as_slice(), b"\xfe\xff", b""] {
             assert!(script(&gzip(body), &mut output[..body.len() + 1]).is_none());
         }
+    }
+
+    #[test]
+    fn archived_function_source_is_exact_across_window_boundaries() {
+        let code = "function f(){ return 'été 東京' }".as_bytes();
+        let mut input = alloc::vec![b' '; 3*WINDOW];
+        let offset = WINDOW - 5;
+        input[offset..offset + code.len()].copy_from_slice(code);
+        let mut payload = gzip(&input);
+        let mut result = alloc::vec![0;code.len()];
+        assert_eq!(script_slice(&payload, offset, &mut result), Some(()));
+        assert_eq!(result, code);
+        assert!(script_slice(&payload, usize::MAX, &mut result).is_none());
+        assert!(script_slice(&payload, input.len() - 1, &mut result).is_none());
+        assert!(script_slice(&payload, 0, &mut []).is_none());
+        let mid = offset + code.iter().position(|&b| b >= 128).unwrap() + 1;
+        assert!(script_slice(&payload, mid, &mut result).is_none());
+        let crc = payload.len() - 8;
+        payload[crc] ^= 1;
+        assert!(script_slice(&payload, offset, &mut result).is_none());
     }
 
     #[test]

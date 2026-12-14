@@ -169,3 +169,17 @@ unsafe extern "C" fn web_packed_script(
     let output = unsafe { core::slice::from_raw_parts_mut(out, cap) };
     packed::script(source, output).unwrap_or(0)
 }
+
+#[cfg(not(test))]
+#[no_mangle]
+unsafe extern "C" fn web_script_slice(
+    input: *const u8,
+    len: usize,
+    offset: usize,
+    output: *mut u8,
+    size: usize,
+) -> i32 {
+    let bytes = unsafe { core::slice::from_raw_parts(input, len) };
+    let destination = unsafe { core::slice::from_raw_parts_mut(output, size) };
+    i32::from(packed::script_slice(bytes, offset, destination).is_some())
+}
