@@ -14,6 +14,12 @@ fn changes(out: &mut Damage, view: Rect, left: i32, scroll: i32, old: Frame<'_>,
         out.add(view);
         return;
     }
+    if old.layered || new.layered {
+        if !old.items().eq(new.items()) {
+            out.add(view);
+        }
+        return;
+    }
     let mut before = old.items().filter(|i| pixels(*i));
     let mut after = new.items().filter(|i| pixels(*i));
     loop {
@@ -29,6 +35,7 @@ fn changes(out: &mut Damage, view: Rect, left: i32, scroll: i32, old: Frame<'_>,
             if let Item::Text { area, .. }
             | Item::Field { area, .. }
             | Item::Box { area, .. }
+            | Item::Outline { area, .. }
             | Item::Raster { area, .. } = item
             {
                 out.add(
@@ -68,6 +75,7 @@ impl Desktop {
         let old = previous.filter(|_| state.painted);
         let origin = (state.left, self.reader.scroll);
         let old_key = state.keyboard;
+        let mut region_change = state.regions.sync(frame, viewport.width, viewport.height);
         state.painted = true;
         state.width = i32::from(frame.width);
         state.left = state.left.min((state.width - viewport.width).max(0));
@@ -81,8 +89,9 @@ impl Desktop {
             state.focus = frame.focus;
             state.keyboard = 0;
             if state.tab_pending {
-                if let Some((r, _)) = frame.focused() {
-                    state.keyboard = frame.focus;
+                state.keyboard = frame.focus;
+                region_change |= frame.layered;
+                if let Some(r) = state.regions.reveal(frame) {
                     state.left = reveal(state.left, viewport.width, state.width, r.x, r.w);
                     self.reader.scroll =
                         reveal(self.reader.scroll, viewport.height, state.height, r.y, r.h);
@@ -98,7 +107,7 @@ impl Desktop {
             self.damage.add(area);
             return;
         };
-        if origin != (state.left, self.reader.scroll) {
+        if region_change || origin != (state.left, self.reader.scroll) {
             self.damage.add(area);
             return;
         }
@@ -117,6 +126,7 @@ impl Desktop {
         if old_key != state.keyboard
             || old.focus != frame.focus
             || frame.title != old.title
+            || frame.password != old.password
             || hovered_url(frame, state.hovered) != hovered_url(old, state.hovered)
         {
             self.damage.add(footer(area));

@@ -2,6 +2,8 @@ mod background;
 mod field;
 mod flow;
 mod font;
+mod intrinsic;
+mod layers;
 mod style;
 #[cfg(test)]
 mod tests;
@@ -15,7 +17,7 @@ use serde::Deserialize;
 use taffy::{compute_leaf_layout, prelude::*};
 use update::{Layer, Retained, Target};
 
-const MAX_NODES: usize = 512;
+const MAX_NODES: usize = 736;
 const MAX_DEPTH: usize = 46;
 const MAX_TEXT: usize = 64 * 1024;
 
@@ -27,6 +29,7 @@ struct Scene {
     title: String,
     background: u32,
     editing: bool,
+    password: bool,
     focus: u16,
     retain: bool,
     links: bool,
@@ -52,6 +55,7 @@ struct Node {
     parent: usize,
     element: u16,
     picture: u8,
+    natural: u16,
     invert: u8,
     backdrop: u8,
     texture: Option<Box<background::Texture>>,
@@ -59,6 +63,9 @@ struct Node {
     background: u32,
     stroke: u32,
     radius: u8,
+    strokes: Option<[u32; 4]>,
+    shield: bool,
+    transparent: bool,
     runs: Vec<Span>,
     field: Option<field::Field>,
     ring: bool,
@@ -74,15 +81,26 @@ struct Node {
 struct Measured {
     area: Bounds,
     inner: Bounds,
+    parent: Option<usize>,
+    right: i32,
+    bottom: i32,
 }
 
-fn bounds(layout: &Layout, left: i32, top: i32) -> Measured {
-    let area = Bounds {
+fn bounds(
+    layout: &Layout,
+    left: i32,
+    top: i32,
+    css: &style::Css,
+    parent: Option<usize>,
+) -> Measured {
+    let mut area = Bounds {
         x: left + layout.location.x.clamp(-8192., 8192.) as i32,
         y: top + layout.location.y.clamp(-120000., 120000.) as i32,
         w: layout.size.width.clamp(0., 8192.) as i32,
         h: layout.size.height.clamp(0., 65535.) as i32,
     };
+    area.x += css.translate(0, area.w);
+    area.y += css.translate(1, area.h);
     let p = layout.padding;
     let b = layout.border;
     let l = (p.left + b.left) as i32;
@@ -93,7 +111,13 @@ fn bounds(layout: &Layout, left: i32, top: i32) -> Measured {
         w: area.w - l - (p.right + b.right) as i32,
         h: area.h - t - (p.bottom + b.bottom) as i32,
     };
-    Measured { area, inner }
+    Measured {
+        area,
+        inner,
+        parent,
+        right: area.x + area.w,
+        bottom: area.y + area.h,
+    }
 }
 
 impl Node {
@@ -114,28 +138,11 @@ impl Node {
             return Some(());
         }
         let radius = self.radius.min(64);
-        let b = i32::from(self.css.border.min(32));
-        if b > 0 && self.stroke >> 24 != 0 {
-            out.push(Item::Box {
-                area: r,
-                color: self.stroke,
-                radius,
-            })?;
+        if self.shield {
+            out.push(Item::Shield { area: r })?;
         }
-        let fill = Bounds {
-            x: r.x + b,
-            y: r.y + b,
-            w: r.w - 2 * b,
-            h: r.h - 2 * b,
-        };
-        if fill.w > 0 && fill.h > 0 && self.background >> 24 != 0 {
-            out.push(Item::Box {
-                area: fill,
-                color: self.background,
-                radius: radius.saturating_sub(b as u8),
-            })?;
-        }
-        if self.backdrop != 0 {
+        let fill = self.fill(out, r, radius)?;
+        if self.backdrop != 0 && fill.w > 0 && fill.h > 0 {
             if let Some(texture) = &self.texture {
                 texture.paint(self.backdrop, fill, images, self.invert, out)?;
             } else {
@@ -185,7 +192,18 @@ fn layout(
     {
         return None;
     }
-    let mut tree = TaffyTree::<usize>::with_capacity(n);
+    let mut tree = TaffyTree::<usize>::with_capacity(n + 1);
+    let root = tree
+        .new_leaf(Style {
+            display: Display::Block,
+            size: Size {
+                width: length(scene.width as f32),
+                height: length(scene.height as f32),
+            },
+            ..Style::DEFAULT
+        })
+        .ok()?;
+    let mut parents = Vec::with_capacity(n);
     let mut ids = Vec::with_capacity(n);
     let mut depth = Vec::with_capacity(n);
     let mut flows = Vec::with_capacity(n);
@@ -206,23 +224,31 @@ fn layout(
         for span in &node.runs {
             budget = budget.checked_sub(span.text.len())?;
         }
+        flows.push(Flow::shape(node)?);
+    }
+    let preferred = intrinsic::measure(nodes, &flows);
+    for (i, node) in nodes.iter().enumerate() {
         let mut style = node.css.taffy();
+        if let Some(width) = preferred.get(i).and_then(|hint| hint.basis) {
+            style.flex_basis = length(width);
+        }
         if i == 0 {
             style.size.width = length(scene.width as f32);
             style.min_size.height = length(scene.height as f32);
         }
         let id = tree.new_leaf_with_context(style, i).ok()?;
-        if i != 0 {
-            tree.add_child(ids[node.parent], id).ok()?;
-        }
+        let parent = layers::container(nodes, i);
+        parents.push(parent);
+        let target = parent.map_or(root, |index| ids[index]);
+        tree.add_child(target, id).ok()?;
         ids.push(id);
-        flows.push(Flow::shape(node)?);
     }
+    drop(preferred);
     let viewport = Size {
         width: AvailableSpace::Definite(scene.width as f32),
         height: AvailableSpace::MaxContent,
     };
-    tree.compute_layout_with_measure(ids[0], viewport, |input, _, ctx, style| {
+    tree.compute_layout_with_measure(root, viewport, |input, _, ctx, style| {
         compute_leaf_layout(
             input,
             style,
@@ -237,18 +263,9 @@ fn layout(
     })
     .ok()?;
     let mut boxes = Vec::<Measured>::with_capacity(n);
-    let mut height = i32::from(scene.height);
-    let mut width = i32::from(scene.width);
     for (i, id) in ids.into_iter().enumerate() {
-        let (x, y) = if i == 0 {
-            (0, 0)
-        } else {
-            let parent = boxes[nodes[i].parent].area;
-            (parent.x, parent.y)
-        };
-        let m = bounds(tree.layout(id).ok()?, x, y);
-        height = height.max(m.area.y + m.area.h);
-        width = width.max(m.area.x + m.area.w);
+        let (x, y) = parents[i].map_or((0, 0), |index| (boxes[index].area.x, boxes[index].area.y));
+        let m = bounds(tree.layout(id).ok()?, x, y, &nodes[i].css, parents[i]);
         let element = nodes[i].element;
         if element != 0 {
             geometry.push((element, m.area));
@@ -256,16 +273,24 @@ fn layout(
         boxes.push(m);
     }
     drop(tree);
+    let (width, height) = layers::extents(scene, nodes, &mut boxes);
     let mut out = Builder::new(
         width.min(4096) as u16,
-        height as u32,
+        height.min(lumen_page_wire::MAX_HEIGHT as i32) as u32,
         scene.background,
         scene.editing,
         &scene.title,
     )?;
     out.set_focus(scene.focus);
+    if scene.password {
+        out.block_password();
+    }
     let mut target = None;
+    let mut layers = layers::Layers::new(n);
     for (i, node) in nodes.iter().enumerate() {
+        let Some(view) = layers.select(&mut out, &boxes[i], node)? else {
+            continue;
+        };
         let edit = scene.retain && scene.editing && scene.focus != 0 && scene.focus == node.node;
         node.paint(
             &mut out,
@@ -274,6 +299,7 @@ fn layout(
             images,
             edit.then_some(&mut target),
         )?;
+        layers.children(&mut out, view, &boxes[i], node)?;
     }
     Some((out, target))
 }
@@ -349,7 +375,13 @@ impl Stream {
         pending.geometry.clear();
         let (mut list, target) = layout(&scene, &nodes, images, &mut pending.geometry)?;
         self.geometry = pending.geometry;
-        if scene.links && !scene.editing {
+        if scene.links
+            && !list
+                .checked()
+                .and_then(lumen_page_wire::Frame::parse)?
+                .layered
+            && !scene.editing
+        {
             let end = list.mark();
             let mut active = Retained {
                 list,

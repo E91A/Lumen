@@ -148,6 +148,49 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    pub fn outline(&mut self, r: Rect, radius: i32, width: i32, color: Color, alpha: u8) {
+        if r.empty() || !self.visible(r) || width <= 0 || alpha == 0 {
+            return;
+        }
+        let k = radius.clamp(0, 64).min(r.w / 2).min(r.h / 2);
+        if r.w <= 2 * width || r.h <= 2 * width {
+            self.glass(r, k, color, alpha);
+            return;
+        }
+        let edge = k.max(width);
+        self.tint(r.at(edge, 0, r.w - 2 * edge, width), color, alpha);
+        self.tint(r.at(edge, r.h - width, r.w - 2 * edge, width), color, alpha);
+        self.tint(r.at(0, edge, width, r.h - 2 * edge), color, alpha);
+        self.tint(r.at(r.w - width, edge, width, r.h - 2 * edge), color, alpha);
+        let coverage = |x: i32, y: i32, radius: i32| {
+            if radius == 0 || x >= radius || y >= radius {
+                return 255;
+            }
+            let dx = 2 * (radius - x) - 1;
+            let dy = 2 * (radius - y) - 1;
+            (((2 * radius + 1).pow(2) - dx * dx - dy * dy) * 255 / (8 * radius)).clamp(0, 255)
+        };
+        for y in 0..edge {
+            for x in 0..edge {
+                let outer = coverage(x, y, k);
+                let inner = if x >= width && y >= width {
+                    coverage(x - width, y - width, (k - width).max(0))
+                } else {
+                    0
+                };
+                let a = ((outer - inner).max(0) * i32::from(alpha) + 127) / 255;
+                if a == 0 {
+                    continue;
+                }
+                for px in [r.x + x, r.right() - 1 - x] {
+                    for py in [r.y + y, r.bottom() - 1 - y] {
+                        self.pixel(px, py, color, a as u8);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn shadow(&mut self, r: Rect, radius: i32) {
         let shifted = r.move_by(0, 7);
         let area = shifted.inset(-26).intersect(self.clip);

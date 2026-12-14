@@ -80,9 +80,10 @@ impl Desktop {
             && target.and_then(|hit| hit.app) == Some(super::App::Browser)
         {
             let bounds = self.windows.window(super::App::Browser).bounds;
-            self.reader.act(
-                super::browser::Web::Scroll(motion.wheel * 86),
+            self.reader.wheel(
                 super::chrome::content(bounds),
+                self.pointer,
+                motion.wheel * 86,
             );
             self.invalidate(super::App::Browser);
             return;

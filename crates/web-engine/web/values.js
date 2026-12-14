@@ -77,15 +77,49 @@
     }
 
     function resolveVars(value, vars) {
-        let v = String(value);
-        for (let i = 0; i < 8 && v.includes('var('); i++) {
-            v = v.replace(
-                /var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)/g,
-                (_, name, fallback) => vars[name] ?? fallback ?? ''
-            );
-            if (v.length > 4096) return '';
+        const input = String(value);
+        if (!input.includes('var(')) return input;
+        const state = { vars, seen: new Set(), remaining: 64 };
+        return resolveTokens(input, state, 0) ?? '';
+    }
+
+    function resolveTokens(text, state, depth) {
+        if (depth > 12 || text.length > 4096 || --state.remaining < 0) return null;
+        let at = 0,
+            result = '';
+        while (at < text.length) {
+            const open = text.indexOf('var(', at);
+            if (open < 0) break;
+            let end = open + 4,
+                level = 1,
+                comma = -1;
+            for (; end < text.length && level; end++) {
+                const ch = text[end];
+                if (ch === '(') level++;
+                else if (ch === ')') level--;
+                else if (ch === ',' && level === 1 && comma < 0) comma = end;
+            }
+            if (level !== 0) return null;
+            const name = text.slice(open + 4, comma < 0 ? end - 1 : comma).trim();
+            if (!/^--[-\w]+$/.test(name)) return null;
+            let token = null;
+            if (state.vars[name] != null && !state.seen.has(name)) {
+                const value = String(state.vars[name]);
+                if (!value.includes('var(')) token = value;
+                else {
+                    state.seen.add(name);
+                    token = resolveTokens(value, state, depth + 1);
+                    state.seen.delete(name);
+                }
+            }
+            if (token == null && comma >= 0)
+                token = resolveTokens(text.slice(comma + 1, end - 1).trim(), state, depth + 1);
+            if (token == null) return null;
+            result += text.slice(at, open) + token;
+            if (result.length > 4096) return null;
+            at = end;
         }
-        return v;
+        return result.length + text.length - at <= 4096 ? result + text.slice(at) : null;
     }
 
     function unit(value, fontSize, base) {

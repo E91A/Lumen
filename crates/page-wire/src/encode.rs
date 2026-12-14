@@ -41,6 +41,10 @@ impl Builder {
         Some(this)
     }
 
+    pub fn block_password(&mut self) {
+        self.bytes[14] |= 2;
+    }
+
     pub fn set_focus(&mut self, node: u16) {
         self.bytes[17..19].copy_from_slice(&node.to_le_bytes());
     }
@@ -72,6 +76,40 @@ impl Builder {
 
     pub fn push(&mut self, item: Item<'_>) -> Option<()> {
         match item {
+            Item::View { layer, clip } => {
+                if let Some(area) = clip {
+                    self.begin(6, area)?;
+                } else {
+                    if self.count as usize >= MAX_COMMANDS || self.bytes.len() > MAX_FRAME - 2 {
+                        return None;
+                    }
+                    self.bytes.push(7);
+                }
+                self.bytes.push(layer);
+            }
+            Item::Region {
+                area,
+                node,
+                width,
+                height,
+            } => {
+                self.begin(8, area)?;
+                self.bytes.extend_from_slice(&node.to_le_bytes());
+                self.bytes.extend_from_slice(&width.to_le_bytes());
+                self.bytes.extend_from_slice(&height.to_le_bytes());
+            }
+            Item::Shield { area } => self.begin(9, area)?,
+            Item::Outline {
+                area,
+                color,
+                radius,
+                width,
+            } => {
+                self.begin(10, area)?;
+                self.bytes.extend_from_slice(&color.to_le_bytes());
+                self.bytes.push(radius);
+                self.bytes.push(width);
+            }
             Item::Box {
                 area,
                 color,

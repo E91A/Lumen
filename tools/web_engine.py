@@ -35,6 +35,7 @@ SCRIPTS = (
     "values",
     "supports",
     "media",
+    "boxes",
     "style",
     "sheets",
     "requests",

@@ -1,6 +1,6 @@
 use alloc::{string::String, vec::Vec};
 use serde::Deserialize;
-use taffy::prelude::*;
+use taffy::{prelude::*, style::Overflow};
 
 #[derive(Default, Deserialize)]
 #[serde(untagged)]
@@ -98,7 +98,11 @@ pub(super) struct Css {
     content_box: bool,
     padding: Vec<Length>,
     margin: Vec<Length>,
-    position: String,
+    pub position: String,
+    pub containing: bool,
+    pub overflow: [u8; 2],
+    translate: Vec<Length>,
+    pub edges: Option<[u8; 4]>,
     inset: Vec<Length>,
     pub border: u8,
     gap: Vec<Length>,
@@ -159,9 +163,91 @@ fn placement(values: &[i16]) -> Line<GridPlacement> {
     placement
 }
 
+fn overflow(mode: u8) -> Overflow {
+    match mode {
+        1 => Overflow::Hidden,
+        2 => Overflow::Scroll,
+        3 => Overflow::Clip,
+        _ => Overflow::Visible,
+    }
+}
+
 impl Css {
+    pub fn translate(&self, axis: usize, base: i32) -> i32 {
+        match self.translate.get(axis).and_then(Length::number) {
+            Some((v, pct)) => {
+                libm::roundf(if pct { v * base as f32 } else { v }).clamp(-8192., 8192.) as i32
+            }
+            _ => 0,
+        }
+    }
+
+    pub fn positioned(&self) -> bool {
+        self.containing
+            || matches!(
+                self.position.as_str(),
+                "relative" | "fixed" | "absolute" | "sticky"
+            )
+    }
+
+    pub fn row(&self) -> bool {
+        matches!(self.display.as_str(), "flex" | "inline-flex")
+            && !self.direction.starts_with("column")
+    }
+
+    pub fn width(&self) -> Option<(f32, bool)> {
+        self.size.first().and_then(Length::number)
+    }
+
+    pub fn natural_basis(&self) -> bool {
+        self.width().is_none()
+            && self.basis.number().is_none()
+            && self.shrink == Some(0.)
+            && self.grow == 0.
+    }
+
+    pub fn preferred(&self, content: f32) -> f32 {
+        let absolute = |v: &Length| match v.number() {
+            Some((v, false)) => Some(v.max(0.)),
+            _ => None,
+        };
+        let padding = self.padding.get(1).and_then(absolute).unwrap_or(0.)
+            + self.padding.get(3).and_then(absolute).unwrap_or(0.);
+        let edges = self.edges.unwrap_or([self.border; 4]);
+        let extra = padding + f32::from(edges[1].min(32)) + f32::from(edges[3].min(32));
+        let convert = |w: f32| {
+            if self.content_box {
+                w + extra
+            } else {
+                w.max(extra)
+            }
+        };
+        let width = self
+            .size
+            .first()
+            .and_then(absolute)
+            .map(convert)
+            .unwrap_or(content + extra);
+        let min = self
+            .min
+            .first()
+            .and_then(absolute)
+            .map(convert)
+            .unwrap_or(0.);
+        let max = self
+            .max
+            .first()
+            .and_then(absolute)
+            .map(convert)
+            .unwrap_or(8192.);
+        width.min(max).max(min).min(8192.)
+    }
+
     pub fn taffy(&self) -> Style {
-        let side = length(f32::from(self.border.min(32)));
+        let sides = self
+            .edges
+            .unwrap_or([self.border; 4])
+            .map(|value| length(f32::from(value.min(32))));
         let gap = |i| self.gap.get(i).map_or_else(zero, Length::unit);
         Style {
             display: match self.display.as_str() {
@@ -192,10 +278,14 @@ impl Css {
                 Rect::auto()
             },
             border: Rect {
-                top: side,
-                bottom: side,
-                left: side,
-                right: side,
+                top: sides[0],
+                right: sides[1],
+                bottom: sides[2],
+                left: sides[3],
+            },
+            overflow: taffy::geometry::Point {
+                x: overflow(self.overflow[0]),
+                y: overflow(self.overflow[1]),
             },
             gap: Size {
                 width: gap(1),

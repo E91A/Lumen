@@ -243,3 +243,91 @@ fn nested_form_fits_the_dom_depth_budget() {
     assert_eq!(frame.target(2, 4), Some((8, "")));
     assert!(render(nested(MAX_DEPTH).as_bytes()).is_none());
 }
+
+#[test]
+fn absolute_fields_use_the_nearest_positioned_ancestor() {
+    let source=br#"{"width":400,"height":280,"nodes":[
+        {},
+        {"css":{"position":"relative","size":[340,100],"margin":[10,0,0,15]}},
+        {"parent":1,"css":{"size":[300,60],"margin":[0,0,0,12]}},
+        {"parent":2,"element":21,"css":{"position":"absolute","inset":["50%",null,null,18],"translate":[0,"-50%"],"size":[120,24]}}
+    ]}"#;
+    let mut stream = Stream::default();
+    stream.finish(source, &Pictures::default()).unwrap();
+    assert_eq!(
+        stream.bounds(21),
+        Some(Bounds {
+            x: 33,
+            y: 48,
+            w: 120,
+            h: 24
+        })
+    );
+}
+
+#[test]
+fn independent_scroll_region_has_a_viewport_and_clips_overflow() {
+    let source = br#"{"width":400,"height":280,"nodes":[
+        {},
+        {"css":{"position":"fixed","inset":[0,0,0,0]}, "shield":true},
+        {"parent":1,"css":{"overflow":[1,2],"size":[200,100]}, "element":19},
+        {"parent":2,"css":{"size":[700,500]},"node":29},
+        {"parent":3,"css":{"position":"fixed","inset":[null,0,0,null],"size":[20,20]},"node":30}
+    ]}"#;
+    let bytes = render(source).unwrap();
+    let f = Frame::parse(&bytes).unwrap();
+    assert_eq!((f.width, f.height), (400, 280));
+    assert!(f.layered);
+    assert_eq!(f.target(10, 95), Some((29, "")));
+    assert_eq!(f.target(10, 100), None);
+    assert_eq!(f.target(205, 60), None);
+    assert_eq!(f.target(385, 270), Some((30, "")));
+    assert!(f.items().any(|i| matches!(
+        i,
+        Item::Region {
+            node: 19,
+            width: 200,
+            height: 500,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn transparent_outlines_do_not_cover_the_interior() {
+    let bytes = render(
+        br#"{"width":400,"height":280,"nodes":[
+        {},{"css":{"size":[140,60],"border":2},"stroke":4280821800,"radius":16}
+    ]}"#,
+    )
+    .unwrap();
+    let f = Frame::parse(&bytes).unwrap();
+    assert!(f.items().any(|i| matches!(
+        i,
+        Item::Outline {
+            radius: 16,
+            width: 2,
+            ..
+        }
+    )));
+    assert!(!f.items().any(|i| matches!(i, Item::Box { .. })));
+}
+
+#[test]
+fn percentage_images_use_intrinsic_width_in_automatic_flex_bases() {
+    let source=br#"{"width":600,"height":420,"nodes":[
+        {},
+        {"css":{"display":"flex","size":[500,null],"justify":"space-between"}},
+        {"element":12,"parent":1,"css":{"display":"flex","direction":"column","padding":[0,5,0,5],"shrink":0,"max":["100%",null]}},
+        {"parent":2,"css":{"size":["100%",null]}},
+        {"parent":3,"element":21,"natural":210,"css":{"size":["100%",null],"aspect":2}},
+        {"element":13,"parent":1,"css":{"display":"flex","direction":"column","padding":[0,5,0,5],"shrink":0,"max":["100%",null]}},
+        {"parent":5,"css":{"size":["100%",null]}},
+        {"parent":6,"element":22,"natural":210,"css":{"size":["100%",null],"aspect":2}}
+    ]}"#;
+    let mut stream = Stream::default();
+    let data = stream.finish(source, &Pictures::default()).unwrap();
+    assert_eq!(stream.bounds(21).unwrap().w, 210);
+    assert_eq!(stream.bounds(22).unwrap().x, 285);
+    assert_eq!(Frame::parse(&data).unwrap().width, 600);
+}

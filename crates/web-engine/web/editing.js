@@ -83,7 +83,7 @@
         if (!items) {
             items = [];
             let sort = false;
-            walk(document, n => {
+            walk(page.modal || document, n => {
                 if (
                     n.nodeType !== 1 ||
                     !n._computed ||
@@ -199,7 +199,8 @@
     }
 
     function keyInput(key, mods) {
-        const e = document.activeElement || document.body;
+        let e = document.activeElement || document.body;
+        if (page.modal && !page.modal.contains(e)) e = page.modal;
         if (['Left', 'Right', 'Up', 'Down'].includes(key)) key = 'Arrow' + key;
         const shift = !!(mods & 1),
             ctrl = !!(mods & 2);

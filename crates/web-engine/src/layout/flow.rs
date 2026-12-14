@@ -92,6 +92,10 @@ impl Flow {
         Some(result)
     }
 
+    pub(super) fn preferred_width(&self) -> f32 {
+        (self.max as f32 / 64.).min(8192.)
+    }
+
     fn lines(
         &self,
         node: &Node,

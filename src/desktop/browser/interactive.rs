@@ -48,6 +48,7 @@ pub(super) struct Interactive {
     pub tab_pending: bool,
     pub form_blocked: bool,
     pub hovered: u16,
+    pub(super) regions: super::regions::Regions,
     events: [Option<PageInput>; 32],
     count: usize,
 }
@@ -68,6 +69,7 @@ impl Default for Interactive {
             tab_pending: false,
             form_blocked: false,
             hovered: 0,
+            regions: super::regions::Regions::default(),
             events: [None; 32],
             count: 0,
         }
@@ -143,7 +145,11 @@ impl Browser {
             .left
             .min((self.interactive.width - r.w).max(0));
         let y = self.scroll.min((self.interactive.height - r.h).max(0));
-        Frame::parse(page)?.target(p.x - r.x + x, p.y - r.y + y)
+        let frame = Frame::parse(page)?;
+        if !frame.layered {
+            return frame.target(p.x - r.x + x, p.y - r.y + y);
+        }
+        self.interactive.regions.project(r, x, y).target(frame, p)
     }
 
     fn follow(&mut self, url: &str) {
@@ -204,17 +210,33 @@ impl Browser {
                 )
             || self.interactive.focus != 0 && matches!(key, Key::Enter | Key::Char(' '));
         if !to_page {
+            let state = &mut self.interactive;
+            if state.regions.covered() {
+                let projection = state
+                    .regions
+                    .project(surface(area), state.left, self.scroll);
+                if state.regions.scroll_keys(key, &projection) {
+                    return Some(area);
+                }
+            }
             return None;
         }
         if !editing && key == Key::Enter && self.interactive.keyboard != 0 {
             let frame = Frame::parse(page)?;
-            let (r, url) = frame.focused()?;
+            let view = surface(area);
+            let projection =
+                self.interactive
+                    .regions
+                    .project(view, self.interactive.left, self.scroll);
+            let (visible, url) = projection.focus(frame)?;
             if !url.is_empty() {
-                let view = surface(area);
-                let visible = view
-                    .at(r.x - self.interactive.left, r.y - self.scroll, r.w, r.h)
-                    .intersect(view);
-                if frame.focus == self.interactive.keyboard && !visible.empty() {
+                if frame.focus == self.interactive.keyboard
+                    && !visible.empty()
+                    && (!frame.layered
+                        || projection
+                            .target(frame, visible.center())
+                            .is_some_and(|(id, _)| id == frame.focus))
+                {
                     self.follow(url);
                     return Some(area);
                 }
@@ -231,11 +253,13 @@ impl Browser {
     }
 
     fn insertion(&self, page: &[u8], view: Rect, point: Point, id: u16) -> Option<u16> {
-        let x = point.x - view.x + self.interactive.left;
-        let y = point.y - view.y + self.scroll;
-        let (r, start, font, label) = Frame::parse(page)?
-            .items()
-            .filter_map(|item| {
+        let projection = self
+            .interactive
+            .regions
+            .project(view, self.interactive.left, self.scroll);
+        let (r, start, font, label) = projection
+            .items(Frame::parse(page)?)
+            .filter_map(|(space, item)| {
                 if let Item::Field {
                     area,
                     node,
@@ -245,14 +269,14 @@ impl Browser {
                     ..
                 } = item
                 {
-                    if node == id {
-                        return Some((area, start, font, label));
+                    if node == id && space.clip.contains(point) {
+                        return Some((space.map(area), start, font, label));
                     }
                 }
                 None
             })
-            .min_by_key(|(r, ..)| (y - (r.y + r.h / 2)).abs())?;
-        let i = super::draw::FACES[usize::from(font)].caret_at(label, x - r.x);
+            .min_by_key(|(r, ..)| (point.y - (r.y + r.h / 2)).abs())?;
+        let i = super::draw::FACES[usize::from(font)].caret_at(label, point.x - r.x);
         start.checked_add(u16::try_from(label[..i].encode_utf16().count()).ok()?)
     }
 

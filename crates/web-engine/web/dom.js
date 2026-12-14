@@ -13,7 +13,7 @@
         const values = el._inline ?? Object.create(null);
         const api = {
             setProperty(name, value, priority) {
-                name = hyphen(name);
+                name = propertyName(name);
                 values[name] = String(value) + (priority === 'important' ? ' !important' : '');
                 dirty();
             },
@@ -41,11 +41,11 @@
         return new Proxy(api, {
             get(t, k) {
                 if (typeof k !== 'string' || k in t) return t[k];
-                return values[hyphen(k)] || '';
+                return values[propertyName(k)] || '';
             },
             set(t, k, v) {
                 if (k === 'cssText') t.cssText = v;
-                else if (v == null || v === '') t.removeProperty(hyphen(k));
+                else if (v == null || v === '') t.removeProperty(propertyName(k));
                 else t.setProperty(k, v);
                 return true;
             },

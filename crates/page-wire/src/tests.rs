@@ -259,3 +259,111 @@ fn raster_rows_exclude_padding_and_preserve_the_source() {
     };
     assert_eq!(rgba, [201, 20, 40, 255, 18, 30, 60, 127]);
 }
+
+#[test]
+fn scoped_hits_are_clipped_and_shields_clear_previous_targets() {
+    let mut list = Builder::new(700, 600, 0, false, "View").unwrap();
+    let behind = Item::Hit {
+        area: R,
+        node: 5,
+        url: "https://example.org/",
+    };
+    let active = Item::Hit {
+        area: R,
+        node: 8,
+        url: "",
+    };
+    list.push(behind).unwrap();
+    list.push(Item::Shield { area: R }).unwrap();
+    list.push(Item::Region {
+        area: Bounds { w: 60, ..R },
+        node: 21,
+        width: 60,
+        height: 500,
+    })
+    .unwrap();
+    list.push(Item::View {
+        layer: FIRST_REGION,
+        clip: Some(Bounds { x: 40, ..R }),
+    })
+    .unwrap();
+    list.push(active).unwrap();
+    list.push(Item::View {
+        layer: FIXED,
+        clip: None,
+    })
+    .unwrap();
+    list.push(Item::Outline {
+        area: R,
+        color: 0xff334455,
+        radius: 12,
+        width: 2,
+    })
+    .unwrap();
+    let data = list.finish().unwrap();
+    let f = Frame::parse(&data).unwrap();
+    assert!(f.layered);
+    assert_eq!(f.target(35, 65), None);
+    assert_eq!(f.target(40, 65), Some((8, "")));
+    assert_eq!(f.target(81, 65), None);
+    for n in 0..data.len() {
+        assert!(Frame::parse(&data[..n]).is_none());
+    }
+}
+
+#[test]
+fn invalid_scrollers_and_paint_commands_are_rejected() {
+    let region = |node, width, height| Item::Region {
+        area: R,
+        node,
+        width,
+        height,
+    };
+    for item in [
+        Item::View {
+            layer: FIRST_REGION,
+            clip: None,
+        },
+        Item::View {
+            layer: 255,
+            clip: Some(R),
+        },
+        region(0, 100, 30),
+        region(2, 100, 20),
+        region(2, 99, 30),
+        region(2, 101, 19),
+        region(2, 8200, 30),
+        region(2, 110, MAX_HEIGHT + 1),
+        Item::Outline {
+            area: R,
+            color: 0,
+            radius: 65,
+            width: 1,
+        },
+        Item::Outline {
+            area: R,
+            color: 0,
+            radius: 0,
+            width: 0,
+        },
+        Item::Outline {
+            area: R,
+            color: 0,
+            radius: 0,
+            width: 33,
+        },
+    ] {
+        let mut list = Builder::new(700, 600, 0, false, "").unwrap();
+        list.push(item).unwrap();
+        assert!(list.finish().is_none());
+    }
+    for count in [1, MAX_REGIONS] {
+        let mut list = Builder::new(700, 600, 0, false, "").unwrap();
+        for n in 1..=count {
+            list.push(region(n as u16, 100, 80)).unwrap();
+        }
+        list.push(region(if count == 1 { 1 } else { 80 }, 100, 80))
+            .unwrap();
+        assert!(list.finish().is_none());
+    }
+}

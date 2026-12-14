@@ -1,10 +1,16 @@
     function target(e) {
-        if (e.disabled) return {};
+        if (page.modal && !page.modal.contains(e)) return {};
+        if (e.disabled || e._computed?.raw['pointer-events'] === 'none') return {};
         if (e.localName === 'a' && e.hasAttribute('href')) {
             const url = e.href;
             return url ? { node: e._id, url } : {};
         }
-        if (interactive.has(e.localName) || listens(e) || e.hasAttribute('tabindex'))
+        if (
+            interactive.has(e.localName) ||
+            listens(e) ||
+            e.hasAttribute('tabindex') ||
+            ['button', 'link', 'switch', 'checkbox', 'radio', 'tab'].includes(e.getAttribute('role'))
+        )
             return { node: e._id };
         return {};
     }
@@ -54,7 +60,13 @@
                     return;
                 }
                 if (type === 'password') {
-                    push('Password entry unavailable', c);
+                    if (
+                        !el.id ||
+                        !document
+                            .querySelectorAll('label')
+                            .some(n => n._computed && n.htmlFor === el.id)
+                    )
+                        push('Password entry unavailable', c);
                     return;
                 }
                 if (type === 'checkbox' || type === 'radio') {
@@ -121,11 +133,13 @@
 
     function createScene() {
         let remaining = LIMIT.text;
+        let password = false;
         let move = page.moveLink;
         page.moveLink = null;
         let drawn;
         const batch = [];
         const computed = new WeakMap();
+        let visited = 0;
         let count = 0;
 
         function markHits() {
@@ -167,6 +181,7 @@
             }
 
             full = full || e._sensitive === 2 || (e._sensitive === 1 && changes.has(e));
+            if (full && lastId > 512 && page.scripts && ++visited % 240 === 0) port.collect();
             const c = full ? compute(e, parent, computed) : e._computed;
             const hidden = !c || c.raw.display === 'none' || c.raw.visibility === 'hidden';
             if (move && !sameStyle(e._computed, hidden ? undefined : c)) move = null;
@@ -198,6 +213,9 @@
             page.statesDirty = false;
             page.stylesDirty = false;
         }
+        page.modal = page.scripts
+            ? document.querySelectorAll('[aria-modal="true"]').filter(rendered).at(-1)
+            : null;
         information.visible = needsSummary(document.body);
         if (information.visible) return summaryScene();
         if (
@@ -232,14 +250,21 @@
                 return false;
             return (
                 !c ||
-                (c.raw.display === 'inline' &&
+                ((c.raw.display === 'inline' ||
+                    (c.raw.display === 'inline-block' &&
+                        !c.raw.width &&
+                        !c.raw.height &&
+                        e.localName === 'a')) &&
+                    c.raw.position !== 'absolute' &&
+                    c.raw.position !== 'fixed' &&
                     !interactive.has(e.localName) &&
                     !c.background &&
-                    !c.raw.padding &&
-                    !c.raw['padding-left'] &&
-                    !c.raw['border-width'] &&
-                    !c.raw.width &&
-                    !c.raw.height &&
+                    !px(c.raw['padding-left'], c.font) &&
+                    !px(c.raw['padding-right'], c.font) &&
+                    !px(c.raw['border-top-width'], c.font) &&
+                    !px(c.raw['border-left-width'], c.font) &&
+                    (!c.raw.width || c.raw.width === 'auto') &&
+                    (!c.raw.height || c.raw.height === 'auto') &&
                     e.children.every(inline))
             );
         }
@@ -290,17 +315,30 @@
             const graphic = el.localName === 'img' || el.localName === 'svg';
             const css = graphic ? boxCSS(c) : (c.geometry ??= boxCSS(c));
             const box = { parent, css, ...lineProps(c), ...target(el) };
-            if (page.scripts) box.element = el._id;
+            if (page.scripts || css.overflow) box.element = el._id;
+            if (Number(c.raw.opacity) === 0) box.transparent = true;
+            if (
+                (css.position === 'fixed' || el.getAttribute('role') === 'dialog') &&
+                c.raw['pointer-events'] !== 'none'
+            )
+                box.shield = true;
+            if (
+                c.raw.display === 'inline-block' &&
+                el.parentElement?._computed?.raw['text-align'] === 'center' &&
+                css.size?.[0] != null &&
+                !/grid|flex/.test(el.parentElement._computed.raw.display)
+            ) {
+                const m = css.margin || [0, 0, 0, 0];
+                if (!m[1] && !m[3]) box.css = { ...css, margin: [m[0], null, m[2], null] };
+            }
+            if (el.localName === 'input' && el.type.toLowerCase() === 'password') password = true;
             if (graphic) imageMetrics(el, box);
             if (c.raw['background-image']) backgroundImage(el, c, box);
             imageFilter(c, box);
             if (c.background) box.background = c.background;
-            if (css.border) {
-                box.stroke = color(c.raw['border-color'], c.ink);
-                if (!box.background) box.background = 0xffffffff;
-            }
-            if (c.raw['border-radius'])
-                box.radius = Math.round(clamp(px(c.raw['border-radius'], c.font, 128), 0, 64));
+            if (css.border) box.stroke = c.stroke;
+            if (css.edges) box.strokes = c.strokes;
+            if (c.radius) box.radius = c.radius;
             if (page.keyboard && !page.keepLinks && el === document.activeElement && !editable(el))
                 box.ring = true;
             const index = enqueue(box);
@@ -364,6 +402,7 @@
             height: page.height,
             title,
             background: html?.background || body?.background || 0xffffffff,
+            password,
             retain: !!page.retained,
             links: !!page.keepLinks,
             focus:
@@ -418,7 +457,7 @@
         return new Proxy(current.raw, {
             get(o, k) {
                 if (k === 'getPropertyValue') return name => o[name] || current.vars[name] || '';
-                return o[hyphen(k)] || '';
+                return o[propertyName(k)] || '';
             },
         });
     });

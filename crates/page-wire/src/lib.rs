@@ -14,11 +14,15 @@ pub const MAX_FRAME: usize = MAX_COMMAND_BYTES + MAX_RASTER_BYTES;
 pub const MAX_HEAP: usize = 48 * 1024 * 1024;
 pub const MAX_INPUT: usize = 1028 * 1024;
 pub const MAX_COMMANDS: usize = 2048;
+pub const MAX_REGIONS: usize = 16;
+pub const DOCUMENT: u8 = 0;
+pub const FIXED: u8 = 1;
+pub const FIRST_REGION: u8 = 2;
 pub const FONTS: usize = 15;
 pub const MAX_HEIGHT: u32 = 120_000;
 pub const MAX_TITLE: usize = 128;
 pub const MAX_URL: usize = 480;
-const MAGIC: &[u8; 4] = b"PG03";
+const MAGIC: &[u8; 4] = b"PG04";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bounds {
@@ -30,6 +34,25 @@ pub struct Bounds {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item<'a> {
+    View {
+        layer: u8,
+        clip: Option<Bounds>,
+    },
+    Region {
+        area: Bounds,
+        node: u16,
+        width: u16,
+        height: u32,
+    },
+    Shield {
+        area: Bounds,
+    },
+    Outline {
+        area: Bounds,
+        color: u32,
+        radius: u8,
+        width: u8,
+    },
     Box {
         area: Bounds,
         color: u32,
@@ -68,7 +91,9 @@ pub struct Frame<'a> {
     pub width: u16,
     pub height: u32,
     pub background: u32,
+    pub layered: bool,
     pub editing: bool,
+    pub password: bool,
     pub focus: u16,
     pub title: &'a str,
     data: &'a [u8],
@@ -110,6 +135,12 @@ impl<'a> Reader<'a> {
 
     fn item(&mut self) -> Option<Item<'a>> {
         let kind = self.u8()?;
+        if kind == 7 {
+            return Some(Item::View {
+                layer: self.u8()?,
+                clip: None,
+            });
+        }
         let area = Bounds {
             x: i32::from(self.u16()? as i16),
             y: self.u32()? as i32,
@@ -191,6 +222,40 @@ impl<'a> Reader<'a> {
                     label,
                 })
             }
+            6 => Some(Item::View {
+                layer: self.u8()?,
+                clip: Some(area),
+            }),
+            8 => {
+                let node = self.u16()?;
+                let width = self.u16()?;
+                let height = self.u32()?;
+                if node == 0
+                    || !(area.w..=8192).contains(&i32::from(width))
+                    || !(area.h as u32..=MAX_HEIGHT).contains(&height)
+                    || (i32::from(width) == area.w && height as i32 == area.h)
+                {
+                    return None;
+                }
+                Some(Item::Region {
+                    area,
+                    node,
+                    width,
+                    height,
+                })
+            }
+            9 => Some(Item::Shield { area }),
+            10 => {
+                let color = self.u32()?;
+                let radius = self.u8()?;
+                let width = self.u8()?;
+                (radius <= 64 && (1..=32).contains(&width)).then_some(Item::Outline {
+                    area,
+                    color,
+                    radius,
+                    width,
+                })
+            }
             _ => None,
         }
     }
@@ -216,11 +281,12 @@ impl<'a> Frame<'a> {
         let width = r.u16()?;
         let height = r.u32()?;
         let background = r.u32()?;
-        let editing = match r.u8()? {
-            0 => false,
-            1 => true,
-            _ => return None,
-        };
+        let flags = r.u8()?;
+        if flags & !3 != 0 {
+            return None;
+        }
+        let editing = flags & 1 != 0;
+        let password = flags & 2 != 0;
         let count = r.u16()?;
         let focus = r.u16()?;
         if !(64..=4096).contains(&width)
@@ -235,9 +301,27 @@ impl<'a> Frame<'a> {
         let mut glyphs = 49_152usize;
         let mut raster = 0usize;
         let mut scaled = 2_400_000u64;
+        let mut layered = false;
+        let mut regions = [0; MAX_REGIONS];
+        let mut declared = 0;
         for _ in 0..count {
             match r.item()? {
-                Item::Box { area, radius, .. } => {
+                Item::View { layer, .. } => {
+                    if layer >= FIRST_REGION + declared as u8 {
+                        return None;
+                    }
+                    layered = true;
+                }
+                Item::Region { node, .. } => {
+                    if declared == MAX_REGIONS || regions[..declared].contains(&node) {
+                        return None;
+                    }
+                    regions[declared] = node;
+                    declared += 1;
+                    layered = true;
+                }
+                Item::Shield { .. } => layered = true,
+                Item::Outline { area, radius, .. } | Item::Box { area, radius, .. } => {
                     let w = area.w.min(i32::from(width)) as u64;
                     let h = area.h.min(1080) as u64;
                     pixels = pixels.checked_sub(w * h + 4 * u64::from(radius).pow(2))?;
@@ -264,7 +348,9 @@ impl<'a> Frame<'a> {
             width,
             height,
             background,
+            layered,
             editing,
+            password,
             focus,
             title,
             data,
@@ -288,16 +374,28 @@ impl<'a> Frame<'a> {
     }
 
     pub fn target(self, x: i32, y: i32) -> Option<(u16, &'a str)> {
-        self.items()
-            .filter_map(|item| {
-                if let Item::Hit { area, node, url } = item {
-                    if x >= area.x && y >= area.y && x < area.x + area.w && y < area.y + area.h {
-                        return Some((node, url));
-                    }
+        let mut hit = None;
+        let mut visible = true;
+        let mut layers = [true; MAX_REGIONS + 2];
+        let mut next = 2;
+        let contains = |r: Bounds| x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+        for item in self.items() {
+            match item {
+                Item::View { layer, clip } => {
+                    visible = layers[layer as usize] && clip.is_none_or(contains)
                 }
-                None
-            })
-            .last()
+                Item::Region { area, .. } => {
+                    layers[next] = visible && contains(area);
+                    next += 1;
+                }
+                Item::Shield { area } if visible && contains(area) => hit = None,
+                Item::Hit { area, node, url } if visible && contains(area) => {
+                    hit = Some((node, url))
+                }
+                _ => (),
+            }
+        }
+        hit
     }
 }
 

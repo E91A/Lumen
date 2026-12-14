@@ -1,6 +1,12 @@
+    function propertyName(key) {
+        const value = String(key);
+        return value.startsWith('--') ? value : hyphen(value);
+    }
+
     const sides = ['top', 'right', 'bottom', 'left'];
     const inherited = [
         'color',
+        'direction',
         'font-family',
         'font-size',
         'font-weight',
@@ -80,18 +86,30 @@
         'place-items',
         'flex-flow',
         'background',
-        'border',
         'flex',
         'font',
         'list-style',
     ]);
 
-    function expand(key, value) {
+    function expand(key, value, rtl = false) {
+        if (key === 'border' || key.startsWith('border-')) return borderValues(key, value, rtl);
+        if (key === 'overflow') {
+            const [x, y = x] = splitOutside(value, /\s/);
+            return [
+                ['overflow-x', x],
+                ['overflow-y', y],
+            ];
+        }
         if (key.includes('inline') || key.includes('block')) {
             const logical = /^(margin|padding|inset)-(inline|block)(?:-(start|end))?$/.exec(key);
             if (logical) {
                 const prefix = logical[1] === 'inset' ? '' : logical[1] + '-';
-                const [start, end] = logical[2] === 'inline' ? ['left', 'right'] : ['top', 'bottom'];
+                const [start, end] =
+                    logical[2] === 'inline'
+                        ? rtl
+                            ? ['right', 'left']
+                            : ['left', 'right']
+                        : ['top', 'bottom'];
                 if (logical[3]) return [[prefix + (logical[3] === 'start' ? start : end), value]];
                 const [a, b = a] = splitOutside(value, /\s/);
                 return [
@@ -128,14 +146,6 @@
                 ['flex-wrap', words[1] || 'nowrap'],
             ];
         if (key === 'background') return background(value);
-        if (key === 'border') {
-            const width = words.find(v => /^(\d|\.)/.test(v));
-            const col = words.find(v => color(v, -1) !== -1);
-            return [
-                ['border-width', words.includes('none') ? '0' : width || '1px'],
-                ['border-color', col || 'currentColor'],
-            ];
-        }
         if (key === 'flex') {
             const numbers =
                 value === 'none' ? ['0', '0', 'auto'] : value === 'auto' ? ['1', '1', 'auto'] : words;
@@ -321,6 +331,7 @@
             if (!table) cache.set(parent, (table = new Map()));
             key =
                 el.localName +
+                (el.getAttribute('dir') || '') +
                 (el.localName === 'input' ? ':' + el.type.toLowerCase() : '') +
                 ' ' +
                 matched.map(entry => entry.order).join(' ');
@@ -332,6 +343,8 @@
         const vars = Object.create(parent?.vars || null);
         const base = parent?.raw || normal;
         for (const key of inherited) if (base[key] != null) raw[key] = base[key];
+        const dir = el.getAttribute('dir');
+        if (dir === 'rtl' || dir === 'ltr') raw.direction = dir;
         raw.display = inlineTags.has(el.localName) ? 'inline' : 'block';
 
         const inline =
@@ -357,7 +370,7 @@
                 const important = /\s*!important\s*$/i.test(value);
                 const score = weight + (important ? 5000000 : 0);
                 const v = value.replace(/\s*!important\s*$/i, '');
-                for (const [name, val] of expand(key, resolveVars(v, vars))) {
+                for (const [name, val] of expand(key, resolveVars(v, vars), raw.direction === 'rtl')) {
                     if (val == null || (scores[name] ?? -3) > score) continue;
                     if (name === 'background-image') imageBase = declarations.base;
                     raw[name] = val === 'inherit' ? base[name] : val;
@@ -412,9 +425,8 @@
             });
             if (values.some(v => (key === 'inset' ? v != null : v !== 0))) result[key] = values;
         }
-        if (r.position) result.position = r.position;
-        if (r['border-style'] !== 'none' && r['border-width'])
-            result.border = Math.round(clamp(px(r['border-width'], font), 0, 32));
+        offsets(style, result);
+        borderMetrics(style, result);
         if (r['row-gap'] || r['column-gap'])
             result.gap = [convert('row-gap') || 0, convert('column-gap') || 0];
         for (const [field, key] of [

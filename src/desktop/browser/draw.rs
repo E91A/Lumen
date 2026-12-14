@@ -3,7 +3,7 @@ use crate::{
     desktop::view::{Action, View},
     ui::{Font, Rect, Symbol},
 };
-use lumen_page_wire::{Bounds, Frame, Item};
+use lumen_page_wire::{Frame, Item};
 
 pub(super) const FACES: [Font; lumen_page_wire::FONTS] = [
     Font::Tiny,
@@ -143,13 +143,30 @@ impl Browser {
             .interactive
             .left
             .min((i32::from(frame.width) - viewport.w).max(0));
-        let position = |r: Bounds| viewport.at(r.x - left, r.y - scroll, r.w, r.h);
+        let projection = self.interactive.regions.project(viewport, left, scroll);
 
         v.bind(viewport, Action::Web(Web::Page));
         v.c.clipped(viewport, |c| {
             c.fill(viewport, frame.background & 0xffffff);
-            for item in frame.items() {
-                match item {
+            for (space, item) in projection.items(frame) {
+                if space.clip.empty() {
+                    continue;
+                }
+                c.clipped(space.clip, |c| match item {
+                    Item::Outline {
+                        area,
+                        color,
+                        radius,
+                        width,
+                    } => {
+                        c.outline(
+                            space.map(area),
+                            i32::from(radius),
+                            i32::from(width),
+                            color & 0xffffff,
+                            (color >> 24) as u8,
+                        );
+                    }
                     Item::Box {
                         area,
                         color,
@@ -157,7 +174,7 @@ impl Browser {
                     } => {
                         let alpha = (color >> 24) as u8;
                         if alpha != 0 {
-                            c.glass(position(area), radius as i32, color & 0xffffff, alpha);
+                            c.glass(space.map(area), radius as i32, color & 0xffffff, alpha);
                         }
                     }
                     Item::Raster {
@@ -166,7 +183,7 @@ impl Browser {
                         height,
                         rgba,
                     } => {
-                        c.rgba(position(area), width, height, rgba);
+                        c.rgba(space.map(area), width, height, rgba);
                     }
                     Item::Text {
                         area,
@@ -181,7 +198,7 @@ impl Browser {
                         label,
                         ..
                     } if color >> 24 != 0 => {
-                        let r = position(area);
+                        let r = space.map(area);
                         let f = FACES[font as usize];
                         c.clipped(r, |c| {
                             c.text(
@@ -194,7 +211,7 @@ impl Browser {
                         });
                     }
                     _ => (),
-                }
+                });
             }
         });
         self.paint_bars(v, area);
@@ -262,6 +279,7 @@ impl Browser {
                 self.paint_frame(v, area, frame);
                 target = interactive::hovered_url(frame, self.interactive.hovered)
                     .or_else(|| interactive::hovered_url(frame, self.interactive.keyboard))
+                    .or_else(|| frame.password.then_some("Password entry is disabled"))
                     .or_else(|| (!frame.title.is_empty()).then_some(frame.title));
             } else {
                 v.c.label(bounds, "Opening page…", Font::Medium, t.body);

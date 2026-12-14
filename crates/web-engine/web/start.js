@@ -15,7 +15,9 @@
         resources: 16,
         scripts: 96,
         text: 45000,
-        boxes: 480,
+        get boxes() {
+            return page.scripts && !page.local ? 704 : 480;
+        },
     });
     const page = {
         width: 800,

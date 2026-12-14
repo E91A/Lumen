@@ -8,6 +8,7 @@ mod interactive;
 use interactive::Interactive;
 pub use interactive::{PageInput, PageSource, Viewport};
 mod page;
+mod regions;
 mod scroll;
 
 use super::{App, Desktop};
