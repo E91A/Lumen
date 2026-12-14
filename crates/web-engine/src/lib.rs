@@ -61,6 +61,20 @@ unsafe extern "C" fn web_render(state: *mut State, text: *const u8, len: usize, 
 
 #[cfg(not(test))]
 #[no_mangle]
+unsafe extern "C" fn web_bounds(state: *const State, id: u32, dst: *mut i32) -> i32 {
+    let scene = unsafe { &(*state).scene };
+    let Some(rect) = u16::try_from(id).ok().and_then(|id| scene.bounds(id)) else {
+        return 0;
+    };
+    let data = [rect.x, rect.y, rect.w, rect.h];
+    unsafe {
+        core::ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len());
+    }
+    1
+}
+
+#[cfg(not(test))]
+#[no_mangle]
 unsafe extern "C" fn web_decode(
     state: *mut State,
     text: *const u8,

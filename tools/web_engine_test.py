@@ -139,10 +139,21 @@ const observer=new MutationObserver(records=>{
     if (records.filter(r=>r.type==='childList').length<2) return;
     const style=document.createElement('style');
     document.head.append(style);
-    style.textContent='@supports (display:grid) and (height:clamp(20px, 2em, 60px)) { #state { background:#208760; height:calc(20px * 4 + 12px); color:var(--Test); --Test:white } }';
+    style.textContent='@supports (display:grid) and (height:clamp(20px, 2em, 60px)) { #state { background:#a92124; height:calc(20px * 4 + 12px); color:var(--Test); --Test:white } }';
     style.sheet.insertRule('#state {padding-inline:26px}',0);
     if (getComputedStyle(statusNode).color!=='white') return;
-    statusNode.textContent='Dynamic DOM and styles passed';
+    setTimeout(()=>{
+        const area=statusNode.getBoundingClientRect();
+        const rect=DOMRect.fromRect({x:20,y:10,width:-4,height:3});
+        if(!(area instanceof DOMRect) || area.width!==statusNode.offsetWidth ||
+            area.width<400 || area.height<92 || area.top!==0 ||
+            statusNode.getClientRects().item(0).right!==area.right ||
+            rect.left!==16 || rect.bottom!==13 ||
+            document.documentElement.clientWidth!==innerWidth ||
+            document.createElement('div').getClientRects().length!==0) return;
+        statusNode.style.backgroundColor='#208760';
+        statusNode.textContent='Dynamic DOM and styles passed';
+    }, 20);
 });
 const stages=[];
 const controller=new AbortController();

@@ -290,6 +290,7 @@
             const graphic = el.localName === 'img' || el.localName === 'svg';
             const css = graphic ? boxCSS(c) : (c.geometry ??= boxCSS(c));
             const box = { parent, css, ...lineProps(c), ...target(el) };
+            if (page.scripts) box.element = el._id;
             if (graphic) imageMetrics(el, box);
             if (c.raw['background-image']) backgroundImage(el, c, box);
             imageFilter(c, box);
@@ -351,7 +352,7 @@
         if (lastId > 512) port.collect();
         const html = document.documentElement._computed,
             body = document.body._computed;
-        enqueue({ parent: 0 });
+        enqueue(page.scripts ? { parent: 0, element: document.documentElement._id } : { parent: 0 });
         if (html && body) add(document.body, 0, 1);
         if (count > batch.length && batch.length) transfer();
         else markHits();

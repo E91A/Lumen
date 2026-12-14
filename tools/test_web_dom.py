@@ -21,6 +21,7 @@ async function test(page) {
         collect() {},
         now: () => 10,
         image: () => 0,
+        bounds: () => null,
         schedule() {},
         draw(text) {
             frame = JSON.parse(text);

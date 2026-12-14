@@ -198,3 +198,27 @@ fn css_sprite_crops_exactly_the_visible_source_pixels() {
     assert_eq!((area.w, area.h), (8, 4));
     assert!(rgba.chunks_exact(4).all(|p| p == [20, 128, 81, 255]));
 }
+
+#[test]
+fn element_geometry_stays_local_to_the_last_layout() {
+    let mut scene = Stream::default();
+    let images = Pictures::default();
+    let data = br#"{"width":600,"height":420,"links":true,"nodes":[
+        {"css":{"display":"grid","columns":[{"min":0,"fr":1},{"min":0,"fr":2}],"gap":[0,12]}},
+        {"parent":0,"element":21,"runs":[{"text":"First"}]},
+        {"parent":0,"element":38,"node":5,"runs":[{"text":"Second"}]}
+    ]}"#;
+    let bytes = scene.finish(data, &images).unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    assert_eq!(frame.target(2, 4), None);
+    assert_eq!(scene.bounds(21).unwrap().w, 196);
+    let second = scene.bounds(38).unwrap();
+    assert_eq!((second.x, second.w), (208, 392));
+    assert_eq!(scene.bounds(5), None);
+    scene.finish(br#"{"jump":5}"#, &images).unwrap();
+    assert_eq!(scene.bounds(38), Some(second));
+    scene
+        .finish(br#"{"width":640,"height":320,"nodes":[{}]}"#, &images)
+        .unwrap();
+    assert_eq!(scene.bounds(38), None);
+}

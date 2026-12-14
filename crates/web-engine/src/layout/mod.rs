@@ -50,6 +50,7 @@ struct Span {
 #[serde(default)]
 struct Node {
     parent: usize,
+    element: u16,
     picture: u8,
     invert: u8,
     backdrop: u8,
@@ -171,7 +172,12 @@ impl Node {
     }
 }
 
-fn layout(scene: &Scene, nodes: &[&Node], images: &Pictures) -> Option<(Builder, Option<Target>)> {
+fn layout(
+    scene: &Scene,
+    nodes: &[&Node],
+    images: &Pictures,
+    geometry: &mut Vec<(u16, Bounds)>,
+) -> Option<(Builder, Option<Target>)> {
     let n = nodes.len();
     if !(1..=MAX_NODES).contains(&n)
         || !(64..=4096).contains(&scene.width)
@@ -243,6 +249,10 @@ fn layout(scene: &Scene, nodes: &[&Node], images: &Pictures) -> Option<(Builder,
         let m = bounds(tree.layout(id).ok()?, x, y);
         height = height.max(m.area.y + m.area.h);
         width = width.max(m.area.x + m.area.w);
+        let element = nodes[i].element;
+        if element != 0 {
+            geometry.push((element, m.area));
+        }
         boxes.push(m);
     }
     drop(tree);
@@ -273,10 +283,17 @@ pub(super) struct Stream {
     bytes: usize,
     count: usize,
     groups: Vec<Vec<Node>>,
+    geometry: Vec<(u16, Bounds)>,
     retained: Option<Retained>,
 }
 
 impl Stream {
+    pub fn bounds(&self, element: u16) -> Option<Bounds> {
+        self.geometry
+            .iter()
+            .find_map(|&(id, area)| (id == element).then_some(area))
+    }
+
     fn account(&mut self, len: usize) -> Option<()> {
         self.bytes = self.bytes.checked_add(len)?;
         (self.bytes <= 512 * 1024).then_some(())
@@ -316,6 +333,7 @@ impl Stream {
             };
             let result = send(frame);
             self.retained = Some(active);
+            self.geometry = pending.geometry;
             return Some(result);
         }
         pending.retained = None;
@@ -328,7 +346,9 @@ impl Stream {
         let mut nodes = Vec::with_capacity(pending.count + scene.nodes.len());
         nodes.extend(pending.groups.iter().flatten());
         nodes.extend(&scene.nodes);
-        let (mut list, target) = layout(&scene, &nodes, images)?;
+        pending.geometry.clear();
+        let (mut list, target) = layout(&scene, &nodes, images, &mut pending.geometry)?;
+        self.geometry = pending.geometry;
         if scene.links && !scene.editing {
             let end = list.mark();
             let mut active = Retained {

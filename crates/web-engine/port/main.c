@@ -35,6 +35,7 @@ extern size_t web_css(const char *text, size_t length, const char *names, size_t
 extern size_t web_packed_css(const uint8_t *data, size_t length, const char *names,
                              size_t name_length, char *out, size_t capacity);
 extern size_t web_packed_script(const uint8_t *input, size_t length, uint8_t *out, size_t capacity);
+extern int web_bounds(const void *state, uint32_t element, int32_t *rect);
 extern int web_render(void *state, const char *text, size_t length, int batch);
 extern uint32_t web_decode(void *images, const char *encoded, size_t length, int inline_svg);
 
@@ -44,6 +45,29 @@ static int check_time(JSContext *ctx, void *unused) {
     if (web_milliseconds() > deadline)
         expired = 1;
     return expired != 0;
+}
+
+static JSValue page_bounds(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    uint32_t id;
+    int32_t rect[4];
+    if (argc != 1)
+        return JS_NULL;
+    if (JS_ToUint32(ctx, &id, argv[0]))
+        return JS_EXCEPTION;
+    if (!web_bounds(JS_GetContextOpaque(ctx), id, rect))
+        return JS_NULL;
+    JSValue result = JS_NewArray(ctx);
+    if (JS_IsException(result))
+        return result;
+    for (uint32_t i = 0; i < 4; ++i) {
+        if (JS_DefinePropertyValueUint32(ctx, result, i, JS_NewInt32(ctx, rect[i]), JS_PROP_C_W_E) <
+            0) {
+            JS_FreeValue(ctx, result);
+            return JS_EXCEPTION;
+        }
+    }
+    return result;
 }
 
 static JSValue page_draw(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
@@ -265,6 +289,7 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     bind(ctx, port, "stage", page_stage, 1);
     bind(ctx, port, "collect", page_collect, 0);
     bind(ctx, port, "draw", page_draw, 2);
+    bind(ctx, port, "bounds", page_bounds, 1);
     bind(ctx, port, "image", page_image, 1);
     bind(ctx, port, "filterStyles", page_filter_css, 2);
     bind(ctx, port, "unpackStyles", page_unpack_css, 2);
