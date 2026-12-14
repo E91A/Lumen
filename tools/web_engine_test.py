@@ -30,7 +30,7 @@ input { width: 250px; height: 42px; margin: 12px; }
 <img alt="JPEG" width="72" height="48" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAMDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCMAGv3/9k=">
 <svg width="72" height="48" viewBox="0 0 36 24">
 <path fill="#f3a927" d="M0 0 H36 V24 H0Z"/><script>window.svgRan=true</script></svg>
-<div style="width:72px;height:48px;background-image:linear-gradient(transparent,transparent),url('data:image/svg+xml,%3Csvg%20viewBox%3D%220%200%2072%2096%22%3E%3Crect%20width%3D%2272%22%20height%3D%2248%22%20fill%3D%22red%22/%3E%3Crect%20y%3D%2248%22%20width%3D%2272%22%20height%3D%2248%22%20fill%3D%22%23467499%22/%3E%3C/svg%3E');background-position:0 -48px;background-repeat:no-repeat"></div>
+<div style="width:72px;height:48px;filter:invert(100%);background-image:linear-gradient(transparent,transparent),url('data:image/svg+xml,%3Csvg%20viewBox%3D%220%200%2072%2096%22%3E%3Crect%20width%3D%2272%22%20height%3D%2296%22%20fill%3D%22red%22%2F%3E%3Csvg%20y%3D%2248%22%20width%3D%2272%22%20height%3D%2248%22%20viewBox%3D%220%200%2036%2024%22%3E%3Crect%20width%3D%2236%22%20height%3D%2224%22%20fill%3D%22%23b98b66%22%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E');background-position:0 -48px;background-repeat:no-repeat"></div>
 <img alt="Unsupported" width="72" height="48" src="data:image/png;base64,YmFk">
 </div>
 <noscript><div style="background:#5b37a0;height:26px">No page scripts</div></noscript>
@@ -285,7 +285,7 @@ def local(g, p):
                     f"Image or noscript paint at {point} expected {expected}, got {actual}"
                 )
     print(
-        "PASS  isolated PNG alpha, JPEG, inline SVG and CSS sprite crop, invalid image fallback and noscript paint",
+        "PASS  isolated PNG alpha, JPEG, inline SVG and inverted nested sprite crop, invalid image fallback and noscript paint",
         flush=True,
     )
     p.click(895, 649)

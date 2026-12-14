@@ -1,9 +1,11 @@
 mod path;
 mod style;
+mod viewport;
 
 use roxmltree::{Document, Node, ParsingOptions};
 use style::{Sheet, Style};
-use tiny_skia::{Pixmap, Transform};
+use tiny_skia::{Mask, Pixmap, Transform};
+use viewport::Viewport;
 
 fn number(text: &str) -> Option<f32> {
     let s = text.trim();
@@ -63,6 +65,7 @@ fn xml(mut s: &str) -> Option<&str> {
 struct Canvas<'a, 'input> {
     target: Pixmap,
     sheet: Sheet<'a, 'input>,
+    viewports: usize,
     paths: usize,
     segments: usize,
     painted: bool,
@@ -73,7 +76,8 @@ impl<'a, 'input> Canvas<'a, 'input> {
         &mut self,
         node: Node<'a, 'input>,
         parent: Style<'a>,
-        matrix: Transform,
+        mut view: Viewport,
+        clip: Option<&Mask>,
         depth: u8,
     ) -> Option<()> {
         if depth > 16 {
@@ -85,13 +89,24 @@ impl<'a, 'input> Canvas<'a, 'input> {
         let Some(local) = transform(node.attribute("transform")) else {
             return Some(());
         };
-        let matrix = matrix.pre_concat(local);
+        view.matrix = view.matrix.pre_concat(local);
+        let matrix = view.matrix;
         if !matrix.is_valid() {
             return Some(());
         }
-        if depth == 0 || matches!(node.tag_name().name(), "g" | "a") {
+        if matches!(node.tag_name().name(), "svg" | "g" | "a") {
+            let mask = if depth > 0 && node.has_tag_name("svg") {
+                self.viewports = self.viewports.checked_sub(1)?;
+                let Some((child, mask)) = view.nested(node, &self.target, clip) else {
+                    return Some(());
+                };
+                view = child;
+                mask
+            } else {
+                None
+            };
             for child in node.children().filter(Node::is_element) {
-                self.visit(child, style, matrix, depth + 1)?;
+                self.visit(child, style, view, mask.as_ref().or(clip), depth + 1)?;
             }
         } else if matches!(
             node.tag_name().name(),
@@ -114,14 +129,14 @@ impl<'a, 'input> Canvas<'a, 'input> {
             }
             if let Some(fill) = style.fill(&self.sheet, bounds) {
                 self.target
-                    .fill_path(&shape, &fill, style.rule, matrix, None);
+                    .fill_path(&shape, &fill, style.rule, matrix, clip);
                 self.painted = true;
             }
             if let Some((paint, stroke)) = style.stroke(&self.sheet, bounds) {
                 let (sx, sy) = matrix.get_scale();
                 if stroke.width * sx.max(sy) <= 2048.0 && shape.len() <= 1536 {
                     self.target
-                        .stroke_path(&shape, &paint, &stroke, matrix, None);
+                        .stroke_path(&shape, &paint, &stroke, matrix, clip);
                     self.painted = true;
                 }
             }
@@ -175,23 +190,16 @@ pub(super) fn draw(input: &str, budget: usize) -> Option<(usize, usize, Pixmap)>
     if pw * ph > limit as u32 {
         return None;
     }
-    let [x, y, vw, vh] = view.unwrap_or([0.0, 0.0, width, height]);
-    let (mut sx, mut sy) = (pw as f32 / vw, ph as f32 / vh);
-    if root.attribute("preserveAspectRatio") != Some("none") {
-        sx = sx.min(sy);
-        sy = sx;
-    }
-    let tx = (pw as f32 - vw * sx) * 0.5 - x * sx;
-    let ty = (ph as f32 - vh * sy) * 0.5 - y * sy;
-    let matrix = Transform::from_row(sx, 0.0, 0.0, sy, tx, ty);
+    let viewport = Viewport::root(root, [width, height], [pw, ph])?;
     let mut canvas = Canvas {
         target: Pixmap::new(pw, ph)?,
         sheet: Sheet::from(root),
+        viewports: 64,
         paths: 192,
         segments: 8192,
         painted: false,
     };
-    canvas.visit(root, Style::default(), matrix, 0)?;
+    canvas.visit(root, Style::default(), viewport, None, 0)?;
     canvas.painted.then_some((nw, nh, canvas.target))
 }
 
@@ -226,6 +234,51 @@ mod tests {
         let (_, _, p) = draw(data, 1024).unwrap();
         assert!(p.data()[0] > 230);
         assert!(p.data()[99 * 4 + 2] > 230);
+    }
+
+    #[test]
+    fn nested_sprite_aligns_scales_and_clips_to_each_viewport() {
+        let input = r#"<svg width="20" height="32">
+          <rect width="20" height="32" fill="lime"/>
+          <svg width="50%" height="8" x="25%" y="8" viewBox="-1 -1 4 4">
+            <rect width="2" height="2" fill="red"/>
+            <svg x="2" y="2" width="4" height="4" viewBox="0 0 2 2">
+              <rect x="-2" y="-2" width="8" height="8" fill="blue"/>
+            </svg>
+          </svg>
+          <svg x="2" y="16" width="16" height="8" viewBox="0 0 2 2" preserveAspectRatio="xMaxYMin meet">
+            <rect width="2" height="2" fill="red"/>
+          </svg>
+          <svg width="100%" y="24" height="8" viewBox="0 0 2 2" preserveAspectRatio="none">
+            <rect width="1" height="2" fill="blue"/>
+          </svg>
+        </svg>"#;
+        let (w, _, p) = draw(input, 1024).unwrap();
+        let color = |x: usize, y: usize| &p.data()[4 * (y * w + x)..4 * (y * w + x + 1)];
+        assert_eq!(color(8, 10), [255, 0, 0, 255]);
+        assert_eq!(color(13, 14), [0, 0, 255, 255]);
+        for (x, y) in [(12, 13), (15, 14), (9, 18), (10, 30)] {
+            assert_eq!(color(x, y), [0, 255, 0, 255]);
+        }
+        assert_eq!(color(13, 16), [255, 0, 0, 255]);
+        assert_eq!(color(10, 18), [255, 0, 0, 255]);
+        assert_eq!(color(9, 30), [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn svg_sampling_preserves_alignment_and_nested_size_limits() {
+        let svg = r#"<svg viewBox="0 0 24 24">
+        <svg x="4" y="4" width="8" height="4" viewBox="0 0 2 2" preserveAspectRatio="xMinYMax slice">
+            <rect y="1" width="2" height="1" fill="red"/>
+        </svg>
+        <svg height="0"><rect width="24" height="24" fill="lime"/></svg>
+        <svg viewBox="0 0 1 0"><rect width="24" height="24" fill="blue"/></svg>
+        <svg width="1e98"><rect width="24" height="24" fill="yellow"/></svg>
+        </svg>"#;
+        let (w, _, p) = draw(svg, 1024).unwrap();
+        let offset = 4 * (5 * w + 8);
+        assert_eq!(&p.data()[offset..offset + 4], [255, 0, 0, 255]);
+        assert_eq!(p.data().chunks_exact(4).filter(|v| v[3] != 0).count(), 32);
     }
 
     #[test]

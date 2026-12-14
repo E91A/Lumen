@@ -292,6 +292,7 @@
             const box = { parent, css, ...lineProps(c), ...target(el) };
             if (graphic) imageMetrics(el, box);
             if (c.raw['background-image']) backgroundImage(el, c, box);
+            imageFilter(c, box);
             if (c.background) box.background = c.background;
             if (css.border) {
                 box.stroke = color(c.raw['border-color'], c.ink);
@@ -302,6 +303,8 @@
             if (page.keyboard && !page.keepLinks && el === document.activeElement && !editable(el))
                 box.ring = true;
             const index = enqueue(box);
+            if (box.backdrop && c.raw['text-indent'] && px(c.raw['text-indent'], c.font) <= -1000)
+                return;
             if (editable(el)) {
                 if (!page.scripts && document.activeElement === el && remaining >= 4096)
                     page.retained = el;

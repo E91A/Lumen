@@ -51,6 +51,7 @@ struct Span {
 struct Node {
     parent: usize,
     picture: u8,
+    invert: u8,
     backdrop: u8,
     texture: Option<Box<background::Texture>>,
     css: style::Css,
@@ -135,9 +136,9 @@ impl Node {
         }
         if self.backdrop != 0 {
             if let Some(texture) = &self.texture {
-                texture.paint(self.backdrop, fill, images, out)?;
+                texture.paint(self.backdrop, fill, images, self.invert, out)?;
             } else {
-                images.paint(self.backdrop, fill, out)?;
+                images.paint(self.backdrop, fill, self.invert, out)?;
             }
         }
         if self.ring {
@@ -150,7 +151,7 @@ impl Node {
                 url: &self.url,
             })?;
         }
-        if self.picture != 0 && images.paint(self.picture, layout.inner, out)? {
+        if self.picture != 0 && images.paint(self.picture, layout.inner, self.invert, out)? {
             return Some(());
         }
         if let Some(field) = &self.field {

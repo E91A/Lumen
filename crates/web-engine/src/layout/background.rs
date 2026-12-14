@@ -77,6 +77,7 @@ impl Texture {
         index: u8,
         area: Bounds,
         images: &Pictures,
+        invert: u8,
         out: &mut Builder,
     ) -> Option<()> {
         let Some(tile) = self.tile(area) else {
@@ -107,7 +108,7 @@ impl Texture {
                     y: area.y + y,
                     ..tile
                 };
-                if !images.crop(index, target, area, out)? {
+                if !images.crop(index, target, area, invert, out)? {
                     return Some(());
                 }
                 if !repeat || !repeat_x {

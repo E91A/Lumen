@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use lumen_page_wire::{Bounds, Builder, Item, MAX_RASTER_BYTES};
+use lumen_page_wire::{Bounds, Builder, MAX_RASTER_BYTES};
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 use zune_jpeg::JpegDecoder;
 use zune_png::PngDecoder;
@@ -94,6 +94,25 @@ fn decode(data: &[u8]) -> Option<Bitmap> {
         Some(output)
     } else {
         None
+    }
+}
+
+fn invert_pixels(pixels: &mut [u8], amount: u8) {
+    if amount == 0 {
+        return;
+    }
+    for p in pixels.chunks_exact_mut(4) {
+        if amount == 255 {
+            for c in &mut p[..3] {
+                *c = !*c;
+            }
+        } else {
+            let weight = u16::from(amount);
+            for c in &mut p[..3] {
+                let v = u16::from(*c);
+                *c = ((v * (255 - weight) + (255 - v) * weight + 127) / 255) as u8;
+            }
+        }
     }
 }
 
@@ -225,7 +244,14 @@ impl Pictures {
         Some((self.decoded.len() as u32) << 22 | dimensions)
     }
 
-    pub fn crop(&self, index: u8, image: Bounds, clip: Bounds, out: &mut Builder) -> Option<bool> {
+    pub fn crop(
+        &self,
+        index: u8,
+        image: Bounds,
+        clip: Bounds,
+        invert: u8,
+        out: &mut Builder,
+    ) -> Option<bool> {
         let Some(p) = self.decoded.get(usize::from(index).wrapping_sub(1)) else {
             return Some(false);
         };
@@ -246,9 +272,6 @@ impl Pictures {
             return Some(false);
         }
         let area = Bounds { x, y, w, h };
-        if area == image {
-            return self.paint(index, area, out);
-        }
 
         fn cut(start: i32, len: i32, full: i32, source: u16) -> (usize, usize) {
             let ratio = |n: i32| (n * i32::from(source) + full / 2) / full;
@@ -266,48 +289,30 @@ impl Pictures {
             return Some(false);
         }
         let stride = usize::from(p.width) * 4;
-        let mut patch = Vec::new();
-        let rgba = if width == p.width {
-            &p.rgba[y0 * stride..y1 * stride]
-        } else {
-            patch.reserve_exact(bytes);
-            for row in y0..y1 {
-                patch.extend_from_slice(&p.rgba[row * stride + x0 * 4..row * stride + x1 * 4]);
-            }
-            &patch[..]
-        };
-        out.push(Item::Raster {
-            area,
-            width,
-            height,
-            rgba,
-        })?;
+        let source = p.rgba.get(y0 * stride + x0 * 4..)?;
+        let pixels = out.raster_from(area, width, height, source, stride)?;
+        invert_pixels(pixels, invert);
         Some(true)
     }
 
-    pub fn paint(&self, index: u8, area: Bounds, out: &mut Builder) -> Option<bool> {
-        if area.w <= 0 || area.h <= 0 || area.w as i64 * area.h as i64 > 2_400_000 {
-            return Some(false);
-        }
-        let Some(p) = self.decoded.get(usize::from(index).wrapping_sub(1)) else {
-            return Some(false);
-        };
-        if p.rgba.len() > out.raster_remaining() {
-            return Some(false);
-        }
-        out.push(Item::Raster {
-            area,
-            width: p.width,
-            height: p.height,
-            rgba: &p.rgba,
-        })?;
-        Some(true)
+    pub fn paint(&self, index: u8, area: Bounds, invert: u8, out: &mut Builder) -> Option<bool> {
+        self.crop(index, area, area, invert, out)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invert_interpolates_rgb_without_changing_alpha() {
+        let mut pixels = [0, 100, 255, 190, 218, 1, 0, 127];
+        invert_pixels(&mut pixels, 255);
+        assert_eq!(pixels, [255, 155, 0, 190, 37, 254, 255, 127]);
+        invert_pixels(&mut pixels, 128);
+        assert_eq!(pixels, [127, 127, 128, 190, 128, 127, 127, 127]);
+    }
+
     pub(crate) const PNG:&[u8]=b"iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAE0lEQVR42mMUSrvcwQAFTAxIAAAqRQHXteUNYQAAAABJRU5ErkJggg==";
     const GRAY:&[u8]=b"iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAAAAAC4HznGAAAAEElEQVR42mOMZmBgYmBgAAAClQBfDqi5nAAAAABJRU5ErkJggg==";
     const JPEG:&[u8]=b"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAMDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCMAGv3/9k=";

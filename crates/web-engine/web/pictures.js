@@ -58,6 +58,14 @@
         } else complete(value);
     }
 
+    function imageFilter(style, box) {
+        if (!(box.picture || box.backdrop) || !style.raw.filter) return;
+        const match = /^invert\(\s*(?:(\d*\.?\d+)(%)?)?\s*\)$/i.exec(style.raw.filter.trim());
+        if (!match) return;
+        const amount = match[1] == null ? 1 : Number(match[1]) / (match[2] ? 100 : 1);
+        box.invert = Math.round(clamp(amount, 0, 1) * 255);
+    }
+
     function imageMetrics(element, box) {
         const picture = pictureNodes.get(element)?.picture;
         if (!picture) return;
