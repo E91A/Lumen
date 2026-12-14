@@ -1,4 +1,4 @@
-use super::{Frame, Item, MAGIC, MAX_COMMANDS, MAX_FRAME, MAX_TITLE};
+use super::{Bounds, Frame, Item, MAGIC, MAX_COMMANDS, MAX_FRAME, MAX_TITLE};
 use alloc::vec::Vec;
 
 #[derive(Clone, Copy)]
@@ -55,75 +55,115 @@ impl Builder {
         Some(())
     }
 
-    pub fn push(&mut self, item: Item<'_>) -> Option<()> {
+    fn begin(&mut self, tag: u8, area: Bounds) -> Option<()> {
         if self.count as usize >= MAX_COMMANDS || self.bytes.len() > MAX_FRAME - 20 {
             return None;
         }
-        let (tag, r) = match item {
-            Item::Box { area, .. } => (1, area),
-            Item::Text { area, .. } => (2, area),
-            Item::Hit { area, .. } => (3, area),
-            Item::Raster { area, .. } => (4, area),
-            Item::Field { area, .. } => (5, area),
-        };
+        let x = i16::try_from(area.x).ok()?;
+        let w = u16::try_from(area.w).ok()?;
+        let h = u16::try_from(area.h).ok()?;
         self.bytes.push(tag);
-        self.bytes
-            .extend_from_slice(&i16::try_from(r.x).ok()?.to_le_bytes());
-        self.bytes.extend_from_slice(&r.y.to_le_bytes());
-        self.bytes
-            .extend_from_slice(&u16::try_from(r.w).ok()?.to_le_bytes());
-        self.bytes
-            .extend_from_slice(&u16::try_from(r.h).ok()?.to_le_bytes());
+        self.bytes.extend_from_slice(&x.to_le_bytes());
+        self.bytes.extend_from_slice(&area.y.to_le_bytes());
+        self.bytes.extend_from_slice(&w.to_le_bytes());
+        self.bytes.extend_from_slice(&h.to_le_bytes());
+        Some(())
+    }
+
+    pub fn push(&mut self, item: Item<'_>) -> Option<()> {
         match item {
-            Item::Box { color, radius, .. } => {
+            Item::Box {
+                area,
+                color,
+                radius,
+            } => {
+                self.begin(1, area)?;
                 self.bytes.extend_from_slice(&color.to_le_bytes());
                 self.bytes.push(radius);
             }
             Item::Text {
-                color, font, label, ..
+                area,
+                color,
+                font,
+                label,
             } => {
+                self.begin(2, area)?;
                 self.bytes.extend_from_slice(&color.to_le_bytes());
                 self.bytes.push(font);
                 self.text(label)?;
             }
+            Item::Hit { area, node, url } => {
+                self.begin(3, area)?;
+                self.bytes.extend_from_slice(&node.to_le_bytes());
+                self.text(url)?;
+            }
+            Item::Raster {
+                area,
+                width,
+                height,
+                rgba,
+            } => {
+                if super::raster_bytes(width, height)? != rgba.len() {
+                    return None;
+                }
+                self.raster_from(area, width, height, rgba, usize::from(width) * 4)?;
+                return Some(());
+            }
             Item::Field {
+                area,
                 node,
                 start,
                 color,
                 font,
                 label,
-                ..
             } => {
+                self.begin(5, area)?;
                 self.bytes.extend_from_slice(&node.to_le_bytes());
                 self.bytes.extend_from_slice(&start.to_le_bytes());
                 self.bytes.extend_from_slice(&color.to_le_bytes());
                 self.bytes.push(font);
                 self.text(label)?;
             }
-            Item::Hit { node, url, .. } => {
-                self.bytes.extend_from_slice(&node.to_le_bytes());
-                self.text(url)?;
-            }
-            Item::Raster {
-                width,
-                height,
-                rgba,
-                ..
-            } => {
-                if super::raster_bytes(width, height)? != rgba.len()
-                    || self.raster + rgba.len() > super::MAX_RASTER_BYTES
-                    || self.bytes.len() + 4 + rgba.len() > MAX_FRAME
-                {
-                    return None;
-                }
-                self.raster += rgba.len();
-                self.bytes.extend_from_slice(&width.to_le_bytes());
-                self.bytes.extend_from_slice(&height.to_le_bytes());
-                self.bytes.extend_from_slice(rgba);
-            }
         }
         self.count += 1;
         Some(())
+    }
+
+    pub fn raster_from(
+        &mut self,
+        area: Bounds,
+        width: u16,
+        height: u16,
+        source: &[u8],
+        stride: usize,
+    ) -> Option<&mut [u8]> {
+        let bytes = super::raster_bytes(width, height)?;
+        let row = usize::from(width) * 4;
+        let end = (usize::from(height) - 1)
+            .checked_mul(stride)?
+            .checked_add(row)?;
+        if stride < row
+            || end > source.len()
+            || bytes > self.raster_remaining()
+            || self.bytes.len() + 15 + bytes > MAX_FRAME
+        {
+            return None;
+        }
+        self.bytes.try_reserve(15 + bytes).ok()?;
+        self.begin(4, area)?;
+        self.bytes.extend_from_slice(&width.to_le_bytes());
+        self.bytes.extend_from_slice(&height.to_le_bytes());
+        let start = self.bytes.len();
+        if stride == row {
+            self.bytes.extend_from_slice(&source[..bytes]);
+        } else {
+            for line in source[..end].chunks(stride) {
+                self.bytes.extend_from_slice(&line[..row]);
+            }
+        }
+        self.count += 1;
+        self.raster += bytes;
+        Some(&mut self.bytes[start..])
     }
 
     pub fn raster_remaining(&self) -> usize {

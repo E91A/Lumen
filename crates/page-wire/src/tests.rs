@@ -228,3 +228,34 @@ fn edit_keeps_neighboring_raster_and_hit_order() {
         .items()
         .eq([behind, ahead]));
 }
+
+#[test]
+fn raster_rows_exclude_padding_and_preserve_the_source() {
+    let source = [12, 20, 40, 255, 0, 0, 0, 0, 18, 30, 60, 127];
+    let mut list = Builder::new(700, 600, 0xffff_ffff, false, "Image").unwrap();
+    for (width, height, stride) in [
+        (0, 1, 0),
+        (1, 0, 4),
+        (1, 2, 3),
+        (1, 2, 9),
+        (1, 2, usize::MAX),
+        (2, 2, 8),
+    ] {
+        assert!(list
+            .raster_from(R, width, height, &source, stride)
+            .is_none());
+    }
+    assert_eq!(list.raster_remaining(), MAX_RASTER_BYTES);
+    let slice = list.raster_from(R, 1, 2, &source, 8).unwrap();
+    assert_eq!(slice, [12, 20, 40, 255, 18, 30, 60, 127]);
+    slice[0] = 201;
+    assert_eq!(source[0], 12);
+    assert_eq!(list.raster_remaining(), MAX_RASTER_BYTES - 8);
+    let bytes = list.finish().unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    assert_eq!(frame.items().count(), 1);
+    let Some(Item::Raster { rgba, .. }) = frame.items().next() else {
+        panic!("missing image")
+    };
+    assert_eq!(rgba, [201, 20, 40, 255, 18, 30, 60, 127]);
+}
