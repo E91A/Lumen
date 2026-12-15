@@ -34,7 +34,7 @@ impl Drop for Open {
 }
 
 impl Open {
-    fn read_file<'a>(&self, path: &str, data: &'a mut [MaybeUninit<u8>]) -> Option<&'a [u8]> {
+    fn open(&self, path: &str) -> Option<Self> {
         let mut name = [0u16; 64];
         if !path.is_ascii() || path.len() >= name.len() {
             return None;
@@ -48,7 +48,13 @@ impl Open {
             if ((*self.0).open)(self.0, &mut file, name.as_ptr(), 1, 0) != 0 || file.is_null() {
                 return None;
             }
-            let _guard = Open(file);
+            Some(Self(file))
+        }
+    }
+
+    fn read_exact<'a>(&self, data: &'a mut [MaybeUninit<u8>]) -> Option<&'a [u8]> {
+        let file = self.0;
+        unsafe {
             let mut cursor = 0;
             while cursor < data.len() {
                 let mut n = data.len() - cursor;
@@ -60,18 +66,19 @@ impl Open {
                 }
                 cursor += n;
             }
-            let mut extra = 0u8;
-            let mut count = 1;
-            if ((*file).read)(file, &mut count, core::ptr::addr_of_mut!(extra).cast()) != 0
-                || count != 0
-            {
-                return None;
-            }
-
             Some(core::slice::from_raw_parts(
                 data.as_ptr().cast(),
                 data.len(),
             ))
+        }
+    }
+
+    fn eof(&self) -> bool {
+        let mut extra = 0u8;
+        let mut count = 1;
+        unsafe {
+            ((*self.0).read)(self.0, &mut count, core::ptr::addr_of_mut!(extra).cast()) == 0
+                && count == 0
         }
     }
 }
@@ -92,14 +99,43 @@ pub(super) unsafe fn read(
     }
     let dir = Open(root);
     let mut cfg = [MaybeUninit::uninit(); SECTOR];
-    let cfg = dir.read_file(r"\LUMEN.CFG", &mut cfg)?;
+    let config = dir.open(r"\LUMEN.CFG")?;
+    let cfg = config.read_exact(&mut cfg)?;
+    if !config.eof() {
+        return None;
+    }
     let record = Record::decode(cfg.try_into().ok()?)?;
     let size = record.bytes.next_multiple_of(super::PAGE);
-    let (index, region) = banks
+    let whole = banks
         .iter()
         .enumerate()
         .filter(|(_, r)| r.bytes >= size)
-        .min_by_key(|(_, r)| r.bytes)?;
+        .min_by_key(|(_, r)| r.bytes);
+    let boot = dir.open(r"\EFI\BOOT\BOOTX64.EFI")?;
+    let Some((index, region)) = whole else {
+        let (index, region) = banks
+            .iter()
+            .enumerate()
+            .find(|(_, r)| r.bytes >= lumen::storage::CHUNK)?;
+        let scratch = core::slice::from_raw_parts_mut(
+            region.base as *mut MaybeUninit<u8>,
+            lumen::storage::CHUNK,
+        );
+        let mut check = record.check_image();
+        let mut remaining = record.bytes;
+        while remaining > 0 {
+            let count = remaining.min(scratch.len());
+            if !check.accept(boot.read_exact(&mut scratch[..count])?) {
+                return None;
+            }
+            remaining -= count;
+        }
+        if !boot.eof() || !check.complete() {
+            return None;
+        }
+        crate::log!("UEFI image verified in blocks");
+        return Some((record, index, 0));
+    };
 
     let can_unlock = banks
         .iter()
@@ -108,8 +144,10 @@ pub(super) unsafe fn read(
     let offset = if pinned { region.bytes - size } else { 0 };
     let address = (region.base + offset) as *mut MaybeUninit<u8>;
     let scratch = core::slice::from_raw_parts_mut(address, record.bytes);
-    let file = dir.read_file(r"\EFI\BOOT\BOOTX64.EFI", scratch)?;
-    record
-        .matches(file)
-        .then_some((record, index, if pinned { record.bytes } else { 0 }))
+    let file = boot.read_exact(scratch)?;
+    (boot.eof() && record.matches(file)).then_some((
+        record,
+        index,
+        if pinned { record.bytes } else { 0 },
+    ))
 }

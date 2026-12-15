@@ -72,9 +72,54 @@ impl Record {
         })
     }
 
+    pub fn check_image(&self) -> ImageCheck<'_> {
+        ImageCheck {
+            record: self,
+            bytes: 0,
+            valid: true,
+            hash: Sha256::new(),
+        }
+    }
+
     pub fn matches(&self, file: &[u8]) -> bool {
-        file.len() == self.bytes
-            && file.starts_with(b"MZ")
-            && Sha256::digest(file)[..] == self.digest
+        let mut check = self.check_image();
+        check.accept(file) && check.complete()
+    }
+}
+
+pub struct ImageCheck<'a> {
+    record: &'a Record,
+    bytes: usize,
+    valid: bool,
+    hash: Sha256,
+}
+
+impl ImageCheck<'_> {
+    pub fn accept(&mut self, data: &[u8]) -> bool {
+        if !self.valid
+            || data.is_empty()
+            || data.len() > self.record.bytes.saturating_sub(self.bytes)
+        {
+            self.valid = false;
+            return false;
+        }
+        let magic = b"MZ";
+        if self.bytes < magic.len() {
+            let prefix = &magic[self.bytes..];
+            let n = data.len().min(prefix.len());
+            if data[..n] != prefix[..n] {
+                self.valid = false;
+                return false;
+            }
+        }
+        self.hash.update(data);
+        self.bytes += data.len();
+        true
+    }
+
+    pub fn complete(self) -> bool {
+        self.valid
+            && self.bytes == self.record.bytes
+            && self.hash.finalize()[..] == self.record.digest
     }
 }

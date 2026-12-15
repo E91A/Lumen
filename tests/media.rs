@@ -164,3 +164,37 @@ fn reject_torn_selectors_and_out_of_bounds_transfers() {
         assert_eq!(storage::transfer(4096, pos, len), Err(Error::Size));
     }
 }
+
+#[test]
+fn verify_fragmented_boot_images_across_reads() {
+    let (mut bytes, record) = source();
+    for size in [1, 511, storage::CHUNK, bytes.len()] {
+        let mut check = record.check_image();
+        for part in bytes.chunks(size) {
+            assert!(check.accept(part));
+        }
+        assert!(check.complete());
+    }
+    let mut check = record.check_image();
+    assert!(check.accept(&bytes[0..bytes.len() - 1]));
+    assert!(!check.complete());
+    let mut check = record.check_image();
+    assert!(!check.accept(&[]));
+    assert!(!check.accept(&bytes));
+    let mut check = record.check_image();
+    assert!(!check.accept(b"NZ"));
+    let mut check = record.check_image();
+    assert!(check.accept(b"M"));
+    assert!(!check.accept(b"X"));
+    assert!(!check.accept(&bytes[1..]));
+    let mut check = record.check_image();
+    assert!(check.accept(&bytes));
+    assert!(!check.accept(b"x"));
+    assert!(!check.complete());
+    bytes[storage::CHUNK + 1] ^= 1;
+    let mut check = record.check_image();
+    for part in bytes.chunks(storage::CHUNK) {
+        assert!(check.accept(part));
+    }
+    assert!(!check.complete());
+}

@@ -31,7 +31,7 @@ impl Arena {
         let pinned = (boot.source_bytes > 0).then_some((source, boot.source_bytes.div_ceil(PAGE)));
         let pool = Banks::new(counts, pinned);
         let mut initialized = [0; MAX_BANKS];
-        if pinned.is_none() {
+        if pinned.is_none() && boot.record.bytes <= banks[source].bytes {
             let prefix = boot.record.bytes.next_multiple_of(PAGE);
             assert!(prefix <= banks[source].bytes);
             if prefix > boot.record.bytes {
