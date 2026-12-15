@@ -36,6 +36,7 @@ SCREENS = (
 DOCS = (
     "README.md",
     "docs/browser.md",
+    "docs/browser-results.md",
     "docs/compatibility.md",
     "docs/development.md",
     "docs/games.md",
