@@ -40,7 +40,7 @@ def describe(events):
     else:
         state = "timeout"
     surface = fields(visual[1]) if visual else {}
-    if state == "content":
+    if state in ("content", "shapes"):
         if surface.get("partial"):
             state = "partial"
         elif not (surface.get("text") or surface.get("fields")) and surface.get("images"):
@@ -76,7 +76,7 @@ def observe(guest, mark, start, timeout=70):
         ):
             first = now
         if content is None and re.search(
-            r"WEB surface=content [^\n]*?(?:text|fields)=[1-9]", events
+            r"WEB surface=(?:shapes\b|content [^\n]*?(?:text|fields|images)=[1-9])", events
         ):
             content = now
         if "WEB page stopped" in events or "READER response=error" in events:

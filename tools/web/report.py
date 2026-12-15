@@ -12,6 +12,7 @@ LABELS = {
     "summary": "Page summary",
     "text": "Text view",
     "images": "Images only",
+    "shapes": "CSS shapes only",
     "challenge": "Verification",
     "tls": "TLS failed",
     "timeout": "Timed out",
@@ -79,7 +80,7 @@ NAMES = {
 def group(state):
     if state in ("content", "partial"):
         return state
-    if state in ("text", "images", "summary"):
+    if state in ("text", "images", "shapes", "summary"):
         return "other"
     return "unavailable"
 

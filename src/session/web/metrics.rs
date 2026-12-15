@@ -2,9 +2,13 @@ use lumen_page_wire::{Frame, Item};
 
 pub(super) fn surface(frame: Frame<'_>) {
     let (mut text, mut boxes, mut images, mut targets, mut fields) = (0, 0, 0, 0, 0);
+    let mut shapes = false;
     for command in frame.items() {
         match command {
-            Item::Box { color, .. } if color >> 24 != 0 => boxes += 1,
+            Item::Box { color, .. } | Item::Outline { color, .. } if color >> 24 != 0 => {
+                boxes += 1;
+                shapes |= color != frame.background;
+            }
             Item::Text { label, color, .. } if color >> 24 != 0 => text += label.trim().len(),
             Item::Raster { .. } => images += 1,
             Item::Hit { .. } => targets += 1,
@@ -15,6 +19,7 @@ pub(super) fn surface(frame: Frame<'_>) {
     let kind = match frame.title {
         "Page summary" => "summary",
         "Loading page" => "loading",
+        _ if text + images + fields == 0 && shapes => "shapes",
         _ if text + images + fields == 0 => "empty",
         _ => "content",
     };

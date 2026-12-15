@@ -99,6 +99,12 @@ class Measurements(unittest.TestCase):
         with self.assertRaises(ValueError):
             render(report)
 
+    def test_box_drawing_is_distinct_from_an_empty_frame(self):
+        items = " text=0 boxes=1 images=0 targets=0 fields=0 partial=0"
+        self.assertEqual(describe("WEB surface=shapes" + items)["state"], "shapes")
+        self.assertEqual(describe("WEB surface=empty" + items)["state"], "empty")
+        self.assertEqual(describe("WEB surface=shapes" + items[:-1] + "1")["state"], "partial")
+
     def test_partial_and_image_only_frames_are_identified(self):
         partial = describe(
             "WEB surface=content text=120 boxes=1 images=3 targets=0 fields=0 partial=1"
