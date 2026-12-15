@@ -9,6 +9,7 @@ const MAX_ENTRIES: usize = 24;
 const MAX_INPUT: usize = 120 * 1024;
 const MAX_EDGE: usize = 2048;
 const MAX_PIXELS: usize = 192 * 1024;
+const MAX_JPEG_PIXELS: usize = 512 * 1024;
 
 #[derive(Default)]
 pub struct Pictures {
@@ -31,6 +32,15 @@ struct Bitmap {
 }
 
 fn buffer(dim: (usize, usize), size: usize, space: ColorSpace) -> Option<Bitmap> {
+    limited_bitmap(dim, size, space, MAX_PIXELS)
+}
+
+fn limited_bitmap(
+    dim: (usize, usize),
+    size: usize,
+    space: ColorSpace,
+    max_pixels: usize,
+) -> Option<Bitmap> {
     let (width, height) = dim;
     let channels = match space {
         ColorSpace::Luma => 1,
@@ -41,7 +51,7 @@ fn buffer(dim: (usize, usize), size: usize, space: ColorSpace) -> Option<Bitmap>
     };
     if !(1..=MAX_EDGE).contains(&width)
         || !(1..=MAX_EDGE).contains(&height)
-        || width * height > MAX_PIXELS
+        || width * height > max_pixels
         || size != width * height * channels
     {
         return None;
@@ -86,10 +96,11 @@ fn decode(data: &[u8]) -> Option<Bitmap> {
     } else if data.starts_with(b"\xff\xd8\xff") {
         let mut reader = JpegDecoder::new_with_options(stream, options);
         reader.decode_headers().ok()?;
-        let mut output = buffer(
+        let mut output = limited_bitmap(
             reader.dimensions()?,
             reader.output_buffer_size()?,
             reader.output_colorspace()?,
+            MAX_JPEG_PIXELS,
         )?;
         reader.decode_into(&mut output.samples).ok()?;
         Some(output)
@@ -362,6 +373,24 @@ mod tests {
     pub(crate) const PNG:&[u8]=b"iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAE0lEQVR42mMUSrvcwQAFTAxIAAAqRQHXteUNYQAAAABJRU5ErkJggg==";
     const GRAY:&[u8]=b"iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAAAAAC4HznGAAAAEElEQVR42mOMZmBgYmBgAAAClQBfDqi5nAAAAABJRU5ErkJggg==";
     const JPEG:&[u8]=b"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAMDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCMAGv3/9k=";
+
+    #[test]
+    fn larger_photos_are_reduced_before_retention() {
+        let dim = (700, 658);
+        let bytes = dim.0 * dim.1 * 3;
+        assert!(buffer(dim, bytes, ColorSpace::RGB).is_none());
+        let src = limited_bitmap(dim, bytes, ColorSpace::RGB, MAX_JPEG_PIXELS).unwrap();
+        let mut images = Pictures::default();
+        images.retain(src, dim, 4).unwrap();
+        assert!(images.used <= MAX_RASTER_BYTES / 4);
+        assert!(limited_bitmap(
+            (1024, 513),
+            1024 * 513 * 3,
+            ColorSpace::RGB,
+            MAX_JPEG_PIXELS
+        )
+        .is_none());
+    }
 
     #[test]
     fn raw_and_embedded_images_use_the_same_budget_and_decoder() {
