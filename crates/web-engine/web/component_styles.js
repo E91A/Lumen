@@ -8,18 +8,45 @@
         return list;
     }
 
+    function scopeSelector(scope, raw) {
+        if (raw.length > 384) return null;
+        const slotted = /^::slotted\(([^()]+)\)$/.exec(raw);
+        if (slotted) return { bucket: scope.slotRules, source: slotted[1] };
+        if (!/^:host\b/i.test(raw)) return { bucket: scope.rules, source: raw };
+        const tokens = splitOutside(raw, /\s/, true);
+        const first = /^:host(?:\((.+)\))?$/i.exec(tokens[0]);
+        if (!first) return null;
+        const source = first[1] || '*';
+        const guard = compound(source, 0);
+        if (!guard) return null;
+        if (tokens.length === 1) return { bucket: scope.hostRules, source };
+        const direct = tokens[1] === '>';
+        const start = direct ? 2 : 1;
+        if (!tokens[start] || ['>', '+', '~'].includes(tokens[start])) return null;
+        return { bucket: scope.rules, source: tokens.slice(start).join(' '), guard, direct };
+    }
+
+    function constrainToHost(rule, host, guard, direct) {
+        const first = rule.parts[0];
+        const test = first.ok;
+        const root = shadowByHost.get(host);
+        first.ok = el => (!direct || el.parentNode === root) && test(el) && guard.ok(host);
+        rule.weight += 100 + guard.weight;
+        rule.dynamic = 2;
+    }
+
     function scopedRules(group, selector, declarations, media, parts) {
         const scope = group.scope;
         for (const raw of splitOutside(selector, /,/).slice(0, 32)) {
-            const host = /^:host(?:\(([^()]+)\))?$/.exec(raw);
-            const slotted = /^::slotted\(([^()]+)\)$/.exec(raw);
-            const bucket = host ? scope.hostRules : slotted ? scope.slotRules : scope.rules;
-            const source = host ? host[1] || '*' : slotted ? slotted[1] : raw;
+            const match = scopeSelector(scope, raw);
+            if (!match) continue;
+            const { bucket, source, guard, direct } = match;
             for (const rule of selectors(source, 0, parts)) {
                 if (styles.length >= LIMIT.styles || group.count >= 192) {
                     page.incomplete = true;
                     return;
                 }
+                if (guard) constrainToHost(rule, scope.host, guard, direct);
                 const entry = { rule, declarations, media, order: styleOrder++ };
                 styles.push(entry);
                 bucket.push(entry);
