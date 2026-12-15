@@ -3,6 +3,7 @@
     }
 
     function target(e) {
+        if (picker && e !== picker.owner) return {};
         if (page.modal && !page.modal.contains(e)) return {};
         if (e.disabled || e._computed?.raw['pointer-events'] === 'none') return {};
         if (e.localName === 'a' && e.hasAttribute('href')) {
@@ -94,9 +95,7 @@
                 return;
             }
             if (tag === 'select') {
-                const selected = el.value;
-                const chosen = el.options.find(n => n.value === selected) || el.firstElementChild;
-                push(chosen?.textContent || '', c, action);
+                push(selectLabel(el) || ' ', c, action);
                 return;
             }
             for (const child of el.childNodes) {
@@ -160,6 +159,7 @@
         const computed = new WeakMap();
         let visited = 0;
         let count = 0;
+        const boxBudget = picker ? LIMIT.boxes - 13 : LIMIT.boxes;
         let blocks = 0;
         const bounded = !page.scripts && !page.local && lastId > LIMIT.boxes;
 
@@ -347,7 +347,7 @@
 
         function add(el, parent, depth, cell = null, layer = false, parentGrid = null) {
             if (!layer && topLayers.has(el)) return;
-            if (count >= LIMIT.boxes || depth > LIMIT.depth || remaining <= 0) {
+            if (count >= boxBudget || depth > LIMIT.depth || remaining <= 0) {
                 partial = true;
                 return;
             }
@@ -383,6 +383,7 @@
             )
                 box.shield = true;
             if (graphic) imageMetrics(el, box);
+            if (el.localName === 'select') selectBox(el, box, c);
             if (
                 (c.raw.display === 'inline-block' || (graphic && c.raw.display === 'inline')) &&
                 el.parentElement?._computed?.raw['text-align'] === 'center' &&
@@ -443,7 +444,7 @@
 
             function flush() {
                 if (pending.length && pending.some(run => run.text.trim())) {
-                    if (count < LIMIT.boxes)
+                    if (count < boxBudget)
                         enqueue({ parent: index, ...lineProps(c), runs: truncate(pending) });
                     else partial = true;
                 }
@@ -499,6 +500,7 @@
             });
             add(el, layer, 1, null, true);
         }
+        paintPicker(enqueue, LIMIT.boxes - count);
         if (count > batch.length && batch.length) transfer();
         else markHits();
         page.drawn = drawn;
@@ -517,7 +519,9 @@
                 rendered(document.activeElement) && document.activeElement !== document.body
                     ? document.activeElement._id
                     : 0,
-            editing: editable(document.activeElement) && rendered(document.activeElement),
+            editing:
+                (editable(document.activeElement) || document.activeElement?.localName === 'select') &&
+                rendered(document.activeElement),
             nodes: batch,
         };
     }

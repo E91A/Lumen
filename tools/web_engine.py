@@ -64,6 +64,8 @@ SCRIPTS = (
     "pictures",
     "background",
     "forms",
+    "picker",
+    "picker_view",
     "editing",
     "summary",
     "rows",

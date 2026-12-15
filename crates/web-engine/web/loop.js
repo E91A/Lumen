@@ -56,12 +56,15 @@
             e.dispatchEvent(new Event('input', { bubbles: true }));
             e.dispatchEvent(new Event('change', { bubbles: true }));
         }
-        if (e.localName === 'select' && e.options.length) {
-            const options = e.options;
-            const selected = options.findIndex(o => o.value === e.value);
-            e.value = options[(Math.max(0, selected) + 1) % options.length].value;
-            e.dispatchEvent(new Event('change', { bubbles: true }));
-        }
+        if (
+            trusted &&
+            e.localName === 'select' &&
+            e.isConnected &&
+            !e.disabled &&
+            e.options.length &&
+            e === document.activeElement
+        )
+            beginPicker(e);
         const details = e.parentElement;
         if (
             e.localName === 'summary' &&
@@ -323,6 +326,7 @@
                 measurePending = true;
                 break;
             case 'CLICK':
+                if (pickerClick(Number(fields[1]))) break;
                 activate(
                     nodes.get(Number(fields[1])),
                     fields.length > 2 ? Number(fields[2]) : undefined,
@@ -332,6 +336,13 @@
                 break;
             case 'HOVER': {
                 const now = nodes.get(Number(fields[1])) || null;
+                if (picker) {
+                    if (now?.localName === 'option' && picker.highlight !== now) {
+                        picker.highlight = now;
+                        dirty();
+                    }
+                    break;
+                }
                 if (now !== page.hovered) {
                     if (interactions.hover) restyle(page.hovered, now);
                     page.hovered = now;
@@ -339,6 +350,7 @@
                 break;
             }
             case 'BLUR':
+                closePicker();
                 focus(null);
                 break;
             case 'KEY':

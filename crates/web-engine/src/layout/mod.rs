@@ -74,6 +74,7 @@ struct Node {
     transparent: bool,
     runs: Vec<Span>,
     field: Option<field::Field>,
+    choice: u8,
     ring: bool,
     align: String,
     line: u8,
@@ -181,7 +182,25 @@ impl Node {
             }
             return Some(());
         }
-        flow.paint(out, self, layout.inner)
+        let mut text = layout.inner;
+        if matches!(self.choice, 1 | 2) && r.w >= 22 && r.h >= 14 {
+            let arrow = Bounds {
+                x: r.x + r.w - 19,
+                y: r.y + (r.h - 16) / 2,
+                w: 14,
+                h: 16,
+            };
+            if (-8192..=8192).contains(&arrow.x) && (-8192..=119800).contains(&arrow.y) {
+                out.push(Item::Text {
+                    area: arrow,
+                    font: 8,
+                    color: self.runs.first().map_or(0xff20242a, |run| run.color),
+                    label: if self.choice == 2 { "▴" } else { "▾" },
+                })?;
+                text.w = text.w.min((arrow.x - text.x - 3).max(0));
+            }
+        }
+        flow.paint(out, self, text)
     }
 }
 

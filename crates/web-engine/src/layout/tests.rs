@@ -617,3 +617,24 @@ fn vector_text_uses_the_rendered_viewport_and_stays_inside_the_image() {
     assert!((108..=116).contains(&(area.y + area.h / 2)));
     assert!(items.next().is_none());
 }
+
+#[test]
+fn selection_arrow_keeps_its_space_beside_long_labels() {
+    let bytes=render(br#"{"width":400,"height":280,"nodes":[{},{"parent":0,"choice":1,
+    "css":{"size":[108,32]},"node":13,"middle":true,"nowrap":true,
+    "runs":[{"text":"An item that extends past the end of the field","color":4278190080,"font":5}]}]}"#).unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    let mut found = false;
+    for item in frame.items() {
+        if let Item::Text { area, label, .. } = item {
+            if label == "▾" {
+                assert_eq!(area.x, 89);
+                found = true;
+            } else {
+                assert!(area.x + area.w <= 86);
+            }
+        }
+    }
+    assert!(found);
+    assert_eq!(frame.target(96, 13), Some((13, "")));
+}

@@ -852,6 +852,60 @@ class DocumentPolicy(unittest.TestCase):
            !CSS.supports('grid-template-areas','"'+('a '.repeat(33))+'"'))document.title='Passed';
         </script>""")
 
+    def test_select_popup_cancels_or_commits_without_touching_disabled_choices(self):
+        html = """
+        <title>Waiting</title><p>Select a color</p><select>
+        <option value=a>Apple</option><option disabled value=b>Banana</option>
+        <option value=c>Cherry</option><option value=d>Date</option></select>
+        <script>
+        const s=document.querySelector('select');
+        s.addEventListener('input',()=>document.title=s.value+' input');
+        s.addEventListener('change',()=>document.title+=' change');
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, rect=[25, 130, 220, 36])
+        starts = ["Tab", "Enter"]
+        opened, cancel, choose, mouse, quick, typed = evaluate(
+            [
+                {**case, "keys": seq}
+                for seq in (
+                    starts,
+                    starts + ["Down", "Escape"],
+                    starts + ["Down", "Enter"],
+                    starts + [{"click": "Date"}],
+                    ["Tab", "End"],
+                    ["Tab", "c"],
+                )
+            ]
+        )
+        self.assertIn("Banana", opened["text"])
+        self.assertNotIn("Cherry", cancel["text"])
+        self.assertEqual(cancel["title"], "Waiting")
+        for r, v in ((choose, "c"), (mouse, "d"), (quick, "d"), (typed, "c")):
+            self.assertEqual(r["title"], v + " input change")
+            self.assertNotIn("Banana", r["text"])
+
+    def test_long_select_can_page_and_escape_does_not_close_the_dialog(self):
+        options = "".join(f"<option>Item {n}</option>" for n in range(48))
+        html = f"""<title>Pick</title><dialog><select>{options}</select><button>OK</button></dialog>
+            <script>document.querySelector('dialog').showModal()</script>"""
+        page = dict(html=html, mode="ACTIVE", mask=66, nonce="", rect=[22, 299, 150, 30])
+        opened, closed, last = evaluate(
+            [
+                {**page, "keys": keys}
+                for keys in (
+                    ["Enter", "End"],
+                    ["Enter", "End", "Escape"],
+                    ["Enter", "End", "Enter"],
+                )
+            ]
+        )
+        self.assertIn("Item 47", opened["text"])
+        self.assertNotIn("Item 30", opened["text"])
+        self.assertIn("Item 0", closed["text"])
+        self.assertIn("OK", closed["text"])
+        self.assertIn("Item 47", last["text"])
+        self.assertNotIn("Item 0", last["text"])
+
     def test_select_values_do_not_conflate_duplicate_option_values(self):
         self.check_script("""
         <title>Waiting</title><form><select name=choose id=select>

@@ -65,6 +65,8 @@
             dirty();
         }
         if (previous === element) return;
+        closePicker();
+        typeAhead = null;
         document.activeElement = element;
         if (interactions.focus) restyle(previous, element);
         if (previous) {
@@ -207,6 +209,10 @@
             ctrl = !!(mods & 2);
         const options = { key, bubbles: true, cancelable: true, shiftKey: shift, ctrlKey: ctrl };
         if (e.dispatchEvent(new KeyboardEvent('keydown', options))) {
+            if (pickerKey(e, key, ctrl)) {
+                e.dispatchEvent(new KeyboardEvent('keyup', options));
+                return;
+            }
             if (key === 'Escape') escapeLayer();
             else if (key === 'Tab') tabFocus(e, shift);
             else if (editable(e) && rendered(e)) edit(e, key, shift, ctrl);
