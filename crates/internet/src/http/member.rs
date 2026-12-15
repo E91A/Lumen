@@ -1,5 +1,8 @@
 use super::{Result, INVALID, TOO_LARGE};
 
+pub(crate) const SCRIPT_WIRE_LIMIT: usize = 1280 * 1024;
+pub(crate) const SCRIPT_LIMIT: usize = 5 * 1024 * 1024;
+
 pub struct Member<'a> {
     pub deflated: &'a [u8],
     pub crc: u32,

@@ -6,7 +6,7 @@ use miniz_oxide::inflate::{
 };
 
 const WINDOW: usize = 32768;
-const SCRIPT_LIMIT: usize = 4 * 1024 * 1024;
+pub(super) use member::SCRIPT_LIMIT;
 const LIMIT: usize = 2 * 1024 * 1024;
 type Result<T> = core::result::Result<T, &'static str>;
 const INVALID: &str = "Malformed gzip member";
@@ -17,7 +17,7 @@ mod member;
 
 pub fn script(bytes: &[u8], destination: &mut [u8]) -> Option<usize> {
     use miniz_oxide::inflate::core::inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-    if bytes.len() > 1024 * 1024 {
+    if bytes.len() > member::SCRIPT_WIRE_LIMIT {
         return None;
     }
     let input = member::member(bytes, SCRIPT_LIMIT).ok()?;
@@ -68,7 +68,7 @@ pub fn filter(bytes: &[u8], keys: &str) -> Option<String> {
 }
 
 pub fn script_slice(bytes: &[u8], offset: usize, output: &mut [u8]) -> Option<()> {
-    if bytes.len() > 1024 * 1024 || output.is_empty() {
+    if bytes.len() > member::SCRIPT_WIRE_LIMIT || output.is_empty() {
         return None;
     }
     let input = member::member(bytes, SCRIPT_LIMIT).ok()?;
@@ -136,14 +136,14 @@ mod tests {
 
     #[test]
     fn javascript_requires_exact_length_utf8_complete_input_and_crc() {
-        let mut output = alloc::vec![0; LIMIT+1];
-        let mut input = alloc::vec![b' '; LIMIT];
+        let mut output = alloc::vec![0; SCRIPT_LIMIT+1];
+        let mut input = alloc::vec![b' '; SCRIPT_LIMIT];
         input[..9].copy_from_slice(b"let x=1; ");
         let member = gzip(&input);
-        assert_eq!(script(&member, &mut output), Some(LIMIT));
-        assert_eq!(&output[..LIMIT], input);
-        assert_eq!(output[LIMIT], 0);
-        assert!(script(&member, &mut output[..LIMIT]).is_none());
+        assert_eq!(script(&member, &mut output), Some(SCRIPT_LIMIT));
+        assert_eq!(&output[..SCRIPT_LIMIT], input);
+        assert_eq!(output[SCRIPT_LIMIT], 0);
+        assert!(script(&member, &mut output[..SCRIPT_LIMIT]).is_none());
         let mut corrupt = member.clone();
         corrupt[member.len() - 8] ^= 0x80;
         assert!(script(&corrupt, &mut output).is_none());

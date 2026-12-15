@@ -64,7 +64,7 @@ fn verify_with<D: Digest>(data: &[u8], compressed: bool, metadata: &str, algorit
 }
 
 pub fn verify(data: &[u8], compressed: bool, metadata: &str) -> bool {
-    if metadata.len() > 4096 || !metadata.is_ascii() || data.len() > 4 * 1024 * 1024 {
+    if metadata.len() > 4096 || !metadata.is_ascii() || data.len() > crate::packed::SCRIPT_LIMIT {
         return false;
     }
     let strongest = metadata

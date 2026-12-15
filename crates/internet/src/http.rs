@@ -10,7 +10,7 @@ const HEADER_LIMIT: usize = 16 * 1024;
 pub(super) const BODY_LIMIT: usize = 384 * 1024;
 pub(super) const DOCUMENT_LIMIT: usize = 3584 * 1024;
 const LARGE_WIRE_LIMIT: usize = 1024 * 1024;
-const MAX_WIRE: usize = HEADER_LIMIT + LARGE_WIRE_LIMIT + 32 * 1024;
+const MAX_WIRE: usize = HEADER_LIMIT + member::SCRIPT_WIRE_LIMIT + 32 * 1024;
 const TOO_LARGE: &str = "The page exceeds the reader limit.";
 const INVALID: &str = "Invalid or incomplete HTTPS response.";
 
@@ -254,7 +254,7 @@ impl Reader {
                             return Err(INVALID);
                         }
                         let n = value.parse::<usize>().map_err(|_| INVALID)?;
-                        if n > LARGE_WIRE_LIMIT {
+                        if n > member::SCRIPT_WIRE_LIMIT {
                             return Err(TOO_LARGE);
                         }
                         length = Some(n);
@@ -339,8 +339,8 @@ impl Reader {
             }
             let coding = Coding::parse(coding.unwrap_or("identity"))?;
             let limit = match (self.requested, mime, coding) {
-                (Some(Kind::Script), Media::Script, Coding::Gzip)
-                | (
+                (Some(Kind::Script), Media::Script, Coding::Gzip) => member::SCRIPT_WIRE_LIMIT,
+                (
                     Some(Kind::Document),
                     Media::Html | Media::Protected(_) | Media::Restricted,
                     Coding::Gzip | Coding::Identity,
@@ -410,7 +410,7 @@ impl Reader {
             && member::member(
                 &bytes,
                 if body.media == Media::Script {
-                    4 * 1024 * 1024
+                    member::SCRIPT_LIMIT
                 } else {
                     2 * 1024 * 1024
                 },
@@ -674,7 +674,11 @@ mod tests {
             Ok(Some(Response::Packed(_, Media::Css)))
         ));
         assert!(matches!(
-            reply(Kind::Script, "application/x-javascript", 2 * 1024 * 1024),
+            reply(
+                Kind::Script,
+                "application/x-javascript",
+                member::SCRIPT_LIMIT
+            ),
             Ok(Some(Response::Packed(_, Media::Script)))
         ));
         assert!(matches!(
@@ -687,7 +691,7 @@ mod tests {
         assert!(reply(Kind::Script, "text/css", BODY_LIMIT + 1).is_err());
         assert!(reply(Kind::Style, "text/javascript", BODY_LIMIT + 1).is_err());
         assert!(reply(Kind::Fetch, "text/javascript", BODY_LIMIT + 1).is_err());
-        assert!(reply(Kind::Script, "text/javascript", 4 * 1024 * 1024 + 1).is_err());
+        assert!(reply(Kind::Script, "text/javascript", member::SCRIPT_LIMIT + 1).is_err());
         assert!(reply(Kind::Style, "text/html", BODY_LIMIT + 1).is_err());
         assert!(reply(Kind::Style, "text/css", 2 * 1024 * 1024 + 1).is_err());
     }
@@ -700,14 +704,14 @@ mod tests {
                 Kind::Script,
                 "text/javascript",
                 "gzip",
-                LARGE_WIRE_LIMIT,
+                member::SCRIPT_WIRE_LIMIT,
                 true,
             ),
             (
                 Kind::Script,
                 "text/javascript",
                 "gzip",
-                LARGE_WIRE_LIMIT + 1,
+                member::SCRIPT_WIRE_LIMIT + 1,
                 false,
             ),
             (

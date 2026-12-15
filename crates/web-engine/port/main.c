@@ -6,7 +6,7 @@
 #include "bootstrap.h"
 
 #define MAX_INPUT (3584u * 1024u + 640u)
-#define MAX_SCRIPT (4u * 1024u * 1024u)
+#define MAX_SCRIPT (5u * 1024u * 1024u)
 #define MAX_TREE (1024u * 1024u)
 
 static uint8_t input[512];

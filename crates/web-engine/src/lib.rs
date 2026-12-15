@@ -141,7 +141,7 @@ unsafe extern "C" fn web_integrity(
     len: usize,
     packed: i32,
 ) -> i32 {
-    if input.is_null() || metadata.is_null() || len > 4096 || size > 4 * 1024 * 1024 {
+    if input.is_null() || metadata.is_null() || len > 4096 || size > packed::SCRIPT_LIMIT {
         return 0;
     }
     let bytes = unsafe { core::slice::from_raw_parts(input, size) };
