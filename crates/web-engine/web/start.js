@@ -16,6 +16,7 @@
         timers: 64,
         inline: 256 * 1024,
         resources: 24,
+        attempts: 48,
         sheetURL: 1536,
         scripts: 96,
         text: 45000,

@@ -57,7 +57,7 @@ The guest uses DHCP, DNS, IPv4, TCP and Rustls. It prefers TLS 1.3. For sites of
 
 Same-origin requests stay on the document’s [origin](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy) across redirects. Eligible third-party scripts and stylesheets use exact URLs found in the initial document. The policy requires a named HTTPS host in a supported [Content Security Policy](https://www.w3.org/TR/CSP3/) directive and a compatible [CORS response](https://fetch.spec.whatwg.org/#cors-check). URLs with credentials, query strings, fragments and redirects are excluded. The browser implements only a subset of CSP. It declines active content for policies it cannot enforce.
 
-Response headers are capped at 16 KiB. One document may issue up to 24 resource requests. The following limits apply separately to wire data, decompressed output and retained page content.
+Response headers are capped at 16 KiB. One document may make up to 48 resource attempts, with at most 24 network requests. A denial before transmission leaves that network slot available for another resource. The following limits apply separately to wire data, decompressed output and retained page content.
 
 | Resource | Wire limit | Further limits |
 | --- | ---: | --- |

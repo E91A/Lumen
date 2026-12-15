@@ -1,4 +1,5 @@
     let nextResource = 0,
+        sentResources = 0,
         inlineBytes = 0;
     let activeResource = null;
     const pendingResources = [];
@@ -8,8 +9,13 @@
         if (scanningResources || activeResource) return;
         while (pendingResources.length) {
             const entry = pendingResources.shift();
+            if (sentResources >= LIMIT.resources || nextResource >= LIMIT.attempts) {
+                entry.reject(new RangeError('Resource budget reached'));
+                continue;
+            }
             entry.id = ++nextResource;
             if (port.request(entry.kind + ' ' + entry.url, entry.id)) {
+                sentResources++;
                 activeResource = entry;
                 return;
             }
@@ -18,7 +24,7 @@
     }
 
     function enqueueResource(entry) {
-        if (pendingResources.length + nextResource >= LIMIT.resources) {
+        if (pendingResources.length + nextResource >= LIMIT.attempts) {
             if (!pendingResources.length || pendingResources.at(-1).priority <= entry.priority)
                 throw new RangeError('Resource budget reached');
             pendingResources.pop().reject(new RangeError('Resource budget reached'));
@@ -79,7 +85,8 @@
                     return;
                 }
             }
-            if (nextResource >= LIMIT.resources) throw new TypeError('Resource budget reached');
+            if (sentResources >= LIMIT.resources || nextResource >= LIMIT.attempts)
+                throw new TypeError('Resource budget reached');
             const entry = {
                 kind: external ? 'X' + kind : kind,
                 url: address,

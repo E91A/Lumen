@@ -44,6 +44,7 @@ async function test(page) {
         request(text) {
             if (text.startsWith('REPORT ')) report = text.slice(7).split(' ').map(Number);
             else requests.push(text);
+            if(page.denied?.includes(text))return false;
             return !!page.stub || !!page.binary || !!page.serve;
         },
     };
@@ -79,9 +80,10 @@ async function test(page) {
     const first=frame?.title;
     const frames=[];
     if(page.serve){
-        for(let ticket=1;ticket<=requests.length && ticket<=32;ticket++){
+        for(let ticket=1;ticket<=requests.length && ticket<=48;ticket++){
             if (page.advance)clock+=page.advance;
             const item=requests[ticket-1];
+            if (page.denied?.includes(item))continue;
             const response=page.serve[item]??(item.startsWith("SCRIPT ")?"void 0":"body{margin:0}");
             handler('RESOURCE\t'+ticket+'\t1\n'+response);
             await new Promise(resolve=>setImmediate(resolve));
@@ -589,6 +591,42 @@ class DocumentPolicy(unittest.TestCase):
         self.assertIn("SCRIPT https://example.org/more.js", r["requests"][:14])
         self.assertNotIn("IMAGE https://example.org/photo11.png", r["requests"])
         self.assertEqual(r["title"], "Loaded", r)
+
+    def test_filtered_requests_leave_room_for_permitted_styles_and_scripts(self):
+        blocked = "SCRIPT https://example.org/analytics.js"
+        final = "SCRIPT https://example.org/main.js"
+        html = (
+            "<p>Ready</p><script src=/analytics.js></script>"
+            + "".join(f"<script src=/part{i}.js></script>" for i in range(23))
+            + "<script src=/main.js></script><script src=/extra.js></script>"
+        )
+        case = dict(
+            mode="ACTIVE",
+            mask=43,
+            nonce="",
+            html=html,
+            serve={final: "document.title='Complete'"},
+            denied=[blocked],
+        )
+        page = evaluate([case])[0]
+        self.assertEqual(len(page["requests"]), 25)
+        self.assertEqual(page["requests"][0], blocked)
+        self.assertEqual(page["requests"][-1], final)
+        self.assertEqual(page["title"], "Complete")
+
+    def test_rejected_resources_still_have_a_hard_limit(self):
+        items = [f"/t{i}.js" for i in range(53)]
+        html = "<p>Ready</p>" + "".join(f"<script src={q}></script>" for q in items)
+        case = dict(
+            mode="ACTIVE",
+            mask=43,
+            nonce="",
+            html=html,
+            serve={},
+            denied=["SCRIPT https://example.org" + q for q in items],
+        )
+        page = evaluate([case])[0]
+        self.assertEqual(len(page["requests"]), 48)
 
     def test_computational_urls_and_live_search_parameters(self):
         self.check_script("""
