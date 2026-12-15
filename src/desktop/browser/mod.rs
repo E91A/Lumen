@@ -236,7 +236,9 @@ impl Browser {
         self.selected_link = None;
         self.interactive.reset(None);
         self.warning.clear();
-        self.entry = Entry::new(self.location);
+        if mode != Reading::Fallback || !self.entry.focused {
+            self.entry = Entry::new(self.location);
+        }
         self.scroll = 0;
         self.waiting = false;
     }
@@ -596,6 +598,32 @@ mod tests {
         assert_eq!(
             b.request.take().unwrap().as_str(),
             "GET https://www.example.org/"
+        );
+    }
+
+    #[test]
+    fn losing_the_page_does_not_replace_a_partially_typed_address() {
+        let mut b = Browser::default();
+        let area = crate::ui::Rect::new(0, 0, 810, 550);
+        b.response("STATUS\t1\tnative");
+        b.location = Address::from_str_lossy("https://old.example/");
+        b.entry = Entry::new(b.location);
+        b.interactive.remote(true, true, true);
+        b.page = Text::from_str_lossy("H\tPrevious page");
+        b.act(Web::Address, area);
+        for c in "new.example/".chars() {
+            b.key(Key::Char(c), area);
+        }
+        b.read_text(Reading::Fallback);
+        assert!(b.entry.focused);
+        assert!(b.request.is_none());
+        for c in "news".chars() {
+            b.key(Key::Char(c), area);
+        }
+        b.key(Key::Enter, area);
+        assert_eq!(
+            b.request.take().unwrap().as_str(),
+            "GET https://new.example/news"
         );
     }
 

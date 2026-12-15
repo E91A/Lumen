@@ -1378,6 +1378,19 @@ class DocumentPolicy(unittest.TestCase):
             self.assertEqual(value["title"], "Page summary")
             self.assertEqual(value["requests"], [])
 
+    def test_focusing_the_address_bar_does_not_repaint_an_unfocused_page(self):
+        for mode in ("READ", "ACTIVE"):
+            case = dict(
+                mode=mode,
+                mask=66,
+                nonce="",
+                html="<p>Keep this frame</p>",
+                steps=[dict(event="BLUR")],
+            )
+            page = evaluate([case])[0]
+            self.assertEqual(page["draws"], 1)
+            self.assertEqual(page["text"], "Keep this frame")
+
     def test_script_startup_shows_progress_until_render_or_a_bounded_fallback(self):
         html = """<title>Updates</title><div></div><script>
         setTimeout(() => document.querySelector("div").textContent="News loaded",45);

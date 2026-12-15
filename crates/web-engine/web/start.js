@@ -32,6 +32,7 @@
         noStyle: false,
         local: true,
         dirty: true,
+        keyboard: false,
         loaded: false,
         hovered: null,
     };
