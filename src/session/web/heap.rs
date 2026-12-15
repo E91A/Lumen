@@ -7,7 +7,7 @@ use zeroize::Zeroize;
 const MIB: usize = 1024 * 1024;
 const BLOCK: usize = 256 * 1024;
 const INITIAL: usize = 2 * BLOCK;
-const SMALL: usize = 5 * MIB;
+const PASSIVE: usize = 8 * MIB;
 const HEADROOM: usize = 2 * MIB;
 
 #[derive(Default)]
@@ -47,7 +47,7 @@ impl Heap {
         if self.committed() != 0 {
             return Err(Failure::Protocol);
         }
-        let max = if active { MAX_HEAP } else { SMALL };
+        let max = if active { MAX_HEAP } else { PASSIVE };
         let available = arena.available().saturating_sub(HEADROOM);
         self.limit = (available / BLOCK * BLOCK).min(max);
         if self.limit < INITIAL || self.grow(INITIAL, arena, map)? < INITIAL {
