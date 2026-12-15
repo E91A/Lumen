@@ -16,11 +16,20 @@
         sheets.delete(el);
     }
 
+    function unpackStyles(source, keys) {
+        const value = port.unpackStyles(source, keys);
+        if (typeof value === 'object' && value !== null) {
+            page.incomplete = true;
+            return value.text;
+        }
+        return value;
+    }
+
     function sheetText(el, source) {
         releaseSheet(el);
         if (typeof source === 'string') return source;
         const keys = pageKeys();
-        const text = port.unpackStyles(source, keys);
+        const text = unpackStyles(source, keys);
         if (text === undefined) return null;
         if (page.scripts && retainedCSS + source.byteLength <= 384 * 1024 + 64) {
             retainedCSS += source.byteLength;
@@ -209,8 +218,7 @@
         for (const el of document.querySelectorAll('style,link')) {
             const sheet = sheets.get(el);
             const bytes = update && packedSheets.get(el);
-            if (bytes && sheet && !sheet._rules)
-                sheet._text = port.unpackStyles(bytes, selectedNames) ?? '';
+            if (bytes && sheet && !sheet._rules) sheet._text = unpackStyles(bytes, selectedNames) ?? '';
             if (
                 sheet &&
                 !sheet.disabled &&

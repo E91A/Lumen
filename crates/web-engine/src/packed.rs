@@ -57,14 +57,15 @@ pub fn stylesheet_bytes(bytes: &[u8], mut visit: impl FnMut(&[u8])) -> Option<()
     })
 }
 
-pub fn filter(bytes: &[u8], keys: &str) -> Option<String> {
+pub fn sheet(bytes: &[u8], keys: &str) -> Option<(String, bool)> {
     if bytes.len() > 384 * 1024 {
         return None;
     }
     let input = member::member(bytes, LIMIT).ok()?;
     let mut rules = Rules::new(keys)?;
     stream(input, |_, chunk| rules.push(chunk))?;
-    rules.finish()
+    let limited = rules.limited();
+    Some((rules.finish()?, limited))
 }
 
 pub fn script_slice(bytes: &[u8], offset: usize, output: &mut [u8]) -> Option<()> {
@@ -125,6 +126,23 @@ fn stream(
 mod tests {
     use super::*;
     use miniz_oxide::deflate::compress_to_vec;
+
+    fn filter(bytes: &[u8], keys: &str) -> Option<String> {
+        let (text, limited) = sheet(bytes, keys)?;
+        assert!(!limited);
+        Some(text)
+    }
+
+    #[test]
+    fn truncated_styles_still_require_a_complete_verified_gzip_member() {
+        let mut large = gzip(("p{x:y}".repeat(30000) + "p{font-size:24px}").as_bytes());
+        let (text, limited) = sheet(&large, "p").unwrap();
+        assert!(limited);
+        assert!(text.ends_with("p{x:y}"));
+        let end = large.len();
+        large[end - 6] ^= 1;
+        assert!(sheet(&large, "p").is_none());
+    }
 
     fn gzip(bytes: &[u8]) -> Vec<u8> {
         let mut v = b"\x1f\x8b\x08\0\0\0\0\0\0\xff".to_vec();

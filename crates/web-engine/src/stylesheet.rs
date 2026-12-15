@@ -4,12 +4,16 @@ use alloc::{string::String, vec::Vec};
 use names::Names;
 
 const MAX_RESULT: usize = 160 * 1024;
-const MAX_GROUPS: usize = 4;
+const MAX_GROUPS: usize = 8;
 const MAX_HEAD: usize = 16 * 1024;
 
 pub struct Rules<'a> {
     names: Names<'a>,
     head: Vec<u8>,
+    start: usize,
+    parens: usize,
+    skipping: bool,
+    limited: bool,
     result: Vec<u8>,
     groups: [(usize, usize); MAX_GROUPS],
     depth: usize,
@@ -30,6 +34,10 @@ impl<'a> Rules<'a> {
         Some(Self {
             names: Names(keys.lines().collect()),
             head: Vec::new(),
+            start: 0,
+            parens: 0,
+            skipping: false,
+            limited: false,
             result: Vec::new(),
             groups: [(0, 0); MAX_GROUPS],
             depth: 0,
@@ -44,17 +52,27 @@ impl<'a> Rules<'a> {
     }
 
     fn emit(&mut self, byte: u8) -> Option<()> {
-        if self.result.len() >= MAX_RESULT {
+        if self.result.len() >= MAX_RESULT - self.depth {
             return None;
         }
         if self.result.len() == self.result.capacity() {
-            self.result.try_reserve(1).ok()?;
+            self.result.try_reserve(1).ok()?
         }
         self.result.push(byte);
         Some(())
     }
 
+    fn discard(&mut self) {
+        self.result.truncate(self.start);
+        self.copying = false;
+        self.skipping = true;
+        self.limited = true;
+    }
+
     fn append(&mut self, byte: u8) -> Option<()> {
+        if self.skipping {
+            return Some(());
+        }
         if self.nesting == 0 {
             if self.head.is_empty() && byte.is_ascii_whitespace() {
                 self.head.push(byte);
@@ -66,47 +84,72 @@ impl<'a> Rules<'a> {
             {
                 return Some(());
             }
-            if self.head.len() >= MAX_HEAD {
-                return None;
+            if self.head.len() == MAX_HEAD {
+                self.discard();
+                return Some(());
             }
             if self.head.len() == self.head.capacity() {
-                self.head.try_reserve(1).ok()?;
+                self.head.try_reserve(1).ok()?
             }
             self.head.push(byte);
         } else if self.copying {
-            self.emit(byte)?;
+            if self.result.len() >= MAX_RESULT - self.depth {
+                self.discard()
+            } else {
+                self.emit(byte)?
+            }
         }
         Some(())
     }
 
-    fn open(&mut self) -> Option<()> {
+    fn selector(&mut self, last: bool) -> Option<bool> {
+        if self.skipping {
+            return Some(false);
+        }
         let text = core::str::from_utf8(&self.head)
             .ok()?
             .trim_start_matches('\u{feff}');
         let selector = text.trim();
-        let group = ["@media", "@layer", "@supports"].iter().any(|rule| {
-            selector
-                .get(..rule.len())
-                .is_some_and(|s| s.eq_ignore_ascii_case(rule))
-        });
-        let before = self.result.len();
+        let group = selector.starts_with('@');
         if group {
-            if text.len() >= MAX_RESULT - before {
-                return None;
+            if !last
+                || self.start != self.result.len()
+                || !["@media", "@layer", "@supports"].iter().any(|rule| {
+                    selector
+                        .get(..rule.len())
+                        .is_some_and(|s| s.eq_ignore_ascii_case(rule))
+                })
+            {
+                return Some(false);
             }
-            self.result.try_reserve(text.len() + 1).ok()?;
-            self.result.extend_from_slice(text.as_bytes());
-        } else if !selector.starts_with('@') && !selector.is_empty() {
-            self.names.select(text, &mut self.result)?;
+        } else if selector.is_empty() || !self.names.possible(selector) {
+            return Some(false);
         }
-        let include = self.result.len() > before;
+        let comma = self.result.len() != self.start;
+        let need = text.len() + usize::from(comma);
+        if need + 2 > MAX_RESULT - self.result.len() - self.depth {
+            self.discard();
+            return Some(false);
+        }
+        self.result.try_reserve(need).ok()?;
+        if comma {
+            self.result.push(b',')
+        }
+        self.result.extend_from_slice(text.as_bytes());
+        Some(group)
+    }
+
+    fn open(&mut self) -> Option<()> {
+        let group = self.selector(true)?;
         self.head.clear();
+        let include = self.result.len() > self.start;
         if include {
-            self.emit(b'{')?;
+            self.emit(b'{')?
         }
         if group {
-            *self.groups.get_mut(self.depth)? = (before, self.result.len());
+            *self.groups.get_mut(self.depth)? = (self.start, self.result.len());
             self.depth += 1;
+            self.start = self.result.len();
         } else {
             self.nesting = 1;
             self.copying = include;
@@ -114,34 +157,70 @@ impl<'a> Rules<'a> {
         Some(())
     }
 
+    fn reset(&mut self) {
+        self.start = self.result.len();
+        self.skipping = false;
+        self.head.clear();
+    }
+
     fn token(&mut self, byte: u8) -> Option<()> {
         if self.nesting != 0 {
             self.append(byte)?;
             if byte == b'{' {
-                self.nesting += 1;
+                self.nesting += 1
             }
             if byte == b'}' {
                 self.nesting -= 1;
-            }
-        } else {
-            match byte {
-                b'{' => self.open()?,
-                b'}' => {
-                    self.depth = self.depth.checked_sub(1)?;
-                    self.head.clear();
-                    let (before, body) = self.groups[self.depth];
-                    if body == self.result.len() {
-                        self.result.truncate(before);
-                    } else {
-                        self.emit(b'}')?;
-                    }
+                if self.nesting == 0 {
+                    self.reset()
                 }
-
-                b';' => self.head.clear(),
-                _ => self.append(byte)?,
             }
+            return Some(());
+        }
+        match byte {
+            b'[' | b'(' => self.parens += 1,
+            b']' | b')' => self.parens = self.parens.checked_sub(1)?,
+            _ => {}
+        }
+        if self.parens != 0 {
+            return self.append(byte);
+        }
+        match byte {
+            b',' if !self.is_at_rule() => {
+                self.selector(false)?;
+                self.head.clear()
+            }
+            b'{' => self.open()?,
+            b'}' => {
+                self.depth = self.depth.checked_sub(1)?;
+                self.result.truncate(self.start);
+                let (before, body) = self.groups[self.depth];
+                if body == self.result.len() {
+                    self.result.truncate(before)
+                } else {
+                    self.emit(b'}')?
+                }
+                self.reset()
+            }
+            b';' => {
+                self.result.truncate(self.start);
+                self.reset()
+            }
+            _ => self.append(byte)?,
         }
         Some(())
+    }
+
+    fn is_at_rule(&self) -> bool {
+        let head = self.head.trim_ascii_start();
+        head.strip_prefix(b"\xef\xbb\xbf")
+            .unwrap_or(head)
+            .trim_ascii_start()
+            .starts_with(b"@")
+    }
+
+    pub fn limited(&self) -> bool {
+        self.limited
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> Option<()> {
@@ -188,10 +267,17 @@ impl<'a> Rules<'a> {
         Some(())
     }
 
-    pub fn finish(self) -> Option<String> {
-        if self.depth != 0 || self.nesting != 0 || self.escaped || self.quote != 0 || self.comment {
+    pub fn finish(mut self) -> Option<String> {
+        if self.parens != 0
+            || self.depth != 0
+            || self.nesting != 0
+            || self.escaped
+            || self.quote != 0
+            || self.comment
+        {
             return None;
         }
+        self.result.truncate(self.start);
         String::from_utf8(self.result).ok()
     }
 }
@@ -254,7 +340,11 @@ mod tests {
             assert_eq!(rules.finish().unwrap(), expected);
         }
         let mut rules = Rules::new("p").unwrap();
-        assert!(rules.push("p{x:y}".repeat(30_000).as_bytes()).is_none());
+        rules.push("p{x:y}".repeat(30_000).as_bytes()).unwrap();
+        assert!(rules.limited());
+        let text = rules.finish().unwrap();
+        assert!(text.len() <= MAX_RESULT);
+        assert!(text.ends_with("p{x:y}"));
     }
 
     #[test]
@@ -285,6 +375,44 @@ mod tests {
         }
         rules.push(css.as_bytes()).unwrap();
         assert_eq!(rules.finish().unwrap(), r".w-1\/2{a:b}");
+    }
+
+    #[test]
+    fn streams_large_selector_lists_across_small_chunks() {
+        let mut rules = Rules::new("main\n.live").unwrap();
+        let mut source = String::from("@media screen, print{@layer ui{main,");
+        for i in 0..4000 {
+            source.push_str(&alloc::format!(
+                r#".z{i}:is(.large,.compact)[data-label='x,y'],"#
+            ));
+        }
+        source.push_str(".live{color:red}}}");
+        for bytes in source.as_bytes().chunks(17) {
+            rules.push(bytes).unwrap()
+        }
+        assert!(!rules.limited());
+        assert_eq!(
+            rules.finish().unwrap(),
+            "@media screen, print{@layer ui{main,.live{color:red}}}"
+        );
+    }
+
+    #[test]
+    fn recovers_into_the_next_complete_rule_without_exposing_partial_declarations() {
+        let mut rules = Rules::new("p\nh1").unwrap();
+        rules.push(b"@media all{p{x:1}p{content:'").unwrap();
+        rules.push(&alloc::vec![b'a';MAX_RESULT]).unwrap();
+        rules.push(b"'}h1{color:blue}}p,").unwrap();
+        rules.push(&alloc::vec![b'x';MAX_HEAD+6]).unwrap();
+        rules.push(b"{color:pink}p{z:1}h1,").unwrap();
+        assert!(rules.limited());
+        assert_eq!(
+            rules.finish().unwrap(),
+            "@media all{p{x:1}h1{color:blue}}p{z:1}"
+        );
+        let deep = "@media all{".repeat(7) + "p{font-size:12px}" + &"}".repeat(7);
+        assert_eq!(filter(&deep, "p").unwrap(), deep);
+        assert!(filter(&("@layer ui{".repeat(9) + "p{p:q}" + &"}".repeat(9)), "p").is_none());
     }
 
     #[test]

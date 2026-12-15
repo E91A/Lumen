@@ -263,7 +263,7 @@
     }
 
     function addStyle(text, outer = [], depth = 0, base = null) {
-        if (depth > 4 || styles.length >= LIMIT.styles) return;
+        if (depth > 8 || styles.length >= LIMIT.styles) return;
         let s = text
             .replace(/\/\*[\s\S]*?\*\//g, '')
             .replace(/@(charset|import|namespace)\b[^;]*;/gi, '');

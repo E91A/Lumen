@@ -1,11 +1,9 @@
-use alloc::{collections::BTreeSet, string::String, vec::Vec};
-
-use super::MAX_RESULT;
+use alloc::{collections::BTreeSet, string::String};
 
 pub(super) struct Names<'a>(pub BTreeSet<&'a str>);
 
-fn boundary(token: &[u8], start: usize, mut depth: usize) -> Option<usize> {
-    let group = depth != 0;
+fn after_group(token: &[u8], start: usize) -> Option<usize> {
+    let mut depth = 1usize;
     let mut quote = 0u8;
     let mut escaped = false;
     for (i, &c) in token.iter().enumerate().skip(start) {
@@ -23,11 +21,10 @@ fn boundary(token: &[u8], start: usize, mut depth: usize) -> Option<usize> {
                 b'[' | b'(' => depth += 1,
                 b']' | b')' => {
                     depth = depth.checked_sub(1)?;
-                    if group && depth == 0 {
+                    if depth == 0 {
                         return Some(i + 1);
                     }
                 }
-                b',' if !group && depth == 0 => return Some(i),
                 _ => {}
             }
         }
@@ -79,7 +76,7 @@ fn unescape(source: &str, i: &mut usize, start: usize) -> Option<String> {
 }
 
 impl Names<'_> {
-    fn possible(&self, selector: &str) -> bool {
+    pub(super) fn possible(&self, selector: &str) -> bool {
         if !selector.is_ascii() || selector.contains('|') {
             return true;
         }
@@ -101,7 +98,7 @@ impl Names<'_> {
                 continue;
             }
             if matches!(first, b'[' | b'(') {
-                let Some(next) = boundary(token, i + 1, 1) else {
+                let Some(next) = after_group(token, i + 1) else {
                     return true;
                 };
                 i = next;
@@ -141,28 +138,5 @@ impl Names<'_> {
             }
         }
         true
-    }
-
-    pub(super) fn select(&self, mut list: &str, result: &mut Vec<u8>) -> Option<()> {
-        let first = result.len();
-        while !list.is_empty() {
-            let end = boundary(list.as_bytes(), 0, 0).unwrap_or(list.len());
-            let item = &list[..end];
-            list = list.get(end + 1..).unwrap_or_default();
-            if item.trim().is_empty() || !self.possible(item.trim()) {
-                continue;
-            }
-            let comma = result.len() != first;
-            let required = item.len() + usize::from(comma);
-            if required > MAX_RESULT - result.len() {
-                return None;
-            }
-            result.try_reserve(required).ok()?;
-            if comma {
-                result.push(b',')
-            }
-            result.extend_from_slice(item.as_bytes());
-        }
-        Some(())
     }
 }

@@ -45,7 +45,7 @@ static JSValue page_collect(JSContext *ctx, JSValueConst self, int argc, JSValue
 extern size_t web_css(const char *text, size_t length, const char *names, size_t name_length,
                       char *out);
 extern size_t web_packed_css(const uint8_t *data, size_t length, const char *names,
-                             size_t name_length, char *out, size_t capacity);
+                             size_t name_length, char *out, size_t capacity, uint8_t *limited);
 extern int web_integrity(const uint8_t *, size_t, const char *, size_t, int);
 extern size_t web_packed_script(const uint8_t *input, size_t length, uint8_t *out, size_t capacity);
 extern int web_bounds(const void *state, uint32_t element, int32_t *rect);
@@ -163,9 +163,22 @@ static JSValue page_unpack_css(JSContext *ctx, JSValueConst self, int argc, JSVa
     char *out = malloc(capacity);
     JSValue result = JS_UNDEFINED;
     if (out) {
-        size_t used = web_packed_css(data, length, names, names_length, out, capacity);
-        if (used <= capacity)
+        uint8_t limited = 0;
+        size_t used = web_packed_css(data, length, names, names_length, out, capacity, &limited);
+        if (used <= capacity) {
             result = JS_NewStringLen(ctx, out, used);
+            if (limited && !JS_IsException(result)) {
+                JSValue wrapped = JS_NewObjectProto(ctx, JS_NULL);
+                if (JS_IsException(wrapped)) {
+                    JS_FreeValue(ctx, result);
+                    result = JS_EXCEPTION;
+                } else if (JS_DefinePropertyValueStr(ctx, wrapped, "text", result, 0) < 0) {
+                    JS_FreeValue(ctx, wrapped);
+                    result = JS_EXCEPTION;
+                } else
+                    result = wrapped;
+            }
+        }
         free(out);
     }
     JS_FreeCString(ctx, names);

@@ -169,21 +169,23 @@ unsafe extern "C" fn web_packed_css(
     name_len: usize,
     out: *mut u8,
     cap: usize,
+    limited: *mut u8,
 ) -> usize {
     let bytes = unsafe { core::slice::from_raw_parts(input, len) };
     let keys = unsafe { core::slice::from_raw_parts(names, name_len) };
     let Some(body) = stylesheet_body(bytes) else {
         return usize::MAX;
     };
-    let Some(result) = core::str::from_utf8(keys)
+    let Some((result, truncated)) = core::str::from_utf8(keys)
         .ok()
-        .and_then(|keys| packed::filter(body, keys))
-        .filter(|s| s.len() <= cap)
+        .and_then(|keys| packed::sheet(body, keys))
+        .filter(|(s, _)| s.len() <= cap)
     else {
         return usize::MAX;
     };
 
     unsafe {
+        *limited = u8::from(truncated);
         core::ptr::copy_nonoverlapping(result.as_ptr(), out, result.len());
     }
     result.len()
