@@ -160,6 +160,8 @@
         const computed = new WeakMap();
         let visited = 0;
         let count = 0;
+        let blocks = 0;
+        const bounded = !page.scripts && !page.local && lastId > LIMIT.boxes;
 
         function markHits() {
             if (!drawn) return;
@@ -186,7 +188,7 @@
             return count++;
         }
 
-        function visit(e, parent, level, full) {
+        function visit(e, parent, level, full, inFlow = true) {
             if (!full && !e._reactive) return;
             if (
                 level > LIMIT.depth ||
@@ -201,6 +203,11 @@
                 return;
             }
 
+            if (bounded && inFlow && blocks > LIMIT.boxes) {
+                page.boxLimit = true;
+                delete e._computed;
+                return;
+            }
             full = full || e._sensitive === 2 || (e._sensitive === 1 && changes.has(e));
             if (full && lastId > 512 && ++visited % (page.scripts ? 240 : 384) === 0) port.collect();
             const c = full ? compute(e, parent, computed) : e._computed;
@@ -213,6 +220,22 @@
             }
             e._computed = c;
             if (e.localName === 'img') updateImage(e);
+            let childFlow = inFlow;
+            if (bounded && inFlow) {
+                if (
+                    c.raw.display !== 'inline' &&
+                    c.raw.display !== 'inline-block' &&
+                    c.raw.display !== 'contents'
+                )
+                    blocks++;
+                if (
+                    interactive.has(e.localName) ||
+                    e.localName === 'table' ||
+                    e.localName === 'svg' ||
+                    e.localName === 'img'
+                )
+                    childFlow = false;
+            }
             const collapsed = closedDetails(e);
             let summary = false;
             if (e.localName !== 'select')
@@ -225,7 +248,7 @@
                             }
                             summary = true;
                         }
-                        visit(child, c, level + 1, full);
+                        visit(child, c, level + 1, full, childFlow);
                         if (child._reactive) e._reactive = true;
                     }
                 }
@@ -234,6 +257,7 @@
 
         if (page.stylesDirty || page.statesDirty) {
             const full = page.scripts || page.stylesDirty;
+            if (full) page.boxLimit = false;
             page.statesDirty = false;
             page.stylesDirty = false;
             if (full || document.documentElement._sensitive) page.rootFont = 16;
@@ -243,6 +267,7 @@
             }
             changes.clear();
         }
+        partial ||= !!page.boxLimit;
         page.modal =
             activeDialog() ??
             (page.scripts

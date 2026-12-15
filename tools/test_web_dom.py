@@ -793,6 +793,21 @@ class DocumentPolicy(unittest.TestCase):
         </script>
         """)
 
+    def test_passive_box_budget_retains_inline_text_and_hidden_groups(self):
+        inline = "<span>test</span>" * 760
+        hidden = "<div hidden><p>secret</p></div>" * 400
+        blocks = "<p>Paragraph</p>" * 750
+        first = dict(
+            mode="READ", mask=2, nonce="", html=hidden + f"<main>{inline}</main><p>Last</p>"
+        )
+        second = {**first, "html": blocks + "<p>Last</p>"}
+        a, b = evaluate([first, second])
+        self.assertIn("Last", a["text"])
+        self.assertNotIn("secret", a["text"])
+        self.assertNotIn("Last", b["text"])
+        self.assertTrue(b["partial"])
+        self.assertEqual(b["nodes"], 704)
+
     def test_textless_colored_box_and_root_height_survive_resize(self):
         html = """<title>Shapes</title><style>html{height:100%}body{height:inherit;margin:0}
         div{background-color:green;width:50%;height:50%}</style><div></div>"""
