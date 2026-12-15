@@ -12,8 +12,10 @@
             if (!m || (m[2] && !Number(m[2]))) return null;
             return Number(m[1]) / Number(m[2] || 1);
         }
+        if (/^(?:calc|min|max|clamp)\(/.test(s) && !s.includes('%'))
+            return expression(s, 16, 0, false, 16, true);
         if (!/^(?:0|(?:\d+(?:\.\d*)?|\.\d+)(?:px|em|rem|pt|vw|vh|dvh|vmin|vmax))$/.test(s)) return null;
-        return unit(s, 16);
+        return unit(s, 16, undefined, 16);
     }
 
     const mediaSizes = () => ({

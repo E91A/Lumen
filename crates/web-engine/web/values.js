@@ -122,11 +122,12 @@
         return result.length + text.length - at <= 4096 ? result + text.slice(at) : null;
     }
 
-    function unit(value, fontSize, base) {
+    function unit(value, fontSize, base, rootFont = page.rootFont || 16) {
         if (value == null || value === 'auto' || value === 'none') return null;
         if (typeof value === 'number') return value;
         const v = String(value).trim().toLowerCase();
-        if (/^(?:calc|min|max|clamp)\(/.test(v)) return expression(v, fontSize, base ?? page.width);
+        if (/^(?:calc|min|max|clamp)\(/.test(v))
+            return expression(v, fontSize, base ?? page.width, false, rootFont);
         const match =
             /^(-?(?:\d+(?:\.\d*)?|\.\d+))(px|pt|pc|in|cm|mm|q|em|rem|ch|ex|[lsd]?vw|[lsd]?vh|vmin|vmax|%)?$/.exec(
                 v
@@ -136,7 +137,7 @@
         if (match[2] === '%') return base == null ? v : (base * n) / 100;
         const scale = {
             em: fontSize,
-            rem: page.rootFont || 16,
+            rem: rootFont,
             pt: 4 / 3,
             pc: 16,
             in: 96,

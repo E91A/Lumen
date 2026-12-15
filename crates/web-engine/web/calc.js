@@ -8,7 +8,14 @@
         return unit(value, font);
     }
 
-    function expression(input, font, base, delayed = false) {
+    function expression(
+        input,
+        font,
+        base,
+        delayed = false,
+        rootFont = page.rootFont || 16,
+        requireLength = false
+    ) {
         if (input.length > 512) return null;
         const tokens = input.match(/(?:\d+(?:\.\d*)?|\.\d+)(?:[a-z]+|%)?|[a-z]+|[^\s]/g);
         if (!tokens || tokens.length > 96) return null;
@@ -22,7 +29,7 @@
             if (!token) return null;
             if (/^[\d.]/.test(token)) {
                 const length = !/^[\d.]+$/.test(token);
-                const v = length ? unit(token, font, base) : Number(token);
+                const v = length ? unit(token, font, base, rootFont) : Number(token);
                 if (v == null || !Number.isFinite(v)) return null;
                 if (calc)
                     calc.push(
@@ -87,6 +94,7 @@
 
         const result = factor(0);
         if (!result || pos !== tokens.length || !Number.isFinite(result.n)) return null;
+        if (requireLength && !result.length && result.n !== 0) return null;
         if (calc) return calc.length <= 96 && result.length ? { calc } : null;
         return clamp(result.n, -8192, 8192);
     }

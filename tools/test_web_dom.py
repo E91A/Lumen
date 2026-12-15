@@ -821,6 +821,25 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(initial["title"], "Shapes")
         self.assertEqual(empty["title"], "Page summary")
 
+    def test_calculated_breakpoints_use_initial_font_size_and_validate_units(self):
+        html = """
+        <title>Waiting</title><style>html{font-size:30px}
+        @media (width < calc(1rem * 2 + (15rem + 2rem) * 2 + 31rem)){#narrow{display:none}}
+        </style><p id=narrow>Large</p><p>Other</p><script>
+        const invalid=['(width < calc(900))','(width < calc(900px + 3%))','(width > calc(2rem / 0))'];
+        if(!invalid.some(q=>matchMedia(q).matches) && matchMedia('(width:50rem)').matches &&
+            matchMedia('(width >= calc(1rem * 2 + 15rem + 2rem + 31rem))').matches &&
+            matchMedia('(max-width: clamp(700px, 52rem, 910px))').matches)
+              document.title='Passed';
+        </script>"""
+        case = dict(
+            mode="ACTIVE", mask=66, nonce="", html=html, steps=[dict(event="RESIZE\t1120\t440\t0")]
+        )
+        r = evaluate([case])[0]
+        self.assertEqual(r["title"], "Passed")
+        self.assertNotIn("Large", r["before"])
+        self.assertIn("Large", r["text"])
+
     def test_inactive_media_do_not_crowd_out_visible_rules(self):
         other = "".join(f".focus{{margin:{i}px}}" for i in range(810))
         html = f"""<style>@media print{{{other}}}.late{{display:none}}</style>
