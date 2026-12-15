@@ -17,17 +17,23 @@ PAGE = b"""<!DOCTYPE html>
 <html><head><title>DOM and layout</title><style>
 :root { --ink: #912048 }
 body { margin: 0; background: #f7f8fb; }
-main { display: grid; grid-template-columns: 2fr 1fr; gap: 12px }
+main {
+    display: grid;
+    grid-template-columns: [sample-start] 2fr [sample-end label-start] 1fr [label-end];
+    gap: 12px;
+}
 #swatch {
+    grid-column: sample;
+    grid-row: 1;
     height: 110px;
     background: var(--ink);
     @media (min-width: 700px) { &.ready { background: rgb(7,109,66) } }
     &.entered { background: #2464be }
 }
-#info { padding: 18px; font-size: 15px }
+#info { grid-row: 1; grid-column: label; padding: 18px; font-size: 15px }
 input { width: 250px; height: 42px; margin: 12px; }
 </style></head>
-<body><main><div id="swatch"></div><div id="info">Scripts are off</div></main>
+<body><main><div id="info">Scripts are off</div><div id="swatch"></div></main>
 <form method="get" action="/find"><input name="q" id="value" maxlength="6" aria-label="Number" placeholder="Enter a number">
 <button hidden type="submit" id="lookup">Search</button></form>
 <div style="display:flex;gap:12px">
@@ -507,7 +513,7 @@ def local(g, p, total):
         flush=True,
     )
     print(
-        "PASS  CSS Grid, nested media and state rules, cascade, event, promise, timer, animation frame, typed input and local network denial",
+        "PASS  named grid lines, nested media and state rules, cascade, event, promise, timer, animation frame, typed input and local network denial",
         flush=True,
     )
     print(

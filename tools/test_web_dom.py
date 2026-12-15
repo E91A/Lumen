@@ -1844,6 +1844,45 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(rows["Nav"], [[1, 2], [1, 1]])
         self.assertEqual(rows["End"], [[3, 0], [3, 1]])
 
+    def test_grid_line_pairs_define_implicit_areas_on_each_axis(self):
+        html = """
+        <style>
+        main{display:grid;grid-template-columns:[page-start] 20px [text-start] repeat(4,1fr) [text-end] 20px [page-end];
+        grid-template-rows:[copy-start] 20px 40px [copy-end] auto auto}
+        main > * {grid-column:text}
+        header{grid-row:1;grid-column:page}
+        article{grid-row:copy}
+        footer{grid-row:4;grid-column:page;grid-column-start:text-start}
+        aside{grid-row:3;grid-column-start:page;grid-column-end:text}
+        em{grid-row:4;grid-column:1/-1}
+        </style>
+        <main><header>Top</header><article>Text</article><footer>Links</footer><aside>Aside</aside><em>End</em></main>"""
+        for mode in ("READ", "ACTIVE"):
+            page = evaluate([dict(mode=mode, mask=67, nonce="", html=html)])[0]
+            cells = {item[0]: item[1:3] for item in page["cells"]}
+            self.assertEqual(cells["Top"], [[1, 0], [1, 6]])
+            self.assertEqual(cells["Text"], [[1, 2], [2, 4]])
+            self.assertEqual(cells["Links"], [[4, 0], [2, 5]])
+            self.assertEqual(cells["Aside"], [[3, 0], [1, 5]])
+            self.assertEqual(cells["End"], [[4, 0], [1, 6]])
+
+    def test_grid_explicit_area_edges_and_longhands_follow_cascade(self):
+        html = """
+        <style>
+        main{display:grid;grid-template-areas:'menu story story' 'menu extras extras'}
+        aside{grid-area:menu}
+        article{grid-row:story-start/story-end;grid-column:story-start/story-end}
+        footer{grid-column-end: 2 !important;grid-area:2/1/3/4}
+        p{grid-area:extras;grid-row-start:1;grid-column:3}
+        </style>
+        <main><aside>Menu</aside><article>Story</article><footer>Links</footer><p>Info</p></main>"""
+        page = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]
+        cells = {item[0]: item[1:3] for item in page["cells"]}
+        self.assertEqual(cells["Menu"], [[1, 2], [1, 1]])
+        self.assertEqual(cells["Story"], [[1, 1], [2, 2]])
+        self.assertEqual(cells["Links"], [[2, 1], [1, 1]])
+        self.assertEqual(cells["Info"], [[1, 2], [3, 0]])
+
     def test_grid_area_rejects_nonrectangles_and_out_of_budget_tracks(self):
         css = """<style>article{display:grid;grid-template-areas:'a a' 'a b'}
             #bad{grid-area:a} #span{grid-area:2/1/4/-1} #last{grid-row:3;grid-column:span 2 / 4}
