@@ -141,7 +141,15 @@
     }
 
     class HTMLButtonElement extends Element {}
-    class HTMLAnchorElement extends Element {}
+    class HTMLAnchorElement extends Element {
+        get text() {
+            return this.textContent;
+        }
+
+        set text(value) {
+            this.textContent = value;
+        }
+    }
     class HTMLAreaElement extends Element {}
 
     for (const element of [HTMLAnchorElement, HTMLAreaElement, HTMLLinkElement]) {

@@ -67,6 +67,7 @@ SCRIPTS = (
     "sheets",
     "component_styles",
     "url",
+    "hyperlinks",
     "requests",
     "blob",
     "headers",

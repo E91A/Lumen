@@ -3116,6 +3116,35 @@ document.querySelector('main').appendChild(icon);
             self.assertEqual(result["anchored"], "Destination")
             self.assertEqual(result["requests"], [])
 
+    def test_links_expose_their_address_and_follow_attribute_changes(self):
+        self.check_script("""
+        <a href="/blog/post?id=3#item">Page</a><area href="/about">
+        <script>
+        const a = document.querySelector('a');
+        const area = document.querySelector('area');
+        const first = a.origin==='https://example.org' && a.protocol==='https:' &&
+            a.host===a.hostname && a.hostname==='example.org' && a.pathname==='/blog/post' &&
+            a.search==='?id=3' && a.hash==='#item' && a.port==='' && a.text==='Page' &&
+            String(area)==='https://example.org/about';
+        a.setAttribute('href','https://docs.example.org:443/path');
+        const second=a.hostname==='docs.example.org' && a.pathname==='/path' && a.hash==='';
+        a.hostname='example.org';
+        a.pathname='/new item?';
+        a.search='k=a+b';
+        a.hash='new section';
+        area.pathname='map';
+        const third=String(a)==='https://example.org/new%20item%3F?k=a+b#new%20section' &&
+            String(area)==='https://example.org/map';
+        const previous=a.href;
+        a.host='other.example.org/path';
+        a.protocol='http:';
+        a.port='88';
+        a.password='not-used';
+        area.removeAttribute('href');
+        if (first && second && third && a.href===previous && a.password==='' &&
+            area.href==='' && area.host==='' && area.protocol===':') document.title='Passed';
+        </script>""")
+
     def test_external_or_cancelled_anchors_do_not_jump(self):
         for html in (
             '<a href="https://elsewhere.invalid/#part">Away</a><h2 id=part>Heading</h2>',
