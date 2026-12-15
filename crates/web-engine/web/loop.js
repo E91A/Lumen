@@ -209,7 +209,7 @@
     }
 
     let rejected = false;
-    return function dispatch(input, script) {
+    return function dispatch(input, payload) {
         if (input === undefined) {
             if (rejected) throw new RangeError('This document could not be loaded');
             draw();
@@ -236,7 +236,7 @@
         switch (fields[0]) {
             case 'LOAD':
                 viewport(fields[1], fields[2], fields[3]);
-                populate(content, fields[4], fields[5], fields).catch(() => {
+                populate(payload ?? content, fields[4], fields[5], fields).catch(() => {
                     rejected = true;
                 });
                 break;
@@ -270,7 +270,7 @@
                 runTimers();
                 break;
             case 'SCRIPT':
-                resourceReady(Number(fields[1]), typeof script === 'string', script);
+                resourceReady(Number(fields[1]), typeof payload === 'string', payload);
                 break;
             case 'SHEET':
                 resourceReady(Number(fields[1]), false, '');

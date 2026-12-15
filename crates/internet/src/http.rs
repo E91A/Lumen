@@ -6,8 +6,9 @@ use coding::Coding;
 
 const HEADER_LIMIT: usize = 16 * 1024;
 pub(super) const BODY_LIMIT: usize = 384 * 1024;
-const SCRIPT_WIRE_LIMIT: usize = 1024 * 1024;
-const MAX_WIRE: usize = HEADER_LIMIT + SCRIPT_WIRE_LIMIT + 32 * 1024;
+pub(super) const DOCUMENT_LIMIT: usize = 3584 * 1024;
+const LARGE_WIRE_LIMIT: usize = 1024 * 1024;
+const MAX_WIRE: usize = HEADER_LIMIT + LARGE_WIRE_LIMIT + 32 * 1024;
 const TOO_LARGE: &str = "The page exceeds the reader limit.";
 const INVALID: &str = "Invalid or incomplete HTTPS response.";
 
@@ -245,7 +246,7 @@ impl Reader {
                             return Err(INVALID);
                         }
                         let n = value.parse::<usize>().map_err(|_| INVALID)?;
-                        if n > SCRIPT_WIRE_LIMIT {
+                        if n > LARGE_WIRE_LIMIT {
                             return Err(TOO_LARGE);
                         }
                         length = Some(n);
@@ -329,13 +330,14 @@ impl Reader {
                 mime = policy.unwrap_or(mime);
             }
             let coding = Coding::parse(coding.unwrap_or("identity"))?;
-            let limit = if self.requested == Some(Kind::Script)
-                && mime == Media::Script
-                && coding == Coding::Gzip
-            {
-                SCRIPT_WIRE_LIMIT
-            } else {
-                BODY_LIMIT
+            let limit = match (self.requested, mime, coding) {
+                (Some(Kind::Script), Media::Script, Coding::Gzip)
+                | (
+                    Some(Kind::Document),
+                    Media::Html | Media::Protected(_) | Media::Restricted,
+                    Coding::Gzip | Coding::Identity,
+                ) => LARGE_WIRE_LIMIT,
+                _ => BODY_LIMIT,
             };
             if let Some(size) = length {
                 if size > limit {
@@ -410,7 +412,12 @@ impl Reader {
             self.finished = true;
             return Ok(Some(Response::Packed(bytes, body.media)));
         }
-        let decoded = body.coding.decode(bytes)?;
+        let expanded = if self.requested == Some(Kind::Document) && body.limit == LARGE_WIRE_LIMIT {
+            DOCUMENT_LIMIT
+        } else {
+            BODY_LIMIT
+        };
+        let decoded = body.coding.decode(bytes, expanded)?;
         self.finished = true;
         Ok(Some(Response::Text(decoded, body.media)))
     }
@@ -654,6 +661,12 @@ mod tests {
             reply(Kind::Script, "application/x-javascript", 2 * 1024 * 1024),
             Ok(Some(Response::Packed(_, Media::Script)))
         ));
+        assert!(matches!(
+            reply(Kind::Document, "text/html", DOCUMENT_LIMIT),
+            Ok(Some(Response::Text(data, Media::Html))) if data.len() == DOCUMENT_LIMIT
+        ));
+        assert!(reply(Kind::Document, "text/html", DOCUMENT_LIMIT + 1).is_err());
+        assert!(reply(Kind::Document, "text/plain", BODY_LIMIT + 1).is_err());
         assert!(reply(Kind::Document, "text/css", BODY_LIMIT + 1).is_err());
         assert!(reply(Kind::Script, "text/css", BODY_LIMIT + 1).is_err());
         assert!(reply(Kind::Style, "text/javascript", BODY_LIMIT + 1).is_err());
@@ -664,21 +677,21 @@ mod tests {
     }
 
     #[test]
-    fn large_wire_replies_are_reserved_only_for_compressed_javascript() {
+    fn wire_limits_follow_resource_type_and_encoding() {
         let url = Url::parse("https://example.org/a.js").unwrap();
         for (requested, mime, enc, n, allowed) in [
             (
                 Kind::Script,
                 "text/javascript",
                 "gzip",
-                SCRIPT_WIRE_LIMIT,
+                LARGE_WIRE_LIMIT,
                 true,
             ),
             (
                 Kind::Script,
                 "text/javascript",
                 "gzip",
-                SCRIPT_WIRE_LIMIT + 1,
+                LARGE_WIRE_LIMIT + 1,
                 false,
             ),
             (
@@ -692,6 +705,35 @@ mod tests {
                 Kind::Script,
                 "text/javascript",
                 "identity",
+                BODY_LIMIT + 1,
+                false,
+            ),
+            (Kind::Document, "text/html", "gzip", LARGE_WIRE_LIMIT, true),
+            (
+                Kind::Document,
+                "text/html",
+                "gzip",
+                LARGE_WIRE_LIMIT + 1,
+                false,
+            ),
+            (
+                Kind::Document,
+                "text/html",
+                "identity",
+                LARGE_WIRE_LIMIT,
+                true,
+            ),
+            (
+                Kind::Document,
+                "text/html",
+                "identity",
+                LARGE_WIRE_LIMIT + 1,
+                false,
+            ),
+            (
+                Kind::Document,
+                "text/html",
+                "deflate",
                 BODY_LIMIT + 1,
                 false,
             ),

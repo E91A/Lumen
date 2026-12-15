@@ -43,11 +43,19 @@ impl Heap {
         arena: &mut Arena,
         map: &mut ProcessMap,
         active: bool,
+        source_size: usize,
     ) -> Result<(), Failure> {
         if self.committed() != 0 {
             return Err(Failure::Protocol);
         }
-        let max = if active { MAX_HEAP } else { PASSIVE };
+        let max = if active {
+            MAX_HEAP
+        } else {
+            let extra = source_size
+                .saturating_sub(384 * 1024)
+                .next_multiple_of(BLOCK);
+            (PASSIVE + 3 * extra).min(MAX_HEAP)
+        };
         let available = arena.available().saturating_sub(HEADROOM);
         self.limit = (available / BLOCK * BLOCK).min(max);
         if self.limit < INITIAL || self.grow(INITIAL, arena, map)? < INITIAL {

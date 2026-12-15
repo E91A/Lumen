@@ -33,7 +33,13 @@ impl Kind {
         self == Self::Document || current.host == next.host
     }
 
-    pub fn render(self, url: &Url, data: Vec<u8>, mime: Media) -> Result<String> {
+    pub fn render(
+        self,
+        url: &Url,
+        data: Vec<u8>,
+        mime: Media,
+        payload: &mut Vec<u8>,
+    ) -> Result<String> {
         let limit = if self == Self::Script {
             crate::http::BODY_LIMIT
         } else {
@@ -71,7 +77,7 @@ impl Kind {
 
                 if !document::is_search(url)
                     && matches!(mime, Media::Html | Media::Protected(_))
-                    && data.len() <= crate::http::BODY_LIMIT
+                    && data.len() <= crate::http::DOCUMENT_LIMIT
                     && !data.contains(&0)
                     && !data.is_empty()
                 {
@@ -81,19 +87,24 @@ impl Kind {
                             .windows(23)
                             .any(|w| w.eq_ignore_ascii_case(b"content-security-policy"))
                         {
+                            *payload = data;
                             return Ok(match mime {
                                 Media::Protected(p) => format!(
-                                    "PROTECTED\t{}\n{}\t{}\n{html}",
+                                    "PROTECTED\t{}\n{}\t{}\n",
                                     url.full(),
                                     p.flags(),
                                     p.nonce()
                                 ),
-                                _ => format!("HTML\t{}\n{html}", url.full()),
+                                _ => format!("HTML\t{}\n", url.full()),
                             });
                         }
                     }
                 }
-                Ok(document::render(url, &data, mime != Media::Plain))
+                let preview = match text {
+                    Ok(html) => &data[..html.floor_char_boundary(crate::http::BODY_LIMIT)],
+                    Err(_) => &data[..data.len().min(crate::http::BODY_LIMIT / 3)],
+                };
+                Ok(document::render(url, preview, mime != Media::Plain))
             }
             Self::Style if mime != Media::Css => Err(failure),
             Self::Script if mime != Media::Script => Err(failure),
@@ -145,9 +156,32 @@ mod tests {
     }
 
     #[test]
+    fn large_html_moves_once_and_checks_the_entire_policy() {
+        let url = Url::parse(BASE).unwrap();
+        let data = vec![b'a'; crate::http::DOCUMENT_LIMIT];
+        let pointer = data.as_ptr();
+        let mut payload = Vec::new();
+        let result = Kind::Document
+            .render(&url, data, Media::Html, &mut payload)
+            .unwrap();
+        assert_eq!(result, "HTML\thttps://example.org/photos\n");
+        assert_eq!(payload.as_ptr(), pointer);
+        assert_eq!(payload.len(), crate::http::DOCUMENT_LIMIT);
+        let mut data = core::mem::take(&mut payload);
+        data.truncate(data.len() - 64);
+        data.extend_from_slice(b"<meta http-equiv='Content-Security-Policy'>");
+        let text = Kind::Document
+            .render(&url, data, Media::Html, &mut payload)
+            .unwrap();
+        assert!(text.starts_with("PAGE\t"));
+        assert!(payload.is_empty());
+    }
+
+    #[test]
     fn content_type_and_policy_are_enforced_before_script_execution() {
         let url = Url::parse(BASE).unwrap();
-        let run = |kind: Kind, mime, body: &[u8]| kind.render(&url, body.to_vec(), mime);
+        let run =
+            |kind: Kind, mime, body: &[u8]| kind.render(&url, body.to_vec(), mime, &mut Vec::new());
         assert!(run(Kind::Script, Media::Plain, b"doSomething()").is_err());
         assert!(run(Kind::Picture, Media::Svg, b"<svg/>").is_ok());
         assert!(run(Kind::Picture, Media::Svg, b"\xff\xd8\xff").is_err());
@@ -169,7 +203,7 @@ mod tests {
         let p = crate::Protection::compile("example.org", "default-src 'self'").unwrap();
         assert_eq!(
             run(Kind::Document, Media::Protected(p), b"<p>Hi").unwrap(),
-            "PROTECTED\thttps://example.org/photos\n9\t\n<p>Hi"
+            "PROTECTED\thttps://example.org/photos\n9\t\n"
         );
         assert!(run(
             Kind::Document,
@@ -181,7 +215,7 @@ mod tests {
         assert!(run(
             Kind::Document,
             Media::Html,
-            &vec![b'a'; crate::http::BODY_LIMIT + 1]
+            &vec![b'a'; crate::http::DOCUMENT_LIMIT + 1]
         )
         .unwrap()
         .starts_with("PAGE\t"));

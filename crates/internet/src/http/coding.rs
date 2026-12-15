@@ -26,20 +26,20 @@ impl Coding {
         }
     }
 
-    pub fn decode(self, body: Vec<u8>) -> Result<Vec<u8>> {
-        if body.len() > BODY_LIMIT {
+    pub fn decode(self, body: Vec<u8>, limit: usize) -> Result<Vec<u8>> {
+        if body.len() > limit {
             return Err(TOO_LARGE);
         }
         match self {
             Self::Identity => Ok(body),
-            Self::Gzip => gzip(&body),
+            Self::Gzip => gzip(&body, limit),
             Self::Zlib => inflate(&body, None),
         }
     }
 }
 
-fn gzip(bytes: &[u8]) -> Result<Vec<u8>> {
-    let member = super::member::member(bytes, BODY_LIMIT)?;
+fn gzip(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
+    let member = super::member::member(bytes, limit)?;
     let decoded = inflate(member.deflated, Some(member.size))?;
     if crc32fast::hash(&decoded) != member.crc {
         return Err(INVALID);
@@ -70,7 +70,7 @@ fn inflate(data: &[u8], expected: Option<usize>) -> Result<Vec<u8>> {
             decompress(&mut decoder, &data[consumed..], &mut out, written, flags);
         consumed += n;
         written += len;
-        if written > BODY_LIMIT {
+        if written >= cap {
             return Err(TOO_LARGE);
         }
         match status {
@@ -105,7 +105,7 @@ mod tests {
     #[test]
     fn exact_single_stream_with_integrity_and_size_checks() {
         for (coding, source) in [(Coding::Gzip, GZIP), (Coding::Zlib, ZLIB)] {
-            let decode = |s: &[u8]| coding.decode(s.to_vec());
+            let decode = |s: &[u8]| coding.decode(s.to_vec(), BODY_LIMIT);
             assert_eq!(decode(source).unwrap(), b"Hello Lumen!\n");
             for i in 0..source.len() {
                 assert!(decode(&source[..i]).is_err());
@@ -118,9 +118,9 @@ mod tests {
         }
         let mut bad_crc = GZIP.to_vec();
         bad_crc[GZIP.len() - 8] ^= 0x40;
-        assert!(gzip(&bad_crc).is_err());
+        assert!(gzip(&bad_crc, BODY_LIMIT).is_err());
         assert!(Coding::Zlib
-            .decode(compress_to_vec(b"raw deflate", 6))
+            .decode(compress_to_vec(b"raw deflate", 6), BODY_LIMIT)
             .is_err());
     }
 
@@ -131,16 +131,16 @@ mod tests {
         header.extend_from_slice(b"\x03\0abcindex.htm\0comment\0");
         header.extend_from_slice(&(crc32fast::hash(&header) as u16).to_le_bytes());
         header.extend_from_slice(&GZIP[10..]);
-        assert_eq!(gzip(&header).unwrap(), b"Hello Lumen!\n");
+        assert_eq!(gzip(&header, BODY_LIMIT).unwrap(), b"Hello Lumen!\n");
         header[4] ^= 1;
-        assert!(gzip(&header).is_err());
+        assert!(gzip(&header, BODY_LIMIT).is_err());
         header[10..12].fill(0xff);
-        assert!(gzip(&header).is_err());
+        assert!(gzip(&header, BODY_LIMIT).is_err());
         header[3] = 0x20;
-        assert!(gzip(&header).is_err());
+        assert!(gzip(&header, BODY_LIMIT).is_err());
         header[3] = 0x08;
         header[10..].fill(1);
-        assert!(gzip(&header).is_err());
+        assert!(gzip(&header, BODY_LIMIT).is_err());
     }
 
     #[test]
@@ -152,7 +152,10 @@ mod tests {
             member.extend_from_slice(&compress_to_vec(&clear, 6));
             member.extend_from_slice(&crc32fast::hash(&clear).to_le_bytes());
             member.extend_from_slice(&(size as u32).to_le_bytes());
-            for result in [Coding::Zlib.decode(encoded), gzip(&member)] {
+            for result in [
+                Coding::Zlib.decode(encoded, BODY_LIMIT),
+                gzip(&member, BODY_LIMIT),
+            ] {
                 if size > BODY_LIMIT {
                     assert_eq!(result, Err(TOO_LARGE));
                 } else {
@@ -161,7 +164,7 @@ mod tests {
             }
             member.truncate(member.len() - 4);
             member.extend_from_slice(&(u32::from(size == 0)).to_le_bytes());
-            assert!(gzip(&member).is_err());
+            assert!(gzip(&member, BODY_LIMIT).is_err());
         }
     }
 }

@@ -5,7 +5,7 @@
 #include "modules.h"
 #include "bootstrap.h"
 
-#define MAX_INPUT (1028u * 1024u)
+#define MAX_INPUT (3584u * 1024u + 640u)
 #define MAX_SCRIPT (4u * 1024u * 1024u)
 #define MAX_TREE (1024u * 1024u)
 
@@ -273,19 +273,28 @@ static JSValue read_script(JSContext *ctx, const uint8_t *body, size_t length) {
     return result;
 }
 
-static JSValue read_message(JSContext *ctx, uint8_t *message, size_t used, JSValue *script) {
+static JSValue read_message(JSContext *ctx, uint8_t *message, size_t used, JSValue *payload) {
     int sheet = used >= 8 && !memcmp(message, "SHEET\t", 6);
     int packed = used >= 9 && !memcmp(message, "SCRIPT\t", 7);
     int resource = used >= 12 && !memcmp(message, "RESOURCE\t", 9);
     if (used > 128u * 1024u || packed)
         JS_RunGC(JS_GetRuntime(ctx));
+    if (used > 5 && !memcmp(message, "LOAD\t", 5)) {
+        size_t end = 5;
+        while (end < used && end < 640 && message[end] != '\n')
+            ++end;
+        if (end == used || end >= 640)
+            return JS_ThrowTypeError(ctx, "Invalid page header");
+        *payload = JS_NewStringLen(ctx, (const char *)message + end + 1, used - end - 1);
+        return JS_NewStringLen(ctx, (const char *)message, end);
+    }
     if (packed) {
         size_t end = 7;
         while (end < used && end < 17 && message[end] >= '0' && message[end] <= '9')
             ++end;
         if (end == 7 || end >= used || message[end] != '\n')
             return JS_ThrowTypeError(ctx, "Invalid script header");
-        *script = read_script(ctx, message + end + 1, used - end - 1);
+        *payload = read_script(ctx, message + end + 1, used - end - 1);
         return JS_NewStringLen(ctx, (const char *)message, end);
     }
     JSValue text = sheet ? JS_NewArrayBufferCopy(ctx, message, used)
@@ -301,14 +310,14 @@ static JSValue read_message(JSContext *ctx, uint8_t *message, size_t used, JSVal
     return text;
 }
 
-static void dispatch(JSContext *ctx, JSValue handler, JSValue value, JSValue script, int flush) {
-    JSValue argv[] = {value, script};
+static void dispatch(JSContext *ctx, JSValue handler, JSValue value, JSValue payload, int flush) {
+    JSValue argv[] = {value, payload};
     JSValue result = JS_Call(ctx, handler, JS_UNDEFINED,
-                             flush                    ? 0
-                             : JS_IsUndefined(script) ? 1
-                                                      : 2,
+                             flush                     ? 0
+                             : JS_IsUndefined(payload) ? 1
+                                                       : 2,
                              argv);
-    JS_FreeValue(ctx, script);
+    JS_FreeValue(ctx, payload);
     JS_FreeValue(ctx, value);
     if (expired)
         web_stop(64 + stage);
@@ -377,13 +386,13 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
                 web_stop(4);
         }
         deadline = web_milliseconds() + 3500;
-        JSValue script = JS_UNDEFINED;
-        JSValue text = read_message(ctx, message, used, &script);
+        JSValue payload = JS_UNDEFINED;
+        JSValue text = read_message(ctx, message, used, &payload);
         if (!archive.body && message != input)
             free(message);
-        if (JS_IsException(text))
+        if (JS_IsException(text) || JS_IsException(payload))
             web_stop(1);
-        dispatch(ctx, handler, text, script, 0);
+        dispatch(ctx, handler, text, payload, 0);
 
         JSContext *job = NULL;
         for (int i = 0; i < 256; ++i) {

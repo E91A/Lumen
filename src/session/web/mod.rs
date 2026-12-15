@@ -178,7 +178,8 @@ impl BrowserService {
         self.source.begin(view, url)?;
 
         let active = matches!(view.source, PageSource::Remote { scripts: true });
-        self.worker.load(arena, kernel, active)?;
+        self.worker
+            .load(arena, kernel, active, self.source.capacity())?;
         log!(
             "WEB start isolated=true pool_kib={}",
             arena.allocated() / 1024

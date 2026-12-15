@@ -65,15 +65,15 @@ impl BrowserService {
             if native
                 && matches!(kind, "SHEET" | "SCRIPT")
                 && field == "1"
-                && !delivery.packed.is_empty()
+                && !delivery.payload.is_empty()
             {
                 let header = text!(64, "{}\t{}\n", kind, ticket);
-                self.inbox.put(arena, header.as_str(), delivery.packed)?;
+                self.inbox.put(arena, header.as_str(), delivery.payload)?;
                 if cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
                     log!(
                         "WEB subresource=packed type={} bytes={}",
                         kind,
-                        delivery.packed.len()
+                        delivery.payload.len()
                     );
                 }
                 return Ok(());
@@ -125,6 +125,10 @@ impl BrowserService {
                 } else {
                     (None, body)
                 };
+                if !body.is_empty() || delivery.payload.is_empty() {
+                    return Err(Failure::Protocol);
+                }
+                let body = core::str::from_utf8(delivery.payload).map_err(|_| Failure::Protocol)?;
                 let passive = policy.is_some_and(|p| !p.scripts());
                 let images = policy.is_none_or(lumen_internet::Protection::images);
                 let assets = delivery
@@ -134,11 +138,9 @@ impl BrowserService {
                 else {
                     return Err(Failure::Protocol);
                 };
-                if native {
-                    if let Some(copy) = lumen_internet::reader_copy(field, body) {
-                        if let Some((_, records)) = copy.split_once('\n') {
-                            desktop.web_preview(records);
-                        }
+                if let Some(copy) = lumen_internet::reader_copy(field, body) {
+                    if let Some((_, records)) = copy.split_once('\n') {
+                        desktop.web_preview(records);
                     }
                 }
                 log!("READER response=page");

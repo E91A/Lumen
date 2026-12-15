@@ -26,11 +26,12 @@ use stack::Stack;
 use tls::Exchange;
 
 pub fn reader_copy(address: &str, html: &str) -> Option<String> {
-    if html.len() > http::BODY_LIMIT || html.is_empty() {
+    if html.len() > http::DOCUMENT_LIMIT || html.is_empty() {
         return None;
     }
     let url = Url::parse(address)?;
-    Some(document::render(&url, html.as_bytes(), true))
+    let prefix = &html[..html.floor_char_boundary(http::BODY_LIMIT)];
+    Some(document::render(&url, prefix.as_bytes(), true))
 }
 
 type Result<T> = core::result::Result<T, &'static str>;
@@ -62,7 +63,7 @@ impl Visit {
         stack: &mut Stack,
         ms: u64,
         assets: &mut AssetPolicy,
-        packed: &mut Vec<u8>,
+        payload: &mut Vec<u8>,
     ) -> Result<Option<String>> {
         let elapsed = ms.saturating_sub(self.started);
         if elapsed >= MAX_TIME {
@@ -109,7 +110,7 @@ impl Visit {
                             (Kind::Script, http::Media::Script) => "SCRIPT\t1",
                             _ => return Err("Unexpected packed resource."),
                         };
-                        *packed = data;
+                        *payload = data;
                         return Ok(Some(header.into()));
                     }
                     Some(Response::Text(data, mime)) => {
@@ -117,7 +118,7 @@ impl Visit {
                         {
                             *assets = exchange.sources();
                         }
-                        return match self.kind.render(&self.url, data, mime) {
+                        return match self.kind.render(&self.url, data, mime, payload) {
                             Ok(packet) => Ok(Some(packet)),
                             Err(reason) if self.kind != Kind::Document => {
                                 Ok(Some(format!("ERROR\t{reason}")))
@@ -152,21 +153,21 @@ impl Idle {
 pub struct Packet<'a> {
     pub text: &'a str,
     pub assets: Option<&'a AssetPolicy>,
-    pub packed: &'a [u8],
+    pub payload: &'a [u8],
 }
 impl<'a> Packet<'a> {
     pub fn plain(text: &'a str) -> Self {
         Self {
             text,
             assets: None,
-            packed: &[],
+            payload: &[],
         }
     }
 }
 
 pub struct Client {
     assets: AssetPolicy,
-    packed: Vec<u8>,
+    payload: Vec<u8>,
     mac: [u8; 6],
     stack: Option<Box<Stack>>,
     visit: Option<Visit>,
@@ -187,7 +188,7 @@ impl Client {
         }
         Some(Self {
             assets: AssetPolicy::default(),
-            packed: Vec::new(),
+            payload: Vec::new(),
             mac,
             stack: None,
             visit: None,
@@ -214,7 +215,7 @@ impl Client {
         self.assets = AssetPolicy::default();
         self.idle = None;
         self.reply = String::new();
-        self.packed = Vec::new();
+        self.payload = Vec::new();
         self.ready = false;
     }
 
@@ -242,7 +243,7 @@ impl Client {
         self.visit.is_none()
             && self.idle.is_none()
             && self.reply.is_empty()
-            && self.packed.is_empty()
+            && self.payload.is_empty()
             && !self.ready
     }
 
@@ -297,7 +298,7 @@ impl Client {
         nic: &mut dyn Hardware,
     ) {
         self.reply = String::new();
-        self.packed = Vec::new();
+        self.payload = Vec::new();
         self.ready = false;
         if let Err(message) = self.start(message, ms, utc, random, nic) {
             self.reply = format!("ERROR\t{message}");
@@ -344,7 +345,7 @@ impl Client {
         Some(Packet {
             text: &self.reply,
             assets: Some(&self.assets),
-            packed: &self.packed,
+            payload: &self.payload,
         })
     }
 
@@ -355,7 +356,7 @@ impl Client {
         }
         if !self.reply.is_empty() {
             self.reply = String::new();
-            self.packed = Vec::new();
+            self.payload = Vec::new();
         }
         let stack = self.stack.as_mut()?;
         let link = stack.poll(now(ms), nic);
@@ -368,7 +369,8 @@ impl Client {
             stack.cancel();
         }
         let visit = self.visit.as_mut()?;
-        let response = link.and_then(|_| visit.poll(stack, ms, &mut self.assets, &mut self.packed));
+        let response =
+            link.and_then(|_| visit.poll(stack, ms, &mut self.assets, &mut self.payload));
         let (reply, complete) = match response {
             Ok(Some(page)) => (page, true),
             Ok(None) => {
@@ -427,7 +429,15 @@ mod tests {
         assert!(page.contains("H\tTitle\nP\tHello\nL\thttps://example.org/next\tContinue"));
         assert!(!page.contains("hidden"));
         assert!(reader_copy("lumen://home", "<p>Wrong origin</p>").is_none());
-        assert!(reader_copy("https://example.org/", &"A".repeat(http::BODY_LIMIT + 1)).is_none());
+        let near_limit = format!("<h1>Title</h1>{}é", " ".repeat(http::BODY_LIMIT - 15));
+        assert!(reader_copy("https://example.org/", &near_limit)
+            .unwrap()
+            .contains("Title"));
+        assert!(reader_copy(
+            "https://example.org/",
+            &"A".repeat(http::DOCUMENT_LIMIT + 1)
+        )
+        .is_none());
     }
 
     #[test]
