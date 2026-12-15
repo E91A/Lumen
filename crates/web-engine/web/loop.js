@@ -226,6 +226,8 @@
         for (const e of elements) {
             if (e.localName === 'img' && e.isConnected) updateImage(e);
         }
+        scanningResources = false;
+        pump();
         port.stage(12);
         const firstPaint =
             lastId > 512 && rules.some(rule => rule.url)

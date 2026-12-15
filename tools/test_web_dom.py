@@ -41,7 +41,7 @@ async function test(page) {
         request(text) {
             if (text.startsWith('REPORT ')) report = text.slice(7).split(' ').map(Number);
             else requests.push(text);
-            return !!page.stub || !!page.binary;
+            return !!page.stub || !!page.binary || !!page.serve;
         },
     };
     const handler = evaluate(input.engine);
@@ -73,6 +73,15 @@ async function test(page) {
         handler();
     }
     const first=frame?.title;
+    if(page.serve){
+        for(let ticket=1;ticket<=requests.length && ticket<=32;ticket++){
+            const item=requests[ticket-1];
+            const response=page.serve[item]??(item.startsWith("SCRIPT ")?"void 0":"body{margin:0}");
+            handler('RESOURCE\t'+ticket+'\t1\n'+response);
+            await new Promise(resolve=>setImmediate(resolve));
+            handler();
+        }
+    }
     if(page.binary && requests.length===1){
         const body=evaluate('new Uint8Array([255,216,255,1,0,9]).buffer');
         handler('BINARY\t1\t'+page.binary,body);
@@ -353,6 +362,29 @@ class DocumentPolicy(unittest.TestCase):
         result = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=html, timeout=10)])[0]
         self.assertEqual(result["requests"], [])
         self.assertEqual(result["title"], "Passed", result)
+
+    def test_styles_and_dynamic_scripts_get_priority_over_queued_images(self):
+        images = "".join(f'<img src="/photo{i}.png">' for i in range(12))
+        scripts = "".join(f'<script src="/app{i}.js"></script>' for i in range(11))
+        html = (
+            "<title>Starting</title><p>Document</p>"
+            + images
+            + '<link rel="stylesheet" href="/page.css">'
+            + scripts
+        )
+        dynamic = "const moduleNode=document.createElement('script');moduleNode.src='/more.js';document.head.append(moduleNode);"
+        serve = {
+            "SCRIPT https://example.org/app9.js": dynamic,
+            "SCRIPT https://example.org/more.js": "document.title='Loaded'",
+        }
+        page = dict(html=html, mode="ACTIVE", mask=43, nonce="", serve=serve)
+        r = evaluate([page])[0]
+        self.assertEqual(len(r["requests"]), 24)
+        self.assertEqual(r["requests"][0], "CSS https://example.org/page.css")
+        self.assertEqual(r["requests"][1], "SCRIPT https://example.org/app0.js")
+        self.assertIn("SCRIPT https://example.org/more.js", r["requests"][:14])
+        self.assertNotIn("IMAGE https://example.org/photo11.png", r["requests"])
+        self.assertEqual(r["title"], "Loaded", r)
 
     def test_computational_urls_and_live_search_parameters(self):
         self.check_script("""

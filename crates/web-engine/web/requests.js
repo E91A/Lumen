@@ -2,15 +2,31 @@
         inlineBytes = 0;
     let activeResource = null;
     const pendingResources = [];
+    let scanningResources = true;
 
     function pump() {
-        if (activeResource || !pendingResources.length) return;
-        const entry = pendingResources.shift();
-        if (port.request(entry.kind + ' ' + entry.url, entry.id)) activeResource = entry;
-        else {
+        if (scanningResources || activeResource) return;
+        while (pendingResources.length) {
+            const entry = pendingResources.shift();
+            entry.id = ++nextResource;
+            if (port.request(entry.kind + ' ' + entry.url, entry.id)) {
+                activeResource = entry;
+                return;
+            }
             entry.reject(new TypeError('Resource was denied'));
-            pump();
         }
+    }
+
+    function enqueueResource(entry) {
+        if (pendingResources.length + nextResource >= LIMIT.resources) {
+            if (!pendingResources.length || pendingResources.at(-1).priority <= entry.priority)
+                throw new RangeError('Resource budget reached');
+            pendingResources.pop().reject(new RangeError('Resource budget reached'));
+        }
+        let index = pendingResources.length;
+        while (index && pendingResources[index - 1].priority > entry.priority) --index;
+        pendingResources.splice(index, 0, entry);
+        pump();
     }
 
     function checkedSource(data, integrity) {
@@ -49,15 +65,14 @@
                 (kind !== 'CSS' && !(kind === 'IMAGE' && page.images) && !page.scripts)
             )
                 throw new TypeError('This request is not allowed');
-            pendingResources.push({
+            enqueueResource({
                 kind: external ? 'X' + kind : kind,
                 url: url.href.split('#')[0],
-                id: ++nextResource,
+                priority: kind === 'IMAGE' ? 2 : kind === 'FETCH' ? 1 : 0,
                 integrity,
                 accept,
                 reject,
             });
-            pump();
         });
     }
 
