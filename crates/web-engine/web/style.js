@@ -189,7 +189,8 @@
             const name = token.slice(0, i).trim();
             const key = name.startsWith('--') ? name : name.toLowerCase();
             const value = token.slice(i + 1).trim();
-            if (/^[-a-z][-\w]*$/.test(key) && value && value.length <= 2048) result.push([key, value]);
+            if (/^[-a-z][-\w]*$/.test(key) && (value || key.startsWith('--')) && value.length <= 2048)
+                result.push([key, value]);
         }
         return result;
     }
@@ -459,7 +460,9 @@
                 const score = weight + (/\s*!important\s*$/i.test(value) ? 5000000 : 0);
                 if ((scores[key] ?? -3) <= score) {
                     if (!vars || vars === parent?.vars) vars = Object.create(vars);
-                    vars[key] = value.replace(/\s*!important\s*$/i, '');
+                    const v = value.replace(/\s*!important\s*$/i, '');
+                    if (/^(inherit|unset)$/i.test(v)) delete vars[key];
+                    else vars[key] = /^initial$/i.test(v) ? null : v;
                     scores[key] = score;
                 }
             }

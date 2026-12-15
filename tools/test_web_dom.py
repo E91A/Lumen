@@ -1301,6 +1301,29 @@ document.querySelector('main').appendChild(icon);
             ],
         )
 
+    def test_custom_property_reset_inheritance_and_empty_values(self):
+        html = """
+        <style>
+        body{color:navy;--base:orange}
+        div{color:var(--base,red)}
+        .light{--base:initial;--dark:1;--tone:calc(25 + 230 * var(--dark));--label:var(--base,rgba(var(--tone),var(--tone),var(--tone),.7));color:var(--label)}
+        .inherit{--base:yellow;--base:inherit}
+        .clear{--base:INITIAL !important;--base:black}
+        .reset{--base:unset}
+        .empty{--base:}
+        </style>
+        <div class=light>one</div>
+        <div class=inherit>two</div>
+        <div class=clear>three</div>
+        <div class=reset>four</div>
+        <div class=empty>five</div>
+        """
+        page = evaluate([dict(mode="READ", mask=3, nonce="", html=html)])[0]
+        self.assertEqual(
+            [ink for ink, _ in page["paints"]],
+            [0xB3FFFFFF, 0xFFFFA500, 0xFFFF0000, 0xFFFFA500, 0xFF000080],
+        )
+
     def test_inheritance_uses_computed_color_and_preserves_explicit_mixes(self):
         html = """
         <style>
