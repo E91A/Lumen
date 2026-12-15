@@ -91,8 +91,7 @@ pub(super) fn paint(layers: &[Layer], area: Bounds, radius: u8, out: &mut Builde
             color: u32::from_be_bytes([a, red, green, blue]),
         });
     }
-    let mut rgba = Vec::new();
-    rgba.try_reserve_exact(bytes).ok()?;
+    let rgba = out.raster_mut(area, nx as u16, ny as u16)?;
     let corner = f32::from(radius).min(w.min(h) * 0.5);
     for row in 0..ny {
         let y = (row as f32 + 0.5) * h / ny as f32;
@@ -105,13 +104,9 @@ pub(super) fn paint(layers: &[Layer], area: Bounds, radius: u8, out: &mut Builde
             } else {
                 composite(&brushes, x, y).bytes()
             };
-            rgba.extend_from_slice(&pixel);
+            let index = (row * nx + col) * 4;
+            rgba[index..index + 4].copy_from_slice(&pixel);
         }
     }
-    out.push(Item::Raster {
-        area,
-        width: nx as u16,
-        height: ny as u16,
-        rgba: &rgba,
-    })
+    Some(())
 }

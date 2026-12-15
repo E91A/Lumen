@@ -261,6 +261,24 @@ fn raster_rows_exclude_padding_and_preserve_the_source() {
 }
 
 #[test]
+fn in_place_rasters_use_the_same_budget_as_copied_images() {
+    let mut list = Builder::new(700, 600, 0, false, "Image").unwrap();
+    assert!(list.raster_mut(R, 0, 1).is_none());
+    assert!(list.raster_mut(R, 2048, 2048).is_none());
+    let first = list.raster_mut(R, 2, 1).unwrap();
+    assert_eq!(first, [0; 8]);
+    first[7] = 123;
+    assert_eq!(list.raster_remaining(), MAX_RASTER_BYTES - 8);
+    let bytes = list.finish().unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    assert_eq!(frame.items().count(), 1);
+    let Some(Item::Raster { rgba, .. }) = frame.items().next() else {
+        panic!("missing raster")
+    };
+    assert_eq!(rgba[7], 123);
+}
+
+#[test]
 fn scoped_hits_are_clipped_and_shields_clear_previous_targets() {
     let mut list = Builder::new(700, 600, 0, false, "View").unwrap();
     let behind = Item::Hit {

@@ -1,4 +1,5 @@
 mod gif;
+mod scale;
 mod webp;
 
 use alloc::vec::Vec;
@@ -182,36 +183,14 @@ impl Bitmap {
         }
         let mut rgba = Vec::new();
         rgba.try_reserve_exact(width * height * 4).ok()?;
-        for y in 0..height {
-            let top = y * self.height / height;
-            let bottom = (y + 1) * self.height / height;
-            for x in 0..width {
-                let left = x * self.width / width;
-                let right = (x + 1) * self.width / width;
-                if right - left == 1 && bottom - top == 1 {
-                    rgba.extend_from_slice(&self.pixel(left, top));
-                    continue;
-                }
-
-                let mut color = [0u64; 3];
-                let mut alpha = 0u64;
-                for sy in top..bottom {
-                    for sx in left..right {
-                        let p = self.pixel(sx, sy);
-                        let a = u64::from(p[3]);
-                        for k in 0..3 {
-                            color[k] += a * u64::from(p[k]);
-                        }
-                        alpha += a;
-                    }
-                }
-                let count = ((right - left) * (bottom - top)) as u64;
-                for value in color {
-                    rgba.push(((value + alpha / 2) / alpha.max(1)) as u8);
-                }
-                rgba.push(((alpha + count / 2) / count) as u8);
-            }
-        }
+        rgba.resize(width * height * 4, 0);
+        scale::reduce(
+            [self.width, self.height],
+            [width, height],
+            |x, y| self.pixel(x, y),
+            &mut rgba,
+            MAX_EDGE,
+        );
         Some(Picture {
             labels: Vec::new(),
             width: width as u16,
@@ -384,16 +363,31 @@ impl Pictures {
 
         let (x0, x1) = cut(x - image.x, w, image.w, p.width);
         let (y0, y1) = cut(y - image.y, h, image.h, p.height);
-        let width = (x1 - x0) as u16;
-        let height = (y1 - y0) as u16;
-        let bytes = (x1 - x0) * (y1 - y0) * 4;
-        if !out.raster_fits(area, bytes) {
+        let source_size = [x1 - x0, y1 - y0];
+        let width = source_size[0].min(w as usize);
+        let height = source_size[1].min(h as usize);
+        if !out.raster_fits(area, width * height * 4) {
             out.mark_partial();
             return Some(false);
         }
         let stride = usize::from(p.width) * 4;
         let source = p.rgba.get(y0 * stride + x0 * 4..)?;
-        let pixels = out.raster_from(area, width, height, source, stride)?;
+        let pixels = if source_size == [width, height] {
+            out.raster_from(area, width as u16, height as u16, source, stride)?
+        } else {
+            let target = out.raster_mut(area, width as u16, height as u16)?;
+            scale::reduce(
+                source_size,
+                [width, height],
+                |x, y| {
+                    let i = y * stride + x * 4;
+                    [source[i], source[i + 1], source[i + 2], source[i + 3]]
+                },
+                target,
+                8,
+            );
+            target
+        };
         if let Some(color) = mask {
             alpha_mask(pixels, color);
         }
@@ -435,6 +429,41 @@ mod tests {
             MAX_JPEG_PIXELS
         )
         .is_none());
+    }
+
+    #[test]
+    fn repeated_small_icons_fit_their_visible_area_in_the_frame() {
+        let mut images = Pictures::default();
+        let mut icon = buffer((128, 128), 128 * 128 * 4, ColorSpace::RGBA).unwrap();
+        icon.samples.fill(233);
+        images.retain(icon, (128, 128), 1).unwrap();
+        let mut out = Builder::new(800, 600, 0, false, "Icons").unwrap();
+        for x in 0..20 {
+            let r = Bounds {
+                x: x * 30,
+                y: 0,
+                w: 24,
+                h: 24,
+            };
+            assert_eq!(images.crop(1, r, r, 0, None, &mut out), Some(true));
+        }
+        assert_eq!(out.raster_remaining(), MAX_RASTER_BYTES - 20 * 24 * 24 * 4);
+        let bytes = out.finish().unwrap();
+        let frame = lumen_page_wire::Frame::parse(&bytes).unwrap();
+        assert_eq!(frame.items().count(), 20);
+        for item in frame.items() {
+            let lumen_page_wire::Item::Raster {
+                width,
+                height,
+                rgba,
+                ..
+            } = item
+            else {
+                panic!("missing icon")
+            };
+            assert_eq!((width, height), (24, 24));
+            assert!(rgba.iter().all(|v| *v == 233));
+        }
     }
 
     #[test]

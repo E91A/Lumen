@@ -182,6 +182,29 @@ impl Builder {
         Some(())
     }
 
+    fn begin_raster(&mut self, area: Bounds, width: u16, height: u16) -> Option<usize> {
+        let bytes = super::raster_bytes(width, height)?;
+        if bytes > self.raster_remaining() {
+            return None;
+        }
+        self.room(1, 15 + bytes)?;
+        self.bytes.try_reserve(15 + bytes).ok()?;
+        self.begin(4, area)?;
+        self.bytes.extend_from_slice(&width.to_le_bytes());
+        self.bytes.extend_from_slice(&height.to_le_bytes());
+        self.count += 1;
+        self.raster += bytes;
+        self.scaled += super::scaled_pixels(self.width, area);
+        Some(bytes)
+    }
+
+    pub fn raster_mut(&mut self, area: Bounds, width: u16, height: u16) -> Option<&mut [u8]> {
+        let bytes = self.begin_raster(area, width, height)?;
+        let start = self.bytes.len();
+        self.bytes.resize(start + bytes, 0);
+        Some(&mut self.bytes[start..])
+    }
+
     pub fn raster_from(
         &mut self,
         area: Bounds,
@@ -190,19 +213,15 @@ impl Builder {
         source: &[u8],
         stride: usize,
     ) -> Option<&mut [u8]> {
-        let bytes = super::raster_bytes(width, height)?;
         let row = usize::from(width) * 4;
-        let end = (usize::from(height) - 1)
+        let end = usize::from(height)
+            .checked_sub(1)?
             .checked_mul(stride)?
             .checked_add(row)?;
-        if stride < row || end > source.len() || bytes > self.raster_remaining() {
+        if stride < row || end > source.len() {
             return None;
         }
-        self.room(1, 15 + bytes)?;
-        self.bytes.try_reserve(15 + bytes).ok()?;
-        self.begin(4, area)?;
-        self.bytes.extend_from_slice(&width.to_le_bytes());
-        self.bytes.extend_from_slice(&height.to_le_bytes());
+        let bytes = self.begin_raster(area, width, height)?;
         let start = self.bytes.len();
         if stride == row {
             self.bytes.extend_from_slice(&source[..bytes]);
@@ -211,9 +230,6 @@ impl Builder {
                 self.bytes.extend_from_slice(&line[..row]);
             }
         }
-        self.count += 1;
-        self.raster += bytes;
-        self.scaled += super::scaled_pixels(self.width, area);
         Some(&mut self.bytes[start..])
     }
 
