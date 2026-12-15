@@ -109,6 +109,10 @@ impl Function {
         )
     }
 
+    fn supported_network(self) -> bool {
+        self.is_intel_lan() || self.is_realtek_lan() || self.is_virtio_network()
+    }
+
     pub fn is_realtek_lan(self) -> bool {
         matches!(
             (self.vendor, self.product, self.class, self.subclass),
@@ -248,7 +252,13 @@ impl Bus {
                             bus.audio = Some(f)
                         }
                         (4, 3) if f.is_hda() => bus.audio = Some(f),
-                        (2, _) if bus.network.is_none() => bus.network = Some(f),
+                        (2, _)
+                            if bus.network.is_none_or(|current| {
+                                !current.supported_network() && f.supported_network()
+                            }) =>
+                        {
+                            bus.network = Some(f)
+                        }
                         (6, 4) => {
                             let secondary = (Function::config(f.location, 0x18) >> 8) as u8;
                             if secondary as usize > i {

@@ -176,7 +176,7 @@ pub struct KernelMap {
     pub storage: crate::hal::storage::Controllers,
     pub usb: Option<crate::hal::usb::Registers>,
     pub hda: Option<crate::hal::audio::Registers>,
-    pub intel_lan: Option<crate::hal::network::Registers>,
+    pub lan: Option<crate::hal::network::Mapping>,
     pub gpu: Option<crate::hal::graphics::Registers>,
     pub fifo: Option<crate::hal::graphics::Fifo>,
 }
@@ -239,13 +239,22 @@ impl KernelMap {
             0x4000,
         )
         .map(|base| crate::hal::audio::Registers::from_mapping(base));
-        let intel_lan = map_registers(
-            bus.network
-                .filter(|f| f.is_intel_lan())
-                .and_then(|f| f.memory_base(0x20000)),
-            0x20000,
-        )
-        .map(|base| crate::hal::network::Registers::from_mapping(base));
+        let lan = bus.network.and_then(|card| {
+            use crate::hal::{
+                network::{Mapping, Registers},
+                virtio,
+            };
+            if card.is_intel_lan() {
+                let base = map_registers(card.memory_base(0x20000), 0x20000)?;
+                Some(Mapping::Intel(Registers::from_mapping(base)))
+            } else if card.is_virtio_network() {
+                let base =
+                    map_registers(card.virtio_registers(), lumen::devices::pci::VIRTIO_BYTES)?;
+                Some(Mapping::Virtio(virtio::Registers::from_mapping(base)))
+            } else {
+                None
+            }
+        });
         let fifo = map_registers(display.fifo_address(), 65536)
             .map(|base| crate::hal::graphics::Fifo::from_mapping(base));
         let sata = map_registers(bus.ahci.and_then(|f| f.sata_base()), 4096)
@@ -299,7 +308,7 @@ impl KernelMap {
             usb,
             table_pages,
             hda,
-            intel_lan,
+            lan,
             gpu,
             fifo,
             #[cfg(any(feature = "diagnostics", feature = "trace-apps"))]

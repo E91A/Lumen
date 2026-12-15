@@ -2,6 +2,7 @@ mod heap;
 mod intel;
 mod realtek;
 mod serial;
+mod virtio;
 
 use super::{arena::Arena, entropy, pci::Function, rtc};
 use crate::arch::timer;
@@ -12,6 +13,11 @@ use lumen::transport::{
 use lumen_internet::{Client, Hardware};
 
 pub type Registers = super::mmio::Registers<0x20000>;
+pub enum Mapping {
+    Intel(Registers),
+    Virtio(super::virtio::Registers),
+}
+
 const DEADLINE: u64 = 26 * timer::HZ;
 
 #[derive(Clone, Copy, Default)]
@@ -26,9 +32,19 @@ enum Device {
     Serial,
     Intel(intel::Intel),
     Realtek(realtek::Realtek),
+    Virtio(&'static mut virtio::Virtio),
 }
 
 impl Device {
+    fn mac(&self) -> Option<[u8; 6]> {
+        match self {
+            Self::Intel(nic) => Some(nic.mac),
+            Self::Realtek(nic) => Some(nic.mac),
+            Self::Virtio(nic) => Some(nic.mac),
+            Self::Serial => None,
+        }
+    }
+
     fn send(&mut self, serial: u32, message: &str) -> bool {
         if matches!(self, Self::Serial) {
             return serial::send(serial, message);
@@ -37,11 +53,7 @@ impl Device {
         let Some(len) = ethernet::request(serial, message.as_bytes(), &mut frame) else {
             return false;
         };
-        match self {
-            Self::Intel(nic) => nic.send(&frame[..len]),
-            Self::Realtek(nic) => nic.send(&frame[..len]),
-            Self::Serial => false,
-        }
+        self.send_frame(&frame[..len])
     }
 
     fn read(&mut self, decoder: &mut Decoder, serial: u32) -> bool {
@@ -57,12 +69,7 @@ impl Device {
         } else {
             let mut frame = [0; FRAME];
             for _ in 0..16 {
-                let n = match self {
-                    Self::Intel(nic) => nic.receive(&mut frame),
-                    Self::Realtek(nic) => nic.receive(&mut frame),
-                    Self::Serial => None,
-                };
-                let Some(len) = n else {
+                let Some(len) = self.receive_frame(&mut frame) else {
                     break;
                 };
                 if decoder.packet(serial, &frame[..len]) {
@@ -79,6 +86,7 @@ impl Hardware for Device {
         match self {
             Self::Intel(nic) => nic.send(frame),
             Self::Realtek(nic) => nic.send(frame),
+            Self::Virtio(nic) => nic.send(frame),
             Self::Serial => false,
         }
     }
@@ -87,6 +95,7 @@ impl Hardware for Device {
         match self {
             Self::Intel(nic) => nic.receive(frame),
             Self::Realtek(nic) => nic.receive(frame),
+            Self::Virtio(nic) => nic.receive(frame),
             Self::Serial => None,
         }
     }
@@ -111,7 +120,7 @@ impl Network {
     pub fn connect(
         link: Link,
         card: Option<Function>,
-        regs: Option<Registers>,
+        regs: Option<Mapping>,
         arena: &mut Arena,
     ) -> Option<Self> {
         let native = matches!(link, Link::Native);
@@ -120,19 +129,19 @@ impl Network {
             Link::Serial => return None,
             Link::Ethernet | Link::Native => {
                 let card = card?;
-                if card.is_intel_lan() {
-                    Device::Intel(intel::Intel::bind(card, regs?, arena, native)?)
-                } else {
-                    Device::Realtek(realtek::Realtek::bind(card, arena, native)?)
+                match regs {
+                    Some(Mapping::Intel(regs)) => {
+                        Device::Intel(intel::Intel::bind(card, regs, arena, native)?)
+                    }
+                    Some(Mapping::Virtio(regs)) => {
+                        Device::Virtio(virtio::Virtio::bind(card, regs, arena, native)?)
+                    }
+                    None => Device::Realtek(realtek::Realtek::bind(card, arena, native)?),
                 }
             }
         };
         let client = if native {
-            let mac = match &device {
-                Device::Intel(nic) => nic.mac,
-                Device::Realtek(nic) => nic.mac,
-                Device::Serial => return None,
-            };
+            let mac = device.mac()?;
             entropy::random::<8>()?;
             Some(Client::new(mac)?)
         } else {
@@ -169,6 +178,7 @@ impl Network {
         match self.device {
             Device::Intel(_) => "Intel 82540EM",
             Device::Realtek(_) => "Realtek RTL8139",
+            Device::Virtio(_) => "Virtio Ethernet",
             Device::Serial => "Serial",
         }
     }
@@ -188,10 +198,8 @@ impl Network {
                 return false;
             }
             if message == "OFF" {
-                let mac = match &self.device {
-                    Device::Intel(nic) => nic.mac,
-                    Device::Realtek(nic) => nic.mac,
-                    Device::Serial => return false,
+                let Some(mac) = self.device.mac() else {
+                    return false;
                 };
 
                 let Some(empty) = Client::new(mac) else {

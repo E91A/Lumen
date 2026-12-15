@@ -231,15 +231,19 @@ impl Arena {
     }
 
     pub fn pin<T: 'static>(&mut self, value: T) -> &'static mut T {
+        self.try_pin(value).expect("boot arena exhausted")
+    }
+
+    pub fn try_pin<T: 'static>(&mut self, value: T) -> Option<&'static mut T> {
         assert!(core::mem::align_of::<T>() <= PAGE && core::mem::size_of::<T>() > 0);
         let slot = self
-            .bytes(core::mem::size_of::<T>())
+            .zeroed(core::mem::size_of::<T>())?
             .as_mut_ptr()
             .cast::<T>();
 
         unsafe {
             slot.write(value);
-            &mut *slot
+            Some(&mut *slot)
         }
     }
 

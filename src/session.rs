@@ -205,7 +205,7 @@ pub fn run(
         bridge,
         game_clients,
     } = crate::hal::firmware::catalog(arena, APPS);
-    let network = Network::connect(bridge, bus.network, maps.intel_lan.take(), arena);
+    let network = Network::connect(bridge, bus.network, maps.lan.take(), arena);
     let audio = Output::init(bus.audio, maps.hda.take(), arena);
     let video = driver.activate(bus.display, maps.gpu.take(), maps.fifo.take(), arena);
     let devices = lumen::devices::Devices {

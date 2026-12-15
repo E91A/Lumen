@@ -1,3 +1,4 @@
+pub mod net;
 mod pending;
 use super::pci::VIRTIO_BYTES;
 pub use pending::{InvalidCompletion, Pending};
