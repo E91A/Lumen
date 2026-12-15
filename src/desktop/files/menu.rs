@@ -63,7 +63,20 @@ impl Desktop {
         } else {
             None
         };
-        let entries = [Some(open), Some(preview), rename, delete];
+        let scan = item.scan_index().map(|id| Entry {
+            label: "Scan file",
+            key: "Ctrl+I",
+            icon: Symbol::Shield,
+            action: Action::Browse(Browse::Check(id)),
+        });
+        let other = matches!(item, Item::Stored(_, super::Kind::Other));
+        let entries = [
+            (!other).then_some(open),
+            (!other).then_some(preview),
+            scan,
+            rename,
+            delete,
+        ];
         let h = entries.iter().flatten().count() as i32 * 36 + 12;
         let menu = Rect::new(
             p.x.min(self.screen.w - 232),

@@ -31,6 +31,7 @@ pub enum Request {
     Up,
     Open(usize),
     Preview(usize),
+    Check(usize),
 }
 
 impl Explorer {

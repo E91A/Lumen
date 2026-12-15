@@ -4,6 +4,7 @@ mod gallery;
 mod menu;
 mod preview;
 mod rows;
+mod scan;
 
 use super::Context;
 use crate::storage::files::Kind;
@@ -135,6 +136,7 @@ impl Item {
         match self {
             Self::Note(_) => "Open",
             Self::Executable(_) | Self::Saved(_) | Self::Stored(_, Kind::Executable) => "Run",
+            Self::Stored(_, Kind::Other) => "Scan",
             Self::Stored(_, _) => "Open",
             Self::Wallpaper(_) => "Set",
         }
@@ -200,6 +202,10 @@ pub struct Browser {
 }
 
 impl Browser {
+    pub(super) fn selected_file(&self) -> Option<usize> {
+        self.selected.filter(|_| !self.filtering)?.scan_index()
+    }
+
     pub(super) fn selected_program(&self) -> Option<usize> {
         match self.selected {
             Some(Item::Saved(id)) if !self.filtering => Some(id),

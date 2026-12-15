@@ -5,7 +5,7 @@ Ctrl + F         Search this category in Files
 Space            Preview the selected file
 Ctrl + B         Open Browser
 Ctrl + L         Select the web address in Browser
-Ctrl + I         Open site controls on a web page
+Ctrl + I         Check a selected drive file or open site controls
 Alt + Left/Right Go back or forward in Browser
 Ctrl + T         Open Terminal
 Ctrl + Shift + Esc  Open Activity

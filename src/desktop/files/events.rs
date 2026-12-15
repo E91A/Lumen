@@ -15,6 +15,7 @@ pub enum Browse {
     Sort(Column),
     Row(Item),
     Preview(Item),
+    Check(usize),
     Scroll(i32),
     Page(bool),
     Menu(Item),
@@ -132,6 +133,10 @@ impl Desktop {
                 } else {
                     b.last_click = Some((item, ctx.ticks));
                 }
+            }
+            Browse::Check(id) => {
+                self.overlay = Overlay::None;
+                self.pending = Some(Command::Media(Request::Check(id)));
             }
             Browse::Preview(item) => {
                 b.selected = Some(item);

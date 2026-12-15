@@ -33,7 +33,7 @@ pub fn draw(v: &mut View<'_, '_>, area: Rect, ctx: &Context<'_>) {
     );
     let policy = text!(
         112,
-        "{} exact file signatures. An unknown file can still be unsafe.",
+        "{} signatures. Select a drive file and press Ctrl + I to scan.",
         crate::compat::guard::SIGNATURE_COUNT
     );
     let storage = match (ctx.stats.writable, ctx.stats.encrypted) {
@@ -48,7 +48,7 @@ pub fn draw(v: &mut View<'_, '_>, area: Rect, ctx: &Context<'_>) {
         ),
         (true, false) => ("Test storage", "This test profile is unencrypted."),
     };
-    let admission = ("Local blocklist", policy.as_str());
+    let admission = ("Offline file scanning", policy.as_str());
     let entries = [
         storage,
         admission,

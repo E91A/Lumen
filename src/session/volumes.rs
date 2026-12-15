@@ -10,7 +10,7 @@ use crate::{
 };
 use lumen::{
     compat::{
-        guard::Fingerprint,
+        guard::{Fingerprint, Scan},
         pe::{self, Inspection},
     },
     desktop::{MediaView, ProgramIcons},
@@ -48,6 +48,7 @@ pub(super) struct Volumes {
     content: Option<&'static mut [u8]>,
     length: usize,
     text: Option<usize>,
+    scan: Option<(usize, Scan)>,
     inspection: Option<(Origin, Inspection)>,
     approval: Option<(Origin, Fingerprint)>,
     arguments: Text<256>,
@@ -70,6 +71,7 @@ impl Volumes {
             content: None,
             length: 0,
             text: None,
+            scan: None,
             inspection: None,
             approval: None,
             arguments: Text::new(),
@@ -113,6 +115,7 @@ impl Volumes {
             inspected,
             saved,
             text,
+            scan: self.scan,
             arguments: self.arguments.as_str(),
             dependencies: self.dependencies.as_str(),
         }
@@ -133,6 +136,7 @@ impl Volumes {
             content[..self.length].zeroize();
         }
         self.text = None;
+        self.scan = None;
         self.arguments = Text::new();
         self.dependencies = Text::new();
         self.inspection = None;
@@ -149,6 +153,34 @@ impl Volumes {
             self.content = Some(arena.scratch(capacity).ok_or(SPACE)?);
         }
         Ok(())
+    }
+
+    fn scan_file(
+        &mut self,
+        arena: &mut Arena,
+        id: usize,
+        len: usize,
+    ) -> Result<Scan, &'static str> {
+        self.reserve(arena, len)?;
+        self.length = len;
+        let result = self
+            .content
+            .as_deref_mut()
+            .zip(self.drives.as_mut())
+            .ok_or(READ)
+            .and_then(|(bytes, drives)| {
+                let file = &mut bytes[..len];
+                self.explorer.read(drives, id, file).map_err(|_| READ)?;
+                Ok(Scan::file(file))
+            });
+        self.release(arena);
+        result
+    }
+
+    fn scan_result(&mut self, id: usize, kind: Kind, scan: Scan) -> ResultView {
+        log!("GUARD file blocked={}", scan.blocked());
+        self.scan = Some((id, scan));
+        ResultView::Preview(id, kind)
     }
 
     pub fn request(
@@ -178,9 +210,19 @@ impl Volumes {
                 log!("FILES up entries={}", self.explorer.view().entries().len());
                 return Ok(ResultView::Folder);
             }
-            Request::Open(id) | Request::Preview(id) => id,
+            Request::Open(id) | Request::Preview(id) | Request::Check(id) => id,
         };
         let entry = *self.explorer.view().entries().get(id).ok_or(READ)?;
+        if matches!(req, Request::Check(_)) || entry.kind == Kind::Other {
+            if entry.kind.container() {
+                return Err("Select a single file to scan.");
+            }
+            if entry.size > MAX_FILE {
+                return Err("Select a file up to 4 MiB to scan.");
+            }
+            let scan = self.scan_file(arena, id, entry.size)?;
+            return Ok(self.scan_result(id, entry.kind, scan));
+        }
         match entry.kind {
             Kind::Volume | Kind::Folder => {
                 self.explorer.enter(drives, id).map_err(|_| READ)?;
@@ -191,7 +233,6 @@ impl Volumes {
                 );
                 return Ok(ResultView::Folder);
             }
-            Kind::Other => return Err("No application for this file type."),
             Kind::Executable if entry.size > MAX_FILE => {
                 return Err("This executable exceeds the 4 MB limit.")
             }
@@ -215,6 +256,11 @@ impl Volumes {
         self.length = entry.size;
         self.explorer.read(drives, id, file).map_err(|_| READ)?;
         if matches!(entry.kind, Kind::Text | Kind::Html) {
+            let scan = Scan::file(file);
+            if scan.blocked() {
+                self.release(arena);
+                return Ok(self.scan_result(id, entry.kind, scan));
+            }
             let s = core::str::from_utf8(file).map_err(|_| NO_TEXT)?;
             if s.chars()
                 .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))

@@ -53,6 +53,14 @@ impl Desktop {
             }
             (Key::Char('n'), true, _) => Some(Action::New),
             (Key::Char('s'), true, _) => Some(Action::Save),
+            (Key::Char('i' | 'I'), true, false) if self.active() == Some(App::Files) => {
+                if let Some(id) = self.files.selected_file() {
+                    Some(Action::Browse(Browse::Check(id)))
+                } else {
+                    self.notify("Select a file on a drive to scan it.", ctx.ticks);
+                    return;
+                }
+            }
             (Key::Char('f'), true, _) if self.active() == Some(App::Files) => {
                 Some(Action::Browse(Browse::Search))
             }
@@ -201,6 +209,11 @@ impl Desktop {
         let k = s.key;
         match (self.overlay, k) {
             (_, Key::Escape | Key::Super) => self.dismiss(),
+            (Overlay::FileMenu(item, _), Key::Char('i' | 'I')) if s.ctrl => {
+                if let Some(id) = item.scan_index() {
+                    self.browse(Browse::Check(id), ctx);
+                }
+            }
             (Overlay::FileMenu(item, _), Key::Char(' ')) => self.browse(Browse::Preview(item), ctx),
             (Overlay::FileMenu(super::files::Item::Note(id), _), Key::Function(2)) => {
                 self.browse(Browse::Rename(id), ctx)

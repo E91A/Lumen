@@ -31,6 +31,23 @@ fn column(area: Rect, id: Column) -> Rect {
     }
 }
 
+fn file_action(
+    v: &mut View<'_, '_>,
+    link: Rect,
+    action: Browse,
+    icon: Symbol,
+    name: &str,
+    key: &str,
+) {
+    let t = v.theme;
+    if v.bind(link, Action::Browse(action)) {
+        v.c.round(link, 5, t.hover);
+    }
+    v.c.symbol(icon, link.at(2, 0, 22, 28), 14, t.muted);
+    v.c.text(link.x + 27, link.y + 6, name, Font::SmallBold, t.body);
+    v.c.label(link.at(86, 0, 48, 28), key, Font::Caption, t.muted);
+}
+
 impl Browser {
     pub fn toolbar(&self, v: &mut View<'_, '_>, bar: Rect, active: bool) {
         let t = v.theme;
@@ -338,14 +355,30 @@ impl Browser {
             t.muted,
         );
         if let Some(item) = self.selected {
-            let link = foot.at(146, 4, 136, 28);
-            let hot = v.bind(link, Action::Browse(Browse::Preview(item)));
-            if hot {
-                v.c.round(link, 5, t.hover);
+            let other = matches!(item, Item::Stored(_, super::Kind::Other));
+            if !other {
+                file_action(
+                    v,
+                    foot.at(146, 4, 136, 28),
+                    Browse::Preview(item),
+                    Symbol::Search,
+                    "Preview",
+                    "Space",
+                );
             }
-            v.c.symbol(Symbol::Search, link.at(2, 0, 22, 28), 14, t.muted);
-            v.c.text(link.x + 27, link.y + 6, "Preview", Font::SmallBold, t.body);
-            v.c.label(link.at(81, 0, 48, 28), "Space", Font::Caption, t.muted);
+            if let Some(id) = item.scan_index() {
+                let x = if other { 146 } else { 292 };
+                if x + 136 <= foot.w - if all.len() > lines { 106 } else { 20 } {
+                    file_action(
+                        v,
+                        foot.at(x, 4, 136, 28),
+                        Browse::Check(id),
+                        Symbol::Shield,
+                        "Scan file",
+                        "Ctrl+I",
+                    );
+                }
+            }
         } else if self.folder == Folder::Drives {
             let info = if ctx.media.directory.is_some_and(|d| d.truncated) {
                 "Showing the first 128 entries"

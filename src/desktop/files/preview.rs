@@ -26,6 +26,10 @@ impl Browser {
 
 impl Desktop {
     pub(in crate::desktop) fn preview(&self, v: &mut View<'_, '_>, ctx: &Context<'_>, item: Item) {
+        if let Some(scan) = item.scan_result(ctx) {
+            self.file_scan(v, ctx, item, scan);
+            return;
+        }
         let t = v.theme;
         let h = match item {
             Item::Wallpaper(_) => 435,
@@ -257,6 +261,9 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn preview_action(item: Item, ctx: &Context<'_>) -> Action {
+        if item.scan_result(ctx).is_some() {
+            return Action::Dismiss;
+        }
         match item {
             Item::Saved(i) if !matches!(ctx.media.installed(i), Some(Ok(_))) => Action::Dismiss,
             Item::Stored(i, Kind::Executable) => match ctx.media.program(i) {

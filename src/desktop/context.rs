@@ -28,6 +28,7 @@ pub struct MediaView<'a> {
     pub inspected: Option<(usize, crate::compat::pe::Inspection)>,
     pub saved: Option<(usize, crate::compat::pe::Inspection)>,
     pub text: Option<(usize, &'a str)>,
+    pub scan: Option<(usize, crate::compat::guard::Scan)>,
     pub arguments: &'a str,
     pub dependencies: &'a str,
 }
