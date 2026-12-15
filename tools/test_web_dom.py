@@ -41,11 +41,11 @@ async function test(page) {
         request(text) {
             if (text.startsWith('REPORT ')) report = text.slice(7).split(' ').map(Number);
             else requests.push(text);
-            return !!page.stub;
+            return !!page.stub || !!page.binary;
         },
     };
     const handler = evaluate(input.engine);
-    const header = ['LOAD', 800, 450, 0, page.mode, 'https://example.org/', 1, page.mask, page.nonce, 0, page.external?1:0];
+    const header = ['LOAD', 800, 450, 0, page.mode, 'https://example.org/', page.unprotected?0:1, page.mask, page.nonce, 0, page.external?1:0];
     handler(header.join('\t') + '\n' + page.html);
     await new Promise(resolve => setImmediate(resolve));
     handler();
@@ -66,6 +66,12 @@ async function test(page) {
         handler();
     }
     const first=frame?.title;
+    if(page.binary && requests.length===1){
+        const body=evaluate('new Uint8Array([255,216,255,1,0,9]).buffer');
+        handler('BINARY\t1\t'+page.binary,body);
+        await new Promise(resolve=>setImmediate(resolve));
+        handler();
+    }
     if(page.stub && requests.length===1){
         handler('RESOURCE\t1\t1\n'+page.stub);
         await new Promise(resolve=>setImmediate(resolve));
@@ -149,6 +155,67 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(result["requests"], [])
         self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
         self.assertEqual(result["title"], "Passed", result)
+
+    def test_image_fetch_returns_original_bytes_and_revokes_document_urls(self):
+        html = """
+        <title>Waiting</title><link rel=stylesheet href=""><p>Image</p><img src="">
+        <script>
+        (async()=>{
+            const img=document.querySelector('img');
+            try{
+                const reply=await fetch('flowers.jpg');
+                const clone=reply.clone();
+                const data=await reply.blob();
+                if(!reply.ok||!reply.bodyUsed||data.size!==6||data.type!=='image/jpeg'||clone.bodyUsed) return;
+                const bytes=await clone.bytes();
+                if(bytes[4]!==0||bytes[5]!==9)return;
+                try{await reply.text();return}catch{}
+                const url=URL.createObjectURL(data);
+                if(new URL(url).protocol!=='blob:')return;
+                img.src=url;
+                if(!img.naturalWidth){document.title='Restricted';return}
+                const loop=await (await fetch(url)).arrayBuffer();
+                if(loop.byteLength!==6)return;
+                URL.revokeObjectURL(url);
+                try{await fetch(url);return}catch{}
+                const copy=document.createElement('img');
+                document.body.appendChild(copy);
+                copy.src=url;
+                if(!copy.naturalWidth&&img.naturalWidth)document.title='Passed';
+            }catch(e){document.title='Rejected'}
+        })();
+        </script>"""
+        case = dict(mode="ACTIVE", mask=330, nonce="", html=html, image=True, binary="image/jpeg")
+        ok, blocked, bad = evaluate(
+            [dict(case, unprotected=True), case, dict(case, binary="text/html")]
+        )
+        self.assertEqual(ok["title"], "Passed", ok)
+        self.assertEqual(blocked["title"], "Restricted", blocked)
+        self.assertEqual(bad["title"], "Rejected", bad)
+        for page in [ok, blocked, bad]:
+            self.assertEqual(page["requests"], ["FETCH https://example.org/flowers.jpg"])
+
+    def test_deny_cross_origin_fetch_and_confine_object_urls(self):
+        self.check_script(
+            """
+        <title>Waiting</title><p>Results</p><script>
+        (async()=>{
+            const list=[];
+            for(let i=0;i<32;i++)list.push(URL.createObjectURL(new Blob(['x'])));
+            let blocked=0;
+            try{URL.createObjectURL(new Blob())}catch(e){if(e.name==='QuotaExceededError')blocked++}
+            URL.revokeObjectURL(list.pop());
+            const next=URL.createObjectURL(new Blob());
+            try{await fetch(next)}catch{blocked++}
+            try{history.pushState(null,'',next)}catch{blocked++}
+            try{await fetch('https://different.example.org/b.jpg')}catch{blocked++}
+            const reply=new Response(new Uint8Array([68,97,116,97]));
+            const text=await reply.clone().text();
+            if(blocked===4&&text==='Data'&&(await reply.arrayBuffer()).byteLength===4)document.title='Passed';
+        })();
+        </script>""",
+            mask=330,
+        )
 
     def test_in_memory_blobs_and_named_form_values(self):
         self.check_script(r"""

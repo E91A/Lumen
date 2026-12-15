@@ -6,6 +6,7 @@
 
     function pictureURL(src) {
         if (!page.images || !src || src.length > 163900) return '';
+        if (src.startsWith('blob:')) return objectImage(src) ? src : '';
         if (/^data:/i.test(src))
             return page.dataImages && /^data:image\/(?:jpeg|png|svg\+xml)[;,]/i.test(src) ? src : '';
         if (page.local || !permitNetwork('IMAGE') || src.length > 480 || src.startsWith('#')) return '';
@@ -53,7 +54,10 @@
         if (pictureCache.size >= 12) return null;
         const match = /^data:image\/(?:jpeg|png|svg\+xml);base64,/i.exec(src);
         let value = null;
-        if (match && page.dataImages) {
+        if (src.startsWith('blob:')) {
+            const bytes = objectImage(src);
+            if (bytes) value = decodeImage(bytes.buffer);
+        } else if (match && page.dataImages) {
             value = decodeImage(src.slice(match[0].length).replace(/[ \r\n\t]/g, ''));
         } else if (page.dataImages && /^data:image\/svg\+xml(?:;charset=utf-8)?,/i.test(src)) {
             const raw = attempt(() => decodeURIComponent(src.slice(src.indexOf(',') + 1)));

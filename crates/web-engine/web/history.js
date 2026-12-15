@@ -122,6 +122,7 @@
             const next = attempt(() => new URL(url, location.href));
             if (
                 !next ||
+                next.protocol !== location.protocol ||
                 next.origin !== record.origin ||
                 next.href.length > 480 ||
                 (page.local && next.href !== location.href)

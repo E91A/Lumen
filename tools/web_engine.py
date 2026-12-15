@@ -43,6 +43,7 @@ SCRIPTS = (
     "sheets",
     "requests",
     "blob",
+    "response",
     "history",
     "storage",
     "modules",

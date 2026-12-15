@@ -156,6 +156,7 @@
         if (!rel.includes('stylesheet') || rel.includes('alternate') || (type && type !== 'text/css'))
             return null;
         const href = (el.getAttribute('href') || '').trim();
+        if (!href) return null;
         if (dataCSS.test(href)) return { base: 'data:', url: href };
         return !page.local && el.href ? { base: el.href, url: el.href } : null;
     }

@@ -1,6 +1,5 @@
 use crate::{address::Url, document, http::Media, Result};
 use alloc::{format, string::String, vec::Vec};
-use base64::{engine::general_purpose::STANDARD, Engine};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -51,25 +50,30 @@ impl Kind {
         };
         let failure = "The reply does not match the requested resource.";
         match self {
-            Self::Picture => {
-                if data.len() > 120 * 1024
-                    || !matches!(mime, Media::Png | Media::Jpeg | Media::Svg)
-                    || !(mime == Media::Png && data.starts_with(b"\x89PNG\r\n\x1a\n")
-                        || mime == Media::Jpeg && data.starts_with(b"\xff\xd8\xff")
-                        || mime == Media::Svg
-                            && core::str::from_utf8(&data).is_ok_and(|s| {
-                                s.trim_start_matches('\u{feff}')
-                                    .trim_start()
-                                    .starts_with('<')
-                            }))
-                {
+            Self::Picture | Self::Fetch
+                if matches!(mime, Media::Jpeg | Media::Png | Media::Svg) =>
+            {
+                if data.len() > 120 * 1024 {
                     return Err(failure);
                 }
-                let mut out = String::with_capacity(11 + data.len().div_ceil(3) * 4);
-                out.push_str("RESOURCE\t1\n");
-                STANDARD.encode_string(data, &mut out);
-                Ok(out)
+                let media = match mime {
+                    Media::Png if data.starts_with(b"\x89PNG\r\n\x1a\n") => "image/png",
+                    Media::Jpeg if data.starts_with(b"\xff\xd8\xff") => "image/jpeg",
+                    Media::Svg
+                        if core::str::from_utf8(&data).is_ok_and(|s| {
+                            s.trim_start_matches('\u{feff}')
+                                .trim_start()
+                                .starts_with('<')
+                        }) =>
+                    {
+                        "image/svg+xml"
+                    }
+                    _ => return Err(failure),
+                };
+                *payload = data;
+                Ok(format!("BINARY\t{media}"))
             }
+            Self::Picture => Err(failure),
             Self::Document => {
                 if !matches!(
                     mime,
@@ -201,6 +205,36 @@ mod tests {
     }
 
     #[test]
+    fn typed_images_move_to_the_visitor_without_recoding_or_text_fallback() {
+        let url = Url::parse(BASE).unwrap();
+        for kind in [Kind::Picture, Kind::Fetch] {
+            let mut payload = Vec::new();
+            for (mime, bytes, expected) in [
+                (Media::Jpeg, b"\xff\xd8\xff\0".as_slice(), "image/jpeg"),
+                (Media::Png, b"\x89PNG\r\n\x1a\n\0", "image/png"),
+                (Media::Svg, b"<svg/>", "image/svg+xml"),
+            ] {
+                let body = bytes.to_vec();
+                let address = body.as_ptr();
+                assert_eq!(
+                    kind.render(&url, body, mime, &mut payload).unwrap(),
+                    format!("BINARY\t{expected}")
+                );
+                assert_eq!(payload.as_ptr(), address);
+                assert_eq!(payload.as_slice(), bytes);
+                payload.clear();
+            }
+            assert!(kind
+                .render(&url, vec![0; 120 * 1024 + 1], Media::Jpeg, &mut payload)
+                .is_err());
+            assert!(kind
+                .render(&url, b"<svg/>".to_vec(), Media::Jpeg, &mut payload)
+                .is_err());
+            assert!(payload.is_empty());
+        }
+    }
+
+    #[test]
     fn content_type_and_policy_are_enforced_before_script_execution() {
         let url = Url::parse(BASE).unwrap();
         let run =
@@ -213,7 +247,7 @@ mod tests {
         assert!(run(Kind::Picture, Media::Jpeg, b"\x89PNG\r\n\x1a\n").is_err());
         assert_eq!(
             run(Kind::Picture, Media::Jpeg, b"\xff\xd8\xff").unwrap(),
-            "RESOURCE\t1\n/9j/"
+            "BINARY\timage/jpeg"
         );
         assert!(run(Kind::Picture, Media::Png, &vec![0; 120 * 1024 + 1]).is_err());
         assert!(run(Kind::Style, Media::Html, b"html{}").is_err());

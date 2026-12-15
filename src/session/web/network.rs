@@ -63,6 +63,16 @@ impl BrowserService {
         }
         if let Some(ticket) = self.ticket.take() {
             if native
+                && kind == "BINARY"
+                && matches!(field, "image/png" | "image/jpeg" | "image/svg+xml")
+                && (1..=120 * 1024).contains(&delivery.payload.len())
+            {
+                let header = text!(64, "BINARY\t{}\t{}\n", ticket, field);
+                self.inbox.put(arena, header.as_str(), delivery.payload)?;
+                log!("WEB subresource=true");
+                return Ok(());
+            }
+            if native
                 && matches!(kind, "SHEET" | "SCRIPT")
                 && field == "1"
                 && !delivery.payload.is_empty()

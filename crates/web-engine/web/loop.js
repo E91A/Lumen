@@ -342,6 +342,14 @@
             case 'SHEET':
                 resourceReady(Number(fields[1]), false, '');
                 break;
+            case 'BINARY':
+                resourceReady(
+                    Number(fields[1]),
+                    payload instanceof ArrayBuffer,
+                    payload,
+                    fields[2] || ''
+                );
+                break;
             case 'RESOURCE':
                 resourceReady(Number(fields[1]), fields[2] === '1', content);
                 break;

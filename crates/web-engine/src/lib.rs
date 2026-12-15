@@ -80,15 +80,16 @@ unsafe extern "C" fn web_decode(
     state: *mut State,
     text: *const u8,
     len: usize,
-    inline_svg: i32,
+    encoding: i32,
     count: u32,
 ) -> u32 {
     let cache = unsafe { &mut (*state).images };
     let encoded = unsafe { core::slice::from_raw_parts(text, len) };
-    if inline_svg != 0 {
-        cache.vector(encoded, count as usize)
-    } else {
-        cache.insert(encoded, count as usize)
+    match encoding {
+        0 => cache.insert(encoded, count as usize),
+        1 => cache.vector(encoded, count as usize),
+        2 => cache.raw(encoded, count as usize),
+        _ => None,
     }
     .unwrap_or(0)
 }

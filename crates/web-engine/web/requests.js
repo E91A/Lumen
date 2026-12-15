@@ -112,6 +112,22 @@
                 else url = b.origin + b.pathname.slice(0, b.pathname.lastIndexOf('/') + 1) + url;
             }
 
+            if (url.startsWith('blob:') && objectURLs.has(url)) {
+                this.protocol = 'blob:';
+                this.origin = page.location.origin;
+                this.host =
+                    this.hostname =
+                    this.port =
+                    this.username =
+                    this.password =
+                    this.search =
+                    this.hash =
+                        '';
+                this.pathname = url.slice(5);
+                this.searchParams = new URLSearchParams();
+                this.href = url;
+                return;
+            }
             if (/^data:/i.test(url) && url.length <= LIMIT.inline) {
                 const end = url.indexOf('#'),
                     raw = end < 0 ? url : url.slice(0, end);
@@ -240,13 +256,17 @@
         });
     }
 
-    function resourceReady(ticket, ok, body) {
+    function resourceReady(ticket, ok, body, type = null) {
         if (!activeResource || activeResource.id !== ticket) return;
         const current = activeResource;
         activeResource = null;
         if (ok) {
             try {
-                current.accept(checkedSource(body, current.integrity));
+                current.accept(
+                    type === null
+                        ? checkedSource(body, current.integrity)
+                        : binaryBody(body, type, current)
+                );
             } catch (reason) {
                 current.reject(reason);
             }
@@ -254,34 +274,5 @@
         pump();
     }
 
-    class Response {
-        constructor(text) {
-            this._text = String(text);
-            this.status = 200;
-            this.ok = true;
-            this.bodyUsed = false;
-        }
-
-        async text() {
-            if (this.bodyUsed) throw new TypeError('Body consumed');
-            this.bodyUsed = true;
-            return this._text;
-        }
-
-        async json() {
-            return parseJSON(await this.text());
-        }
-    }
     define('URL', URL);
     define('URLSearchParams', URLSearchParams);
-    define('Response', Response);
-    define('fetch', async (url, options = {}) => {
-        if (
-            String(options.method || 'GET').toUpperCase() !== 'GET' ||
-            options.body != null ||
-            options.credentials === 'include' ||
-            options.headers != null
-        )
-            throw new TypeError('Only uncredentialed GET is supported');
-        return new Response(await resource('FETCH', url, undefined, options.integrity ?? ''));
-    });

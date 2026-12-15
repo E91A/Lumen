@@ -208,12 +208,22 @@ impl Pictures {
             return None;
         }
         let data = STANDARD.decode(encoded).ok()?;
+        self.raw(&data, count)
+    }
+
+    pub fn raw(&mut self, data: &[u8], count: usize) -> Option<u32> {
+        if self.decoded.len() >= MAX_ENTRIES
+            || data.len() > MAX_INPUT
+            || self.used >= MAX_RASTER_BYTES
+        {
+            return None;
+        }
         if data.starts_with(b"\x89PNG") || data.starts_with(b"\xff\xd8") {
-            let bitmap = decode(&data)?;
+            let bitmap = decode(data)?;
             let natural = (bitmap.width, bitmap.height);
             self.retain(bitmap, natural, count)
         } else {
-            self.vector(&data, count)
+            self.vector(data, count)
         }
     }
 
@@ -352,6 +362,17 @@ mod tests {
     pub(crate) const PNG:&[u8]=b"iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAE0lEQVR42mMUSrvcwQAFTAxIAAAqRQHXteUNYQAAAABJRU5ErkJggg==";
     const GRAY:&[u8]=b"iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAAAAAC4HznGAAAAEElEQVR42mOMZmBgYmBgAAAClQBfDqi5nAAAAABJRU5ErkJggg==";
     const JPEG:&[u8]=b"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAMDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCMAGv3/9k=";
+
+    #[test]
+    fn raw_and_embedded_images_use_the_same_budget_and_decoder() {
+        let mut images = Pictures::default();
+        let data = STANDARD.decode(PNG).unwrap();
+        let a = images.raw(&data, 1).unwrap();
+        let b = images.insert(PNG, 1).unwrap();
+        assert_eq!(a & 0x3fffff, b & 0x3fffff);
+        assert!(images.raw(&alloc::vec![0;MAX_INPUT+1], 1).is_none());
+        assert!(images.raw(&data[..8], 1).is_none());
+    }
 
     #[test]
     fn png_alpha_grayscale_and_jpeg_use_bounded_rgba() {

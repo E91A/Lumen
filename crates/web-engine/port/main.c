@@ -50,7 +50,7 @@ extern int web_integrity(const uint8_t *, size_t, const char *, size_t, int);
 extern size_t web_packed_script(const uint8_t *input, size_t length, uint8_t *out, size_t capacity);
 extern int web_bounds(const void *state, uint32_t element, int32_t *rect);
 extern int web_render(void *state, const char *text, size_t length, int batch);
-extern uint32_t web_decode(void *images, const char *encoded, size_t length, int inline_svg,
+extern uint32_t web_decode(void *images, const char *encoded, size_t length, int encoding,
                            uint32_t count);
 
 static int check_time(JSContext *ctx, void *unused) {
@@ -126,21 +126,23 @@ static JSValue page_filter_css(JSContext *ctx, JSValueConst self, int argc, JSVa
 
 static JSValue page_integrity(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     (void)self;
-    if (argc != 2 || !JS_IsString(argv[1]) || !(JS_IsString(argv[0]) || JS_IsArrayBuffer(argv[0])))
+    if ((argc != 2 && argc != 3) || !JS_IsString(argv[1]) ||
+        !(JS_IsString(argv[0]) || JS_IsArrayBuffer(argv[0])))
         return JS_FALSE;
     size_t meta_len = 0, len = 0;
     const char *meta = JS_ToCStringLen(ctx, &meta_len, argv[1]);
     if (!meta)
         return JS_EXCEPTION;
-    int packed = JS_IsArrayBuffer(argv[0]);
-    const uint8_t *payload = packed ? JS_GetArrayBuffer(ctx, &len, argv[0])
-                                    : (const uint8_t *)JS_ToCStringLen(ctx, &len, argv[0]);
+    int array = JS_IsArrayBuffer(argv[0]);
+    int packed = array && !(argc == 3 && JS_ToBool(ctx, argv[2]));
+    const uint8_t *payload = array ? JS_GetArrayBuffer(ctx, &len, argv[0])
+                                   : (const uint8_t *)JS_ToCStringLen(ctx, &len, argv[0]);
     if (!payload) {
         JS_FreeCString(ctx, meta);
         return JS_EXCEPTION;
     }
     int matched = web_integrity(payload, len, meta, meta_len, packed);
-    if (!packed)
+    if (!array)
         JS_FreeCString(ctx, (const char *)payload);
     JS_FreeCString(ctx, meta);
     return JS_NewBool(ctx, matched);
@@ -188,11 +190,18 @@ static JSValue page_unpack_css(JSContext *ctx, JSValueConst self, int argc, JSVa
 static JSValue page_image(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     (void)self;
     uint32_t count = 0;
-    if (argc != 3 || !JS_IsString(argv[0]))
+    if (argc != 3 || !(JS_IsString(argv[0]) || JS_IsArrayBuffer(argv[0])))
         return JS_NewUint32(ctx, 0);
     if (JS_ToUint32(ctx, &count, argv[2]))
         return JS_EXCEPTION;
     size_t length;
+    if (JS_IsArrayBuffer(argv[0])) {
+        const uint8_t *data = JS_GetArrayBuffer(ctx, &length, argv[0]);
+        if (!data)
+            return JS_EXCEPTION;
+        return JS_NewUint32(
+            ctx, web_decode(JS_GetContextOpaque(ctx), (const char *)data, length, 2, count));
+    }
     const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
     if (!text)
         return JS_EXCEPTION;
@@ -300,6 +309,19 @@ static JSValue read_message(JSContext *ctx, uint8_t *message, size_t used, JSVal
         if (end == used || end >= 640)
             return JS_ThrowTypeError(ctx, "Invalid page header");
         *payload = JS_NewStringLen(ctx, (const char *)message + end + 1, used - end - 1);
+        return JS_NewStringLen(ctx, (const char *)message, end);
+    }
+    if (used > 8 && !memcmp(message, "BINARY\t", 7)) {
+        size_t end = 7;
+        while (end < used && end < 64 && message[end] != '\n')
+            ++end;
+        if (end >= used || end == 64 || used - end - 1 > 120 * 1024)
+            return JS_ThrowTypeError(ctx, "Invalid image header");
+        *payload = JS_NewArrayBufferCopy(ctx, message + end + 1, used - end - 1);
+        if (JS_IsException(*payload)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            *payload = JS_UNDEFINED;
+        }
         return JS_NewStringLen(ctx, (const char *)message, end);
     }
     if (packed) {
