@@ -117,3 +117,55 @@
         }
         if (dx || dy) css.translate = [dx, dy];
     }
+
+    function outsideViewport(el, c) {
+        const r = c.raw;
+        if (
+            page.scripts ||
+            r.position !== 'fixed' ||
+            topLayers.has(el) ||
+            (!r.transform && !r.translate)
+        )
+            return false;
+        if (r.transform && r.transform !== 'none' && r.translate && r.translate !== 'none')
+            return false;
+        if (
+            r.transform &&
+            r.transform !== 'none' &&
+            !/^translate(?:x|y|3d)?\([^()]*\)$/i.test(r.transform)
+        )
+            return false;
+        if ((r.rotate && r.rotate !== 'none') || (r.scale && r.scale !== 'none')) return false;
+        const css = (c.geometry ??= boxCSS(c));
+        if (!css.translate || !css.inset) return false;
+
+        function beyond(axis, near, far) {
+            if (![1, 3].includes(css.overflow?.[axis])) return false;
+            const offset = css.translate[axis];
+            if (typeof offset !== 'string' || !offset.endsWith('%')) return false;
+            const delta = parseFloat(offset);
+            const edge = delta <= -100 ? near : delta >= 100 ? far : -1;
+            if (edge === -1 || css.inset[edge] !== 0 || css.inset[edge === near ? far : near] != null)
+                return false;
+            return !css.margin || css.margin[edge] === 0;
+        }
+
+        if (!beyond(0, 3, 1) && !beyond(1, 0, 2)) return false;
+        for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+            const p = parent._computed?.raw;
+            if (!p) return false;
+            for (const type of [
+                'transform',
+                'translate',
+                'perspective',
+                'filter',
+                'backdrop-filter',
+                'rotate',
+                'scale',
+                'contain',
+                'will-change',
+            ])
+                if (p[type] && !['none', 'normal', 'auto'].includes(p[type])) return false;
+        }
+        return true;
+    }

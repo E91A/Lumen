@@ -804,6 +804,43 @@ class DocumentPolicy(unittest.TestCase):
         </script>
         """)
 
+    def test_offscreen_clipped_panels_do_not_consume_the_rendering_budget(self):
+        html = (
+            """
+        <style>
+        aside {position:fixed;overflow:hidden;left:0;top:0;width:100vw;height:100dvh;transform:translateX(-100%)}
+        </style>
+        <aside>"""
+            + ("<div>Hidden item</div>" * 770)
+            + """</aside><main><p>Article body</p></main>
+        """
+        )
+        p = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]
+        self.assertIn("Article body", p["text"])
+        self.assertNotIn("Hidden item", p["text"])
+        self.assertFalse(p["partial"])
+
+    def test_only_fully_clipped_passive_panels_are_skipped(self):
+        html = """
+        <style>aside{position:fixed;overflow:hidden;left:0;transform:translateX(-100%)}</style>
+        <aside style="transform:translateX(-93%)">Handle</aside>
+        <aside style="left:19px">Inside</aside>
+        <aside style="overflow:visible">Spill</aside>
+        <div style="transform:translateX(60px)"><aside>Relative</aside></div>
+        <aside>Outside</aside>
+        <div style="position:fixed;overflow:clip;bottom:0;translate:0 100%">Below</div>
+        <p>Body</p>
+        """
+        a, b = evaluate(
+            [dict(mode=mode, mask=66, nonce="", html=html) for mode in ("READ", "ACTIVE")]
+        )
+        for p in (a, b):
+            for value in ("Handle", "Inside", "Spill", "Relative", "Body"):
+                self.assertIn(value, p["text"])
+        for value in ("Below", "Outside"):
+            self.assertNotIn(value, a["text"])
+            self.assertIn(value, b["text"])
+
     def test_passive_box_budget_retains_inline_text_and_hidden_groups(self):
         inline = "<span>test</span>" * 760
         hidden = "<div hidden><p>secret</p></div>" * 400
