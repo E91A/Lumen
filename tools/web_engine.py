@@ -46,6 +46,7 @@ SCRIPTS = (
     "grid",
     "html",
     "calc",
+    "colors",
     "values",
     "supports",
     "media",

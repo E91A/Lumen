@@ -15,7 +15,7 @@
             case 'color':
             case 'background-color':
             case 'border-color':
-                return color(v, -1) !== -1 || v === 'currentcolor';
+                return color(v, -1, 0) !== -1;
             case 'mask-image':
             case '-webkit-mask-image':
                 return v === 'none' || /^url\(\s*['"]?data:image\//.test(v);

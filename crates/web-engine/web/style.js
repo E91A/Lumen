@@ -541,10 +541,9 @@
                 128
             )
         );
-        const ink = color(raw.color, parent?.ink ?? 0xff20242a);
-        const background = /^currentcolor$/i.test(raw['background-color'])
-            ? ink
-            : color(raw['background-color']);
+        const inheritedInk = parent?.ink ?? 0xff20242a;
+        const ink = color(raw.color, inheritedInk, inheritedInk);
+        const background = color(raw['background-color'], 0, ink);
         const fontIndex = fontId(raw, font);
         const result = { raw, vars, font, line, ink, background, fontIndex, imageBase, maskBase };
         if (table) table.set(key, result);

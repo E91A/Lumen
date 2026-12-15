@@ -14,7 +14,7 @@
                 for (const word of splitOutside(parts[i], /\s/)) {
                     if (/^url\(/i.test(word)) image = word;
                     else if (/^(repeat(-[xy])?|no-repeat)$/.test(word)) repeat = word;
-                    else if (color(word, -1) !== -1 || /^currentcolor$/i.test(word)) ink = word;
+                    else if (color(word, -1, 0) !== -1) ink = word;
                     else if (
                         /^(?:auto|cover|contain|top|left|bottom|right|center|[-.0-9]|calc\()/.test(word)
                     )

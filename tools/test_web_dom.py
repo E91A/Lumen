@@ -114,7 +114,8 @@ async function test(page) {
     const groups=frame.nodes.filter(n=>n.css?.display==='flex').map(n=>[n.css.direction,n.css.wrap,n.css.gap]);
     const decorated=frame.nodes.flatMap(n=>n.runs||[]).filter(s=>s.background||s.left||s.right).map(s=>[s.text,s.left,s.right,s.background,s.radius]);
     const tints=frame.nodes.filter(n=>n.picture).map(n=>n.tint??null);
-    return {text, groups, rows, decorated, cells, masks, vectors, tints, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const paints=frame.nodes.filter(n=>n.runs?.length).map(n=>[n.runs[0].color,n.background??0]);
+    return {text, groups, rows, decorated, cells, masks, vectors, tints, paints, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -1256,6 +1257,48 @@ document.querySelector('main').appendChild(icon);
         self.assertNotIn("color", root[0].attrib)
         self.assertEqual(root[1].attrib["color"], "#56789a")
         self.assertEqual(root[2].attrib["color"], "#345678")
+
+    def test_css_color_functions_and_calculated_channels(self):
+        html = """
+        <style>body{--dark:1;--tone:calc(25 + 230 * var(--dark));color:#2468bc}</style>
+        <div style="color:rgb(var(--tone),var(--tone),var(--tone));background:royalblue">a</div>
+        <div style="color:rgb(100% 0% 50% / 25%);background:hsla(0.5turn,100%,50%,.5)">b</div>
+        <div style="color:hwb(120deg 0% 0%);background:cornsilk">c</div>
+        <div style="color:oklab(100% 0 0);background:oklch(62.7955% 0.25768 29.234)">d</div>
+        <div style="color:color(srgb .5 0 1);background:color(srgb-linear 0.2158605001 0 1)">e</div>
+        """
+        page = evaluate([dict(mode="READ", mask=3, nonce="", html=html)])[0]
+        self.assertEqual(
+            page["paints"],
+            [
+                [0xFFFFFFFF, 0xFF4169E1],
+                [0x40FF0080, 0x8000FFFF],
+                [0xFF00FF00, 0xFFFFF8DC],
+                [0xFFFFFFFF, 0xFFFF0000],
+                [0xFF8000FF, 0xFF8000FF],
+            ],
+        )
+
+    def test_css_color_mixing_and_invalid_inputs(self):
+        html = """
+        <style>body{color:#2468bc}</style>
+        <div style="background:color-mix(in srgb,currentColor 25%,transparent)">a</div>
+        <div style="color:color-mix(in srgb,red,blue);background:color-mix(in srgb,red 20%,blue 20%)">b</div>
+        <div style="color:color-mix(in srgb,red 90%,blue 90%);background:color-mix(in srgb,red 0%,blue 0%)">c</div>
+        <div style="color:rgb(1 2);background:rgb(20px 30 40)">d</div>
+        <div style="color:rgb(calc(1/0) 2 3);background:color-mix(in srgb,red 150%,blue)">e</div>
+        """
+        page = evaluate([dict(mode="READ", mask=3, nonce="", html=html)])[0]
+        self.assertEqual(
+            page["paints"],
+            [
+                [0xFF2468BC, 0x402468BC],
+                [0xFF800080, 0x66800080],
+                [0xFF800080, 0],
+                [0xFF2468BC, 0],
+                [0xFF2468BC, 0],
+            ],
+        )
 
     def test_vector_paints_resolve_only_color_tokens(self):
         html = """
