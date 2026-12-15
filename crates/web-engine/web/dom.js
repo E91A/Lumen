@@ -415,16 +415,28 @@
             dirty();
         }
     }
-    class Tokens {
-        constructor(element) {
+
+    function validToken(name) {
+        const value = String(name);
+        if (!value) throw new DOMException('Token is empty', 'SyntaxError');
+        if (/[\t\r\n\f ]/.test(value))
+            throw new DOMException('Token contains whitespace', 'InvalidCharacterError');
+        return value;
+    }
+
+    class DOMTokenList {
+        constructor(element, attribute) {
             this.element = element;
+            this.attribute = attribute;
         }
 
         get names() {
-            const value = this.element.className;
-            if (this.previous !== value) {
-                this.previous = value;
-                this.list = Object.freeze([...new Set(value.trim().split(/\s+/).filter(Boolean))]);
+            const text = this.value;
+            if (this.previous !== text) {
+                this.previous = text;
+                this.list = Object.freeze(
+                    Array.from(new Set(text.split(/[\t\r\n\f ]+/).filter(Boolean)))
+                );
             }
             return this.list;
         }
@@ -433,16 +445,16 @@
             return this.names.length;
         }
 
-        contains(s) {
-            return this.names.includes(s);
+        contains(token) {
+            return this.names.includes(String(token));
         }
 
         get value() {
-            return this.element.className;
+            return this.element.getAttribute(this.attribute) || '';
         }
 
-        set value(v) {
-            this.element.className = v;
+        set value(text) {
+            this.element.setAttribute(this.attribute, text);
         }
 
         toString() {
@@ -458,31 +470,63 @@
         }
 
         add(...names) {
-            this.element.className = [...new Set([...this.names, ...names])].join(' ');
+            const set = new Set(this.names);
+            for (const name of names) set.add(validToken(name));
+            this.value = Array.from(set).join(' ');
         }
 
         remove(...names) {
-            this.element.className = this.names.filter(n => !names.includes(n)).join(' ');
+            const drop = names.map(validToken);
+            if (this.element.hasAttribute(this.attribute))
+                this.value = this.names.filter(n => !drop.includes(n)).join(' ');
         }
 
-        toggle(s, force) {
-            const active = force === undefined ? !this.contains(s) : !!force;
-            if (active) this.add(s);
-            else this.remove(s);
+        toggle(name, force) {
+            const s = validToken(name);
+            const present = this.contains(s);
+            const active = force === undefined ? !present : !!force;
+            if (active !== present) {
+                if (active) this.add(s);
+                else this.remove(s);
+            }
             return active;
         }
 
-        replace(a, b) {
+        replace(before, after) {
+            const a = validToken(before),
+                b = validToken(after);
             if (!this.contains(a)) return false;
-            this.remove(a);
-            this.add(b);
+            this.value = Array.from(new Set(this.names.map(name => (name === a ? b : name)))).join(' ');
             return true;
         }
 
+        supports(value) {
+            if (this.attribute !== 'rel') throw new TypeError('This attribute has no defined tokens');
+            const token = String(value).toLowerCase();
+            return this.element.localName === 'link'
+                ? token === 'stylesheet'
+                : ['noopener', 'noreferrer'].includes(token);
+        }
+
+        entries() {
+            return this.names.entries();
+        }
+
+        keys() {
+            return this.names.keys();
+        }
+
+        values() {
+            return this.names.values();
+        }
+
         [Symbol.iterator]() {
-            return this.names[Symbol.iterator]();
+            return this.values();
         }
     }
+
+    define('DOMTokenList', DOMTokenList);
+
     const resolvedLinks = new WeakMap();
     class Element extends Node {
         constructor(name) {
@@ -501,7 +545,7 @@
         }
 
         get classList() {
-            return this._classes || (this._classes = new Tokens(this));
+            return this._classes || (this._classes = new DOMTokenList(this, 'class'));
         }
 
         get dataset() {
@@ -809,6 +853,16 @@
                 default:
                     throw new TypeError('Unsupported event interface');
             }
+        }
+
+        get cookie() {
+            return '';
+        }
+
+        set cookie(value) {}
+
+        get referrer() {
+            return '';
         }
 
         get domain() {

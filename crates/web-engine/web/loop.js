@@ -156,6 +156,7 @@
             Object.freeze({
                 userAgent: 'Lumen/0.1',
                 language: 'en-US',
+                languages: Object.freeze(['en-US', 'en']),
                 onLine: !page.local,
                 cookieEnabled: false,
             })

@@ -135,6 +135,18 @@
 
     class HTMLButtonElement extends Element {}
     class HTMLAnchorElement extends Element {}
+    class HTMLAreaElement extends Element {}
+
+    for (const element of [HTMLAnchorElement, HTMLAreaElement, HTMLLinkElement]) {
+        Object.defineProperty(element.prototype, 'relList', {
+            get() {
+                return (this._relTokens ??= new DOMTokenList(this, 'rel'));
+            },
+            set(value) {
+                this.rel = String(value);
+            },
+        });
+    }
     class DocumentFragment extends Node {
         constructor() {
             super(11, '#document-fragment');
@@ -191,6 +203,7 @@
         canvas: HTMLCanvasElement,
         svg: SVGSVGElement,
         a: HTMLAnchorElement,
+        area: HTMLAreaElement,
         template: HTMLTemplateElement,
     });
 

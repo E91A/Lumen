@@ -543,6 +543,26 @@ class DocumentPolicy(unittest.TestCase):
         </script>
         """)
 
+    def test_token_lists_and_cookie_disabled_documents(self):
+        self.check_script("""
+        <title>Waiting</title><article class="first a last">Contents</article>
+        <script>
+        const link=document.createElement('link'), item=document.querySelector('article');
+        link.relList.add('stylesheet','alternate');
+        const rel=link.relList;
+        link.rel='next';
+        document.cookie='test=one';
+        item.classList.replace('a','b');
+        let refused=0;
+        try{item.classList.supports('x')}catch(e){if(e instanceof TypeError)refused++}
+        try{item.classList.add('x','invalid token')}catch(e){if(e.name==='InvalidCharacterError')refused++}
+        if(rel.contains('next') && rel.supports('STYLESHEET') && !rel.supports('modulepreload') &&
+           item.classList instanceof DOMTokenList && item.className==='first b last' && refused===2 &&
+           !navigator.cookieEnabled && document.cookie===''&&document.referrer===''&&
+           navigator.languages[0]===navigator.language)document.title='Passed';
+        </script>
+        """)
+
     def test_dom_classes_and_legacy_events(self):
         self.check_script("""
         <title>Waiting</title><div><label for=q>Keyword</label><input id=q></div>
