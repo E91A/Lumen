@@ -58,6 +58,8 @@ SCRIPTS = (
     "url",
     "requests",
     "blob",
+    "headers",
+    "request",
     "response",
     "history",
     "storage",

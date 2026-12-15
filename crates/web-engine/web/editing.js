@@ -96,7 +96,10 @@
                     return;
                 if (
                     !interactive.has(n.localName) &&
-                    !(n.localName === 'a' && n.hasAttribute('href')) &&
+                    !(
+                        n.localName === 'a' &&
+                        (n.hasAttribute('href') || (page.scripts && listens(n)))
+                    ) &&
                     !n.hasAttribute('tabindex')
                 )
                     return;

@@ -15,13 +15,20 @@
             let value = body;
             if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) value = new Blob([value]);
             if (!blobData.has(value)) value = String(value ?? '');
-            responseBodies.set(this, { value, used: false });
+            const headers = new Headers(init?.headers);
+            const type = blobData.get(value)?.type ?? 'text/plain;charset=UTF-8';
+            if (type && body != null && !headers.has('content-type')) headers.set('content-type', type);
+            responseBodies.set(this, { value, headers, used: false });
             const status = Number(init?.status ?? 200);
             if (!Number.isInteger(status) || status < 200 || status > 599)
                 throw new RangeError('Invalid response status');
             this.status = status;
             this.statusText = String(init?.statusText ?? '');
             this.url = '';
+        }
+
+        get headers() {
+            return responseBodies.get(this).headers;
         }
 
         get ok() {
@@ -36,6 +43,7 @@
             if (this.bodyUsed) throw new TypeError('Body consumed');
             const copy = new Response(responseBodies.get(this).value, this);
             copy.url = this.url;
+            headerLists.get(copy.headers).locked = headerLists.get(this.headers).locked;
             return copy;
         }
 
@@ -126,25 +134,25 @@
     };
 
     define('Response', Response);
-    define('fetch', async (url, options = {}) => {
-        if (
-            String(options.method || 'GET').toUpperCase() !== 'GET' ||
-            options.body != null ||
-            options.credentials === 'include' ||
-            options.headers != null
-        )
-            throw new TypeError('Only uncredentialed GET is supported');
-        const address = String(url).trim();
-        if (/^blob:/i.test(address)) {
-            const record = objectURLs.get(address);
-            if (!record || page.protected || !page.scripts || options.integrity)
+    define('fetch', async function fetch(input, options) {
+        if (!arguments.length) throw new TypeError('Missing request URL');
+        const request = requestRecords.get(new Request(input, options));
+        const { url, integrity, signal, headers } = request;
+        if (headerLists.get(headers).fields.size)
+            throw new TypeError('Custom request headers are not supported');
+        signal.throwIfAborted();
+        let body;
+        if (url.startsWith('blob:')) {
+            const record = objectURLs.get(url);
+            if (!record || page.protected || !page.scripts || integrity)
                 throw new TypeError('Unknown object URL');
-            const response = new Response(new Blob([record.bytes], { type: record.type }));
-            response.url = address;
-            return response;
+            body = new Blob([record.bytes], { type: record.type });
+        } else {
+            body = await resource('FETCH', url, undefined, integrity, signal);
+            signal.throwIfAborted();
         }
-        const body = await resource('FETCH', address, undefined, options.integrity ?? '');
         const response = new Response(body);
-        response.url = resolve(address);
+        headerLists.get(response.headers).locked = true;
+        response.url = url.split('#')[0];
         return response;
     });

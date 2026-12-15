@@ -35,7 +35,13 @@
         return data;
     }
 
-    function resource(kind, input, element, integrity = element?.getAttribute('integrity') || '') {
+    function resource(
+        kind,
+        input,
+        element,
+        integrity = element?.getAttribute('integrity') || '',
+        signal
+    ) {
         return new Promise((accept, reject) => {
             if (typeof integrity !== 'string' || integrity.length > 4096 || invalidAssets.has(element))
                 throw new TypeError('Invalid integrity metadata');
@@ -65,14 +71,38 @@
                 (kind !== 'CSS' && !(kind === 'IMAGE' && page.images) && !page.scripts)
             )
                 throw new TypeError('This request is not allowed');
-            enqueueResource({
+            const entry = {
                 kind: external ? 'X' + kind : kind,
                 url: url.href.split('#')[0],
                 priority: kind === 'IMAGE' ? 2 : kind === 'FETCH' ? 1 : 0,
                 integrity,
                 accept,
                 reject,
-            });
+            };
+            if (signal) {
+                signal.throwIfAborted();
+                const cancel = () => {
+                    const index = pendingResources.indexOf(entry);
+                    if (index !== -1) pendingResources.splice(index, 1);
+                    entry.cancelled = true;
+                    reject(signal.reason);
+                };
+                signal.addEventListener('abort', cancel, { once: true });
+                const release = () => signal.removeEventListener('abort', cancel);
+                entry.accept = value => {
+                    release();
+                    accept(value);
+                };
+                entry.reject = reason => {
+                    release();
+                    reject(reason);
+                };
+                try {
+                    enqueueResource(entry);
+                } catch (error) {
+                    entry.reject(error);
+                }
+            } else enqueueResource(entry);
         });
     }
 
@@ -80,7 +110,7 @@
         if (!activeResource || activeResource.id !== ticket) return;
         const current = activeResource;
         activeResource = null;
-        if (ok) {
+        if (ok && !current.cancelled) {
             try {
                 current.accept(
                     type === null
@@ -90,7 +120,7 @@
             } catch (reason) {
                 current.reject(reason);
             }
-        } else current.reject(new TypeError('Request failed'));
+        } else if (!current.cancelled) current.reject(new TypeError('Request failed'));
         pump();
         if (page.parsed && !activeResource) paintDeadline = 0;
     }

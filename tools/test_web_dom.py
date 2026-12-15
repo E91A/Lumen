@@ -60,7 +60,8 @@ async function test(page) {
     const before = (frame?.nodes||[]).flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
     for (const key of page.keys||[]) {
         if (typeof key==='object' && key.click) {
-            const node=frame.nodes.find(b=>b.node&&b.runs?.some(r=>r.text===key.click));
+            const node=frame.nodes.flatMap(b=>b.runs||[]).find(r=>r.node&&r.text===key.click)
+                ??frame.nodes.find(b=>b.node&&b.runs?.some(r=>r.text===key.click));
             if(!node)throw new Error('Missing click target '+key.click);
             handler('CLICK\t'+node.node);
         } else handler('KEY\t0\n'+key);
@@ -190,6 +191,104 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(result["requests"], [])
         self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
         self.assertEqual(result["title"], "Passed", result)
+
+    def test_keyboard_activates_click_links_with_no_navigation_target(self):
+        html = """
+        <title>Waiting</title><ul>
+        <li><a>Label</a></li><li><a tabindex="-1">Skipped</a></li>
+        <li><a data-id="chapter">Read</a></li></ul><article>Draft</article>
+        <script>
+        for(const a of document.querySelectorAll('ul a[tabindex],ul a[data-id]')){
+            a.onclick=async event=>{
+                event.preventDefault();
+                const path=event.target.dataset.id;
+                const response=await fetch(new Request(path+'.txt'));
+                document.querySelector('article').innerText=await response.text();
+            };
+        }
+        </script>"""
+        case = dict(mode="ACTIVE", mask=320, nonce="", html=html, stub="Finished")
+        click, keyboard = evaluate(
+            [dict(case, keys=[{"click": "Read"}]), dict(case, keys=["Tab", "Enter"])]
+        )
+        for page in [click, keyboard]:
+            self.assertEqual(page["requests"], ["FETCH https://example.org/chapter.txt"], page)
+            self.assertIn("Finished", page["text"])
+
+    def test_request_clone_and_text_response(self):
+        html = """
+        <title>Waiting</title><article>Draft</article><script>
+        (async()=>{
+            const original=new Request('./sub/../first.txt#x',{credentials:'omit'});
+            const copy=original.clone();
+            if(copy.method!=='GET'||copy.credentials!=='omit'||copy.url!=='https://example.org/first.txt#x')return;
+            original.headers.set('X-local','old');
+            if(copy.headers.has('x-local'))return;
+            const response=await fetch(copy);
+            if(!response.ok||response.url!=='https://example.org/first.txt')return;
+            const duplicate=response.clone();
+            try{duplicate.headers.set('a','b');return}catch{}
+            if(!duplicate.headers.get('Content-Type').startsWith('text/plain'))return;
+            document.querySelector('article').innerText=await duplicate.text();
+            if(await response.text()==='Ready')document.title='Passed';
+        })();
+        </script>"""
+        result = evaluate([dict(mode="ACTIVE", mask=320, nonce="", html=html, stub="Ready")])[0]
+        self.assertEqual(result["title"], "Passed", result)
+        self.assertIn("Ready", result["text"])
+        self.assertEqual(result["requests"], ["FETCH https://example.org/first.txt"])
+
+    def test_request_restrictions_and_cancellation(self):
+        html = """
+        <title>Waiting</title><p>Checks</p><script>
+        (async()=>{
+            let failures=0;
+            const target=new Request('/protected');
+            for(const init of [{method:'POST'},{credentials:'include'},{body:'x'},{headers:{'X-test':'x'}},{signal:AbortSignal.abort()}]){
+                try{await fetch(target,init)}catch{failures++}
+            }
+            try{await fetch(new Request('https://different.example.org/missing'))}catch{failures++}
+            const first=new AbortController(),second=new AbortController();
+            const r1=fetch('one',{signal:first.signal}).catch(error=>error);
+            const r2=fetch(new Request('two',{signal:second.signal})).catch(error=>error);
+            const r3=fetch('three');
+            first.abort('one');
+            second.abort('two');
+            if(failures===6&&(await r1)==='one'&&(await r2)==='two'&&await (await r3).text()==='done')document.title='Passed';
+        })();
+        </script>"""
+        page = evaluate(
+            [
+                dict(
+                    mode="ACTIVE",
+                    mask=320,
+                    nonce="",
+                    html=html,
+                    serve={"FETCH https://example.org/three": "done"},
+                )
+            ]
+        )[0]
+        self.assertEqual(page["title"], "Passed", page)
+        self.assertEqual(
+            page["requests"], ["FETCH https://example.org/one", "FETCH https://example.org/three"]
+        )
+
+    def test_script_headers_validate_and_preserve_local_entries(self):
+        self.check_script(
+            r"""
+        <title>Waiting</title><p>Headers</p><script>
+        const headers=new Headers([['x-A','  one'],['X-a','two '],['A','three']]);
+        let count=0;
+        for(const [key,value] of [['a','ok\nno'],[':x','x'],['k','x'.repeat(8193)],['bad key','x']]){
+            try{headers.set(key,value)}catch{count++}
+        }
+        const keys=Array.from(headers.keys()).join(',');
+        const response=new Response('body',{headers});
+        headers.delete('X-A');
+        if(count===4&&keys==='a,x-a'&&response.headers.get('X-A')==='one, two'&&!headers.has('x-a'))document.title='Passed';
+        </script>""",
+            mask=64,
+        )
 
     def test_image_fetch_returns_original_bytes_and_revokes_document_urls(self):
         html = """
