@@ -155,11 +155,11 @@
             Math.round(clamp(b, 0, 255))) >>>
         0;
 
+    const parsedColors = new Map();
+
     function color(value, fallback = 0, current = null, depth = 0) {
         if (!value || typeof value !== 'string' || value.length > 2048) return fallback;
-        const s = String(value || '')
-            .trim()
-            .toLowerCase();
+        const s = value.trim().toLowerCase();
         if (s === 'transparent') return 0;
         if (Object.hasOwn(named, s)) return (named[s] | 0xff000000) >>> 0;
         if (/^#[0-9a-f]{3,8}$/.test(s)) {
@@ -169,12 +169,22 @@
             if (code.length === 8) return parseInt(code.slice(-2) + code.slice(0, 6), 16);
         }
         if (s === 'currentcolor') return current ?? fallback;
+        if (!s.endsWith(')')) return fallback;
+        const cacheable = depth === 0 && s.length <= 192 && !s.includes('currentcolor');
+        if (cacheable) {
+            const cached = parsedColors.get(s);
+            if (cached !== undefined) return cached;
+        }
         const match = /^(rgba?|hsla?|hwb|oklab|oklch|color|color-mix)\(([\s\S]+)\)$/.exec(s);
         if (!match) return fallback;
         let [, space, body] = match;
         if (space === 'rgba' || space === 'hsla') space = space.slice(0, 3);
-        if (space === 'color-mix') return mixColors(body.trim(), current, depth) ?? fallback;
-        return functionalColor(space, body.trim()) ?? fallback;
+        const result =
+            space === 'color-mix'
+                ? mixColors(body.trim(), current, depth)
+                : functionalColor(space, body.trim());
+        if (cacheable && result != null && parsedColors.size < 128) parsedColors.set(s, result);
+        return result ?? fallback;
     }
 
     function component(value, base = 1) {

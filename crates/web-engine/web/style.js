@@ -440,6 +440,7 @@
             if (table.has(key)) return table.get(key);
         }
         let imageBase, maskBase;
+        let inheritsInk = true;
         const raw = Object.create(null),
             scores = Object.create(null);
         let vars = parent?.vars ?? null;
@@ -482,6 +483,7 @@
                 const v = value.replace(/\s*!important\s*$/i, '');
                 for (const [name, val] of expand(key, resolveVars(v, vars), raw.direction === 'rtl')) {
                     if (val == null || (scores[name] ?? -3) > score) continue;
+                    if (name === 'color') inheritsInk = val === 'inherit' || val === 'unset';
                     if (name === 'background-image') imageBase = declarations.base;
                     if (name === 'mask-image') maskBase = declarations.base;
                     raw[name] = val === 'inherit' ? base[name] : val;
@@ -542,7 +544,7 @@
             )
         );
         const inheritedInk = parent?.ink ?? 0xff20242a;
-        const ink = color(raw.color, inheritedInk, inheritedInk);
+        const ink = inheritsInk ? inheritedInk : color(raw.color, inheritedInk, inheritedInk);
         const background = color(raw['background-color'], 0, ink);
         const fontIndex = fontId(raw, font);
         const result = { raw, vars, font, line, ink, background, fontIndex, imageBase, maskBase };

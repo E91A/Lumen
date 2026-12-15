@@ -1301,6 +1301,30 @@ document.querySelector('main').appendChild(icon);
             ],
         )
 
+    def test_inheritance_uses_computed_color_and_preserves_explicit_mixes(self):
+        html = """
+        <style>
+        body {color:blue}
+        .tint {color:color-mix(in srgb,currentColor,red)}
+        div {background:color-mix(in srgb,currentColor 50%,transparent)}
+        </style>
+        <section class=tint>
+          <div>a</div><div style="color:inherit">b</div>
+          <div class=tint>c</div>
+        </section>
+        <div>d</div>
+        """
+        page = evaluate([dict(mode="READ", mask=3, nonce="", html=html)])[0]
+        self.assertEqual(
+            page["paints"],
+            [
+                [0xFF800080, 0x80800080],
+                [0xFF800080, 0x80800080],
+                [0xFFC00040, 0x80C00040],
+                [0xFF0000FF, 0x800000FF],
+            ],
+        )
+
     def test_gradient_layers_resolve_current_color_direction_and_relative_units(self):
         html = """
         <style>
