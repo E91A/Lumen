@@ -46,7 +46,7 @@
         return pending;
     }
 
-    async function runModule(el, index) {
+    async function runModule(el, index, integrity) {
         const external = el.hasAttribute('src');
         const url = external ? moduleURL(el.src, page.location.href, false) : page.location.href;
         const root = external ? url : 'lumen:module-' + index;
@@ -71,7 +71,8 @@
             }
         }
 
-        await collect(root, url, external ? await getModule(url) : el.textContent, 0);
+        const source = external ? checkedSource(await getModule(url), integrity) : el.textContent;
+        await collect(root, url, source, 0);
         await port.module(root, url, sources, links);
         for (const name of Object.keys(sources)) moduleRan.add(name);
     }
@@ -101,14 +102,15 @@
         if (handledScripts.has(el)) return;
         handledScripts.add(el);
         const type = el.type.trim().toLowerCase();
-        if (!permittedScript(el) || el.hasAttribute('integrity') || scriptCount >= LIMIT.scripts)
-            return;
+        if (!permittedScript(el) || invalidAssets.has(el) || scriptCount >= LIMIT.scripts) return;
+        const integrity = el.getAttribute('integrity') || '';
+        if (integrity && (!el.hasAttribute('src') || integrity.length > 4096)) return;
         if (type === 'importmap') {
             registerImports(el);
             return;
         }
         if (type === 'module') {
-            scripts.push({ el, module: true, defer: true, index: scriptCount++ });
+            scripts.push({ el, module: true, integrity, defer: true, index: scriptCount++ });
             return;
         }
         if (
@@ -151,7 +153,7 @@
             const el = script.el;
             let large = false;
             try {
-                if (script.module) await runModule(el, script.index);
+                if (script.module) await runModule(el, script.index, script.integrity);
                 else {
                     const text =
                         typeof script.source === 'string' ? script.source : await script.source;

@@ -3,6 +3,7 @@
 extern crate alloc;
 
 pub mod channel;
+mod integrity;
 mod layout;
 #[cfg(not(test))]
 mod math;
@@ -122,6 +123,44 @@ unsafe extern "C" fn web_css(
 }
 
 #[cfg(not(test))]
+fn stylesheet_body(bytes: &[u8]) -> Option<&[u8]> {
+    let end = bytes.iter().take(17).position(|&b| b == b'\n')?;
+    let id = bytes[..end].strip_prefix(b"SHEET\t")?;
+    if id.is_empty() || !id.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Some(&bytes[end + 1..])
+}
+
+#[cfg(not(test))]
+#[no_mangle]
+unsafe extern "C" fn web_integrity(
+    input: *const u8,
+    size: usize,
+    metadata: *const u8,
+    len: usize,
+    packed: i32,
+) -> i32 {
+    if input.is_null() || metadata.is_null() || len > 4096 || size > 4 * 1024 * 1024 {
+        return 0;
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(input, size) };
+    let meta = unsafe { core::slice::from_raw_parts(metadata, len) };
+    let Ok(meta) = core::str::from_utf8(meta) else {
+        return 0;
+    };
+    let data = if packed != 0 {
+        let Some(body) = stylesheet_body(bytes) else {
+            return 0;
+        };
+        body
+    } else {
+        bytes
+    };
+    i32::from(integrity::verify(data, packed != 0, meta))
+}
+
+#[cfg(not(test))]
 #[no_mangle]
 unsafe extern "C" fn web_packed_css(
     input: *const u8,
@@ -133,17 +172,9 @@ unsafe extern "C" fn web_packed_css(
 ) -> usize {
     let bytes = unsafe { core::slice::from_raw_parts(input, len) };
     let keys = unsafe { core::slice::from_raw_parts(names, name_len) };
-    let Some((header, body)) = bytes
-        .iter()
-        .take(17)
-        .position(|&b| b == b'\n')
-        .map(|at| bytes.split_at(at + 1))
-    else {
+    let Some(body) = stylesheet_body(bytes) else {
         return usize::MAX;
     };
-    if !header.starts_with(b"SHEET\t") {
-        return usize::MAX;
-    }
     let Some(result) = core::str::from_utf8(keys)
         .ok()
         .and_then(|keys| packed::filter(body, keys))

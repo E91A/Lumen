@@ -274,6 +274,7 @@
                 for (const [k, v] of Object.entries(this._attributes)) copy.setAttribute(k, v);
             if (nonceValues.has(this)) nonceValues.set(copy, nonceValues.get(this));
             if (invalidNonces.has(this)) invalidNonces.add(copy);
+            if (invalidAssets.has(this)) invalidAssets.add(copy);
             if (deep) for (const n of this.childNodes) copy.appendChild(n.cloneNode(true));
             return copy;
         }

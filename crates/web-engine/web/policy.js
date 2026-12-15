@@ -11,6 +11,7 @@
     };
     let allowed = 0,
         nonce = '';
+    const invalidAssets = new WeakSet();
     const invalidNonces = new WeakSet(),
         nonceValues = new WeakMap();
 

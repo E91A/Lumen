@@ -88,12 +88,14 @@
                     ? 163900
                     : 8192;
             if (key.length > 96 || value.length > limit || el._attributes[key] !== undefined) {
+                if (key === 'integrity') invalidAssets.add(el);
                 invalid = true;
                 continue;
             }
             if (key === 'style' && page.inlineStyle) el.setAttribute(key, value);
             else el._attributes[key] = value;
         }
+        if (count > 64) invalidAssets.add(el);
         readNonce(el, invalid || count > 64 || raw.includes('<'));
     }
 

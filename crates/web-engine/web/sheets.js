@@ -134,7 +134,7 @@
         if (
             el.localName !== 'link' ||
             !el.rel.toLowerCase().split(/\s+/).includes('stylesheet') ||
-            el.hasAttribute('integrity') ||
+            invalidAssets.has(el) ||
             el.disabled
         )
             return null;
@@ -156,9 +156,12 @@
             return;
         }
         const old = sheets.get(el);
-        if (old?._url === next.url) return;
+        const integrity = el.getAttribute('integrity') || '';
+        if (old?._url === next.url && old._integrity === integrity) return;
+        packedSheets.delete(el);
         const sheet = installSheet(el, '', next.base);
         sheet._url = next.url;
+        sheet._integrity = integrity;
         resource('CSS', next.url, el).then(
             source => {
                 if (sheets.get(el) !== sheet || !el.isConnected) return;

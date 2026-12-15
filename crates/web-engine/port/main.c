@@ -46,6 +46,7 @@ extern size_t web_css(const char *text, size_t length, const char *names, size_t
                       char *out);
 extern size_t web_packed_css(const uint8_t *data, size_t length, const char *names,
                              size_t name_length, char *out, size_t capacity);
+extern int web_integrity(const uint8_t *, size_t, const char *, size_t, int);
 extern size_t web_packed_script(const uint8_t *input, size_t length, uint8_t *out, size_t capacity);
 extern int web_bounds(const void *state, uint32_t element, int32_t *rect);
 extern int web_render(void *state, const char *text, size_t length, int batch);
@@ -121,6 +122,28 @@ static JSValue page_filter_css(JSContext *ctx, JSValueConst self, int argc, JSVa
     JS_FreeCString(ctx, names);
     JS_FreeCString(ctx, text);
     return result;
+}
+
+static JSValue page_integrity(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    if (argc != 2 || !JS_IsString(argv[1]) || !(JS_IsString(argv[0]) || JS_IsArrayBuffer(argv[0])))
+        return JS_FALSE;
+    size_t meta_len = 0, len = 0;
+    const char *meta = JS_ToCStringLen(ctx, &meta_len, argv[1]);
+    if (!meta)
+        return JS_EXCEPTION;
+    int packed = JS_IsArrayBuffer(argv[0]);
+    const uint8_t *payload = packed ? JS_GetArrayBuffer(ctx, &len, argv[0])
+                                    : (const uint8_t *)JS_ToCStringLen(ctx, &len, argv[0]);
+    if (!payload) {
+        JS_FreeCString(ctx, meta);
+        return JS_EXCEPTION;
+    }
+    int matched = web_integrity(payload, len, meta, meta_len, packed);
+    if (!packed)
+        JS_FreeCString(ctx, (const char *)payload);
+    JS_FreeCString(ctx, meta);
+    return JS_NewBool(ctx, matched);
 }
 
 static JSValue page_unpack_css(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
@@ -323,6 +346,7 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     bind(ctx, port, "bounds", page_bounds, 1);
     bind(ctx, port, "image", page_image, 3);
     bind(ctx, port, "filterStyles", page_filter_css, 2);
+    bind(ctx, port, "integrity", page_integrity, 2);
     bind(ctx, port, "unpackStyles", page_unpack_css, 2);
     bind(ctx, port, "execute", page_execute, 1);
     bind(ctx, port, "dependencies", page_dependencies, 1);

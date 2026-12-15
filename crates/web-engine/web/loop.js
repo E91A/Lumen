@@ -144,6 +144,7 @@
                     rules.push({
                         el: e,
                         base: link.base,
+                        integrity: e.getAttribute('integrity') || '',
                         url: link.url,
                         text: resource('CSS', link.url, e).catch(() => ''),
                         media: e.media,
@@ -176,7 +177,11 @@
         for (const rule of rules) {
             const source = typeof rule.text === 'string' ? rule.text : await rule.text;
             const text = sheetText(rule.el, source) ?? '';
-            if (page.scripts) installSheet(rule.el, text, rule.base)._url = rule.url;
+            if (page.scripts) {
+                const sheet = installSheet(rule.el, text, rule.base);
+                sheet._url = rule.url;
+                sheet._integrity = rule.integrity;
+            }
             if (text) {
                 stats.sheets++;
                 addStyle(text, rule.media ? [rule.media] : [], 0, rule.base);

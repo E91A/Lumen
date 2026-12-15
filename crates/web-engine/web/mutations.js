@@ -117,7 +117,7 @@
             if (target.localName === 'script' && name === 'src') connectedScript(target);
             if (
                 ['link', 'style'].includes(target.localName) &&
-                ['href', 'rel', 'media', 'disabled'].includes(name)
+                ['href', 'rel', 'media', 'disabled', 'integrity', 'crossorigin'].includes(name)
             )
                 sheetChanged(target);
         } else {

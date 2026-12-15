@@ -104,11 +104,13 @@ document.getElementById('check').onclick=()=>{
 </script></body></html>"""
 
 MUTATION = r"""<!doctype html><meta charset="UTF-8"><title>Browser API test</title>
-<link rel=stylesheet href="data:text/css;base64,cCB7Y29sb3I6cmVkfQ==">
+<link rel=stylesheet integrity="sha256-1kCiHb3sV/1Fjay7EBC0AesMIAxRi0VzFr9PVMs0Q28=" href="data:text/css;base64,cCB7Y29sb3I6cmVkfQ==">
+<link rel=stylesheet integrity="sha256-1kCiHb3sV/1Fjay7EBC0AesMIAxRi0VzFr9PVMs0Q28=" href="data:text/css,p%20%7Bcolor%3Ablack%7D">
 <style>body{margin:0} #state{height:92px;background:#a92124;padding:1em} </style>
 <div id=state>Initial document</div><p>Color from an embedded stylesheet</p>
 <template id=model><span id=copy>Inert copy</span><script>window.leaked=true</script></template>
-<script src="data:application/x-javascript; charset=utf-8;base64,d2luZG93LmNvZGVkPXRydWU="></script>
+<script integrity="sha384-jIHLmPmoP0n3PD10Qj1U3WX6pTaql8jUtaLMlhMjGAF0FZoJ625TUISpEMfU+1lz" src="data:application/x-javascript; charset=utf-8;base64,d2luZG93LmNvZGVkPXRydWU="></script>
+<script integrity="sha512-mS4UtRXitHL/jrFA6ktgzueyYzYehmMebLLfuz+3wiIQIeVKZnf0Pi/x2zqspoy5iIMjwW1FtFiR1V+03Xr8dA==" src="data:text/javascript,window.bad%3D1"></script>
 <script>
 const statusNode=document.getElementById('state');
 const locals=Array.from({length:336},(_,i)=>'n'+i).join(',');
@@ -204,7 +206,8 @@ const input='東京 café \u{1F499}';
 const decoder=new TextDecoder();
 const bytes=new TextEncoder().encode(input);
 const decoded=decoder.decode(bytes.slice(0,1),{stream:true})+decoder.decode(bytes.slice(1));
-ready=!!window.coded && !window.leaked && window.scriptInsert===1 &&
+ready=!!window.coded && !window.bad && !window.leaked && window.scriptInsert===1 &&
+    getComputedStyle(document.querySelector('p')).color==='red' &&
     old.length===count+3 && old.item(0) instanceof HTMLScriptElement &&
     statusNode.getAttributeNode('data-value').value==='other' &&
     document.currentScript instanceof HTMLScriptElement &&
@@ -399,7 +402,7 @@ def local(g, p):
     pixel(g, "web-dynamic-on", (291, 260), (32, 135, 96))
     pixel(g, "web-dynamic-svg", (967, 233), (55, 92, 191))
     print(
-        "PASS  live DOM order, style mutations, dynamic SVG, source reflection and UTF-8",
+        "PASS  resource integrity, live DOM order, styles, dynamic SVG, source reflection and UTF-8",
         flush=True,
     )
     mark = len(g.log())

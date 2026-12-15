@@ -46,6 +46,17 @@ pub fn script(bytes: &[u8], destination: &mut [u8]) -> Option<usize> {
     Some(written)
 }
 
+pub fn stylesheet_bytes(bytes: &[u8], mut visit: impl FnMut(&[u8])) -> Option<()> {
+    if bytes.len() > 384 * 1024 {
+        return None;
+    }
+    let input = member::member(bytes, LIMIT).ok()?;
+    stream(input, |_, chunk| {
+        visit(chunk);
+        Some(())
+    })
+}
+
 pub fn filter(bytes: &[u8], keys: &str) -> Option<String> {
     if bytes.len() > 384 * 1024 {
         return None;

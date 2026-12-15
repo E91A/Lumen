@@ -188,14 +188,22 @@
         }
     }
 
-    function resource(kind, input, element) {
+    function checkedSource(data, integrity) {
+        if (integrity && !port.integrity(data, integrity))
+            throw new TypeError('The resource failed its integrity check');
+        return data;
+    }
+
+    function resource(kind, input, element, integrity = element?.getAttribute('integrity') || '') {
         return new Promise((accept, reject) => {
+            if (typeof integrity !== 'string' || integrity.length > 4096 || invalidAssets.has(element))
+                throw new TypeError('Invalid integrity metadata');
             const value = String(input).trim();
             if (/^data:/i.test(value)) {
                 if (value.length > LIMIT.inline - inlineBytes)
                     throw new RangeError('Inline resource budget exceeded');
                 inlineBytes += value.length;
-                accept(dataText(value, kind, element));
+                accept(dataText(value, kind, element, integrity));
                 return;
             }
             const url = new URL(value, page.location.href);
@@ -221,6 +229,7 @@
                 kind: external ? 'X' + kind : kind,
                 url: url.href.split('#')[0],
                 id: ++nextResource,
+                integrity,
                 accept,
                 reject,
             });
@@ -232,8 +241,13 @@
         if (!activeResource || activeResource.id !== ticket) return;
         const current = activeResource;
         activeResource = null;
-        if (ok) current.accept(body);
-        else current.reject(new TypeError('Request failed'));
+        if (ok) {
+            try {
+                current.accept(checkedSource(body, current.integrity));
+            } catch (reason) {
+                current.reject(reason);
+            }
+        } else current.reject(new TypeError('Request failed'));
         pump();
     }
 
@@ -266,5 +280,5 @@
             options.headers != null
         )
             throw new TypeError('Only uncredentialed GET is supported');
-        return new Response(await resource('FETCH', url));
+        return new Response(await resource('FETCH', url, undefined, options.integrity ?? ''));
     });

@@ -44,7 +44,7 @@
         /^data:(?:application|text)\/(?:x-)?(?:java|ecma)script(?:\s*;\s*charset\s*=\s*utf-8)?(?:\s*;\s*base64)?\s*,/i;
     const dataCSS = /^data:text\/css(?:\s*;\s*charset\s*=\s*utf-8)?(?:\s*;\s*base64)?\s*,/i;
 
-    function dataText(url, kind, element) {
+    function dataText(url, kind, element, integrity) {
         const permitted =
             kind === 'SCRIPT'
                 ? page.scripts && (page.dataScripts || matchesNonce(element)) && dataScript.test(url)
@@ -53,8 +53,8 @@
         const start = url.indexOf(',');
         const text = decodeURIComponent(url.slice(start + 1).split('#', 1)[0]);
         const value = /;\s*base64\s*$/i.test(url.slice(0, start))
-            ? new TextDecoder('utf-8', { fatal: true }).decode(base64Bytes(text))
+            ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(base64Bytes(text))
             : text;
         if (value.includes('\0') || value.length > 122880) throw new TypeError('Invalid inline text');
-        return value.replace(/^\ufeff/, '');
+        return checkedSource(value, integrity).replace(/^\ufeff/, '');
     }
