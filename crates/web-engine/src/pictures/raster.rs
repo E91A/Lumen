@@ -1,6 +1,6 @@
 use super::{
-    gif, limited_bitmap, webp, Bitmap, Picture, Pictures, MAX_EDGE, MAX_INPUT, MAX_JPEG_PIXELS,
-    MAX_PIXELS, MAX_RASTER_BYTES,
+    gif, limited_bitmap, webp, Bitmap, Picture, Pictures, MAX_EDGE, MAX_IMAGE_FILE,
+    MAX_JPEG_PIXELS, MAX_PIXELS, MAX_RASTER_BYTES,
 };
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 use zune_jpeg::JpegDecoder;
@@ -67,7 +67,7 @@ fn prepare(
 }
 
 fn read(data: &[u8], expand: bool) -> Option<Raster> {
-    if data.is_empty() || data.len() > MAX_INPUT {
+    if data.is_empty() || data.len() > MAX_IMAGE_FILE {
         return None;
     }
     if data.starts_with(b"GIF") {
@@ -139,6 +139,23 @@ fn temporary(_: usize, run: impl FnOnce() -> Option<()>) -> Option<()> {
 use crate::runtime::temporary;
 
 impl Pictures {
+    fn preview_share(&self, count: usize, encoded: usize) -> usize {
+        let share = self.allowance(count);
+        if encoded > super::MAX_INPUT && count > 1 {
+            let reserve = ((count.min(12) - 1) * 16 + 48) * 1024;
+            return self
+                .remaining()
+                .saturating_sub(reserve)
+                .min(MAX_RASTER_BYTES / 2)
+                .max(share.min(16 * 1024));
+        }
+        let reserve = (count.min(12) * 8 + 16) * 1024;
+        self.remaining()
+            .saturating_sub(reserve)
+            .min(MAX_RASTER_BYTES / 2)
+            .max(share)
+    }
+
     pub(super) fn raster(&mut self, data: &[u8], count: usize) -> Option<u32> {
         match read(data, false)? {
             Raster::Ready(bitmap) => {
@@ -151,12 +168,8 @@ impl Pictures {
                 if next > PREVIEW_PIXELS {
                     return None;
                 }
-                let reserve = (count.min(12) * 8 + 16) * 1024;
-                let room = self
-                    .remaining()
-                    .saturating_sub(reserve)
-                    .min(MAX_RASTER_BYTES / 2);
-                let mut picture = Picture::scaled(width, height, room.max(self.allowance(count)))?;
+                let share = self.preview_share(count, data.len());
+                let mut picture = Picture::scaled(width, height, share)?;
                 self.preview_pixels = next;
                 temporary(preview.reserve, || {
                     let Raster::Ready(bitmap) = read(data, true)? else {
@@ -178,6 +191,53 @@ impl Pictures {
 mod tests {
     use super::*;
     use webpkit::{Dimensions, Encoder, Image, Metadata, PixelLayout};
+
+    #[test]
+    fn large_files_in_a_gallery_do_not_starve_later_images() {
+        let mut images = Pictures::default();
+        let first = images.preview_share(12, MAX_IMAGE_FILE);
+        assert!(first >= 128 * 1024);
+        for _ in 0..12 {
+            let room = images.preview_share(12, MAX_IMAGE_FILE);
+            assert!(room >= 16 * 1024);
+            images.used += room;
+        }
+        assert!(images.remaining() >= 48 * 1024);
+    }
+
+    #[test]
+    fn detailed_images_use_the_same_thumbnail_pool() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let mut seed = 127u32;
+        let mut samples = alloc::vec![0u8; 256 * 208 * 4];
+        for p in samples.chunks_exact_mut(4) {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            p.copy_from_slice(&seed.to_le_bytes());
+            p[3] = 255;
+        }
+        let src = Image::from_parts(
+            Dimensions::new(256, 208).unwrap(),
+            PixelLayout::Rgba8,
+            samples,
+            true,
+            Metadata::default(),
+        );
+        let mut data = Encoder::lossless().encode(&src).unwrap();
+        assert!(data.len() > super::super::MAX_INPUT);
+        let mut images = Pictures::default();
+        assert!(images
+            .insert(STANDARD.encode(&data).as_bytes(), 2)
+            .is_none());
+        let code = images.binary(&data, 2).unwrap();
+        assert_eq!(((code >> 11) & 2047, code & 2047), (255, 207));
+        assert!(images.used <= MAX_RASTER_BYTES / 2);
+        let used = images.used;
+        assert_eq!(images.binary(&data, 8), Some(code));
+        assert_eq!(images.used, used);
+        data.resize(MAX_IMAGE_FILE + 1, 0);
+        assert!(images.binary(&data, 2).is_none());
+        assert_eq!(images.used, used);
+    }
 
     #[test]
     fn large_stills_are_scaled_before_retention_with_original_dimensions() {

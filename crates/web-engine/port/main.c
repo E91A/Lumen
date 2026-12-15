@@ -7,6 +7,7 @@
 #include "bootstrap.h"
 
 #define MAX_INPUT (3584u * 1024u + 640u)
+#define MAX_IMAGE_FILE (384u * 1024u)
 #define MAX_SCRIPT (5u * 1024u * 1024u)
 #define MAX_TREE (1024u * 1024u)
 
@@ -340,7 +341,7 @@ static JSValue read_message(JSContext *ctx, uint8_t *message, size_t used, JSVal
         size_t end = 7;
         while (end < used && end < 64 && message[end] != '\n')
             ++end;
-        if (end >= used || end == 64 || used - end - 1 > 120 * 1024)
+        if (end >= used || end == 64 || used - end - 1 > MAX_IMAGE_FILE)
             return JS_ThrowTypeError(ctx, "Invalid image header");
         *payload = JS_NewArrayBufferCopy(ctx, message + end + 1, used - end - 1);
         if (JS_IsException(*payload)) {

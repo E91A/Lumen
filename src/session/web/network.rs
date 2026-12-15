@@ -76,7 +76,7 @@ impl BrowserService {
                     field,
                     "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/svg+xml"
                 )
-                && (1..=120 * 1024).contains(&delivery.payload.len())
+                && (1..=lumen_page_wire::MAX_IMAGE_FILE).contains(&delivery.payload.len())
             {
                 let (until, age) = delivery
                     .image

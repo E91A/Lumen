@@ -1,4 +1,4 @@
-use super::{Bitmap, MAX_EDGE, MAX_INPUT};
+use super::{Bitmap, MAX_EDGE, MAX_IMAGE_FILE};
 use webpkit::{DecodeOptions, PixelLayout};
 
 fn number(data: &[u8]) -> Option<usize> {
@@ -7,7 +7,7 @@ fn number(data: &[u8]) -> Option<usize> {
 
 pub(super) fn inspect(data: &[u8]) -> Option<((usize, usize), bool)> {
     let mut lossy = false;
-    if data.len() > MAX_INPUT
+    if data.len() > MAX_IMAGE_FILE
         || data.get(..4)? != b"RIFF"
         || data.get(8..12)? != b"WEBP"
         || number(data.get(4..)?)? != data.len() - 8

@@ -5,7 +5,7 @@ mod webp;
 
 use alloc::vec::Vec;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use lumen_page_wire::{Bounds, Builder, MAX_RASTER_BYTES};
+use lumen_page_wire::{Bounds, Builder, MAX_IMAGE_FILE, MAX_RASTER_BYTES};
 use sha2::{Digest, Sha256};
 use zune_core::colorspace::ColorSpace;
 
@@ -141,18 +141,26 @@ impl Bitmap {
 }
 
 impl Picture {
-    fn scaled(w: usize, h: usize, budget: usize) -> Option<Self> {
+    fn dimensions(w: usize, h: usize, budget: usize) -> Option<[usize; 2]> {
+        if w == 0 || h == 0 {
+            return None;
+        }
         let limit = (budget / 4).min(MAX_RASTER_BYTES / 8);
         let pixels = w * h;
-        if limit < pixels.min(1024) {
+        if pixels <= limit {
+            return Some([w, h]);
+        }
+        if limit < 1024 {
             return None;
         }
         let scale = libm::sqrtf(limit as f32 / pixels as f32).min(1.0);
         let width = (w as f32 * scale).max(1.0) as usize;
         let height = (h as f32 * scale).max(1.0) as usize;
-        if width * height > limit {
-            return None;
-        }
+        (width * height <= limit).then_some([width, height])
+    }
+
+    fn scaled(w: usize, h: usize, budget: usize) -> Option<Self> {
+        let [width, height] = Self::dimensions(w, h, budget)?;
         let mut rgba = Vec::new();
         rgba.try_reserve_exact(width * height * 4).ok()?;
         rgba.resize(width * height * 4, 0);
@@ -193,11 +201,14 @@ impl Pictures {
             return None;
         }
         let data = STANDARD.decode(encoded).ok()?;
+        if data.len() > MAX_INPUT {
+            return None;
+        }
         self.raw(&data, count)
     }
 
     pub fn binary(&mut self, data: &[u8], count: usize) -> Option<u32> {
-        if data.is_empty() || data.len() > MAX_INPUT {
+        if data.is_empty() || data.len() > MAX_IMAGE_FILE {
             return None;
         }
         let key: [u8; 32] = Sha256::digest(data).into();
@@ -213,7 +224,8 @@ impl Pictures {
     }
 
     fn raw(&mut self, data: &[u8], count: usize) -> Option<u32> {
-        if self.decoded.len() >= MAX_ENTRIES || data.len() > MAX_INPUT || self.remaining() == 0 {
+        if self.decoded.len() >= MAX_ENTRIES || data.len() > MAX_IMAGE_FILE || self.remaining() == 0
+        {
             return None;
         }
         if data.starts_with(b"\x89PNG")
@@ -334,8 +346,14 @@ impl Pictures {
         let (x0, x1) = cut(x - image.x, w, image.w, p.width);
         let (y0, y1) = cut(y - image.y, h, image.h, p.height);
         let source_size = [x1 - x0, y1 - y0];
-        let width = source_size[0].min(w as usize);
-        let height = source_size[1].min(h as usize);
+        let Some([width, height]) = Picture::dimensions(
+            source_size[0].min(w as usize),
+            source_size[1].min(h as usize),
+            out.raster_remaining(),
+        ) else {
+            out.mark_partial();
+            return Some(false);
+        };
         if !out.raster_fits(area, width * height * 4) {
             out.mark_partial();
             return Some(false);
@@ -369,6 +387,39 @@ impl Pictures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_image_can_use_the_remaining_frame_space() {
+        let mut images = Pictures::default();
+        let size = (256, 192);
+        let mut source = buffer(size, 256 * 192 * 4, ColorSpace::RGBA).unwrap();
+        source.samples.fill(88);
+        images.retain(source, size, 1).unwrap();
+        let mut out = Builder::new(884, 900, 0, false, "").unwrap();
+        let area = Bounds {
+            x: 0,
+            y: 0,
+            w: 640,
+            h: 480,
+        };
+        out.raster_mut(area, 320, 216).unwrap();
+        assert_eq!(images.crop(1, area, area, 0, None, &mut out), Some(true));
+        let frame = out.frame().unwrap();
+        assert!(!frame.partial);
+        let Some(lumen_page_wire::Item::Raster {
+            area: drawn,
+            width,
+            height,
+            rgba,
+        }) = frame.items().last()
+        else {
+            panic!("missing image")
+        };
+        assert_eq!(drawn, area);
+        assert!(width < 256 && height < 192 && width > 160 && height > 120);
+        assert!(rgba.iter().all(|v| *v == 88));
+        assert!(images.used <= MAX_RASTER_BYTES);
+    }
 
     #[test]
     fn invert_interpolates_rgb_without_changing_alpha() {

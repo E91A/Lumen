@@ -56,7 +56,14 @@ impl Kind {
                     Media::Jpeg | Media::Png | Media::Webp | Media::Gif | Media::Svg
                 ) =>
             {
-                if data.len() > 120 * 1024 {
+                let limit = if self == Self::Picture
+                    && matches!(mime, Media::Png | Media::Jpeg | Media::Webp)
+                {
+                    crate::http::BODY_LIMIT
+                } else {
+                    120 * 1024
+                };
+                if data.len() > limit {
                     return Err(failure);
                 }
                 let media = match mime {
@@ -213,6 +220,35 @@ mod tests {
             .unwrap();
         assert!(text.starts_with("PAGE\t"));
         assert!(payload.is_empty());
+    }
+
+    #[test]
+    fn larger_files_are_only_for_direct_still_images() {
+        let url = Url::parse(BASE).unwrap();
+        let mut payload = Vec::new();
+        for (mime, prefix, direct) in [
+            (Media::Jpeg, b"\xff\xd8\xff".as_slice(), true),
+            (Media::Png, b"\x89PNG\r\n\x1a\n", true),
+            (Media::Webp, b"RIFF\0\0\0\0WEBP", true),
+            (Media::Gif, b"GIF89a", false),
+            (Media::Svg, b"<svg/>", false),
+        ] {
+            for kind in [Kind::Picture, Kind::Fetch] {
+                let limit = if kind == Kind::Picture && direct {
+                    crate::http::BODY_LIMIT
+                } else {
+                    120 * 1024
+                };
+                for extra in [0, 1] {
+                    let mut data = vec![b' '; limit + extra];
+                    data[..prefix.len()].copy_from_slice(prefix);
+                    let result = kind.render(&url, data, mime, &mut payload);
+                    assert_eq!(result.is_ok(), extra == 0);
+                    assert_eq!(payload.len(), if extra == 0 { limit } else { 0 });
+                    payload.clear();
+                }
+            }
+        }
     }
 
     #[test]

@@ -33,12 +33,14 @@
     }
 
     function binaryBody(bytes, type, request, until, age) {
+        const direct = request.kind === 'IMAGE' || request.kind === 'XIMAGE';
+        const raster = type === 'image/png' || type === 'image/jpeg' || type === 'image/webp';
         if (
             !imageType(type) ||
             !(bytes instanceof ArrayBuffer) ||
-            bytes.byteLength > 120 * 1024 ||
+            bytes.byteLength > (direct && raster ? 384 : 120) * 1024 ||
             !bytes.byteLength ||
-            !['IMAGE', 'XIMAGE', 'FETCH'].includes(request.kind)
+            (!direct && request.kind !== 'FETCH')
         )
             throw new TypeError('Invalid image response');
         if (request.integrity && !port.integrity(bytes, request.integrity, true))
