@@ -1,7 +1,8 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from web.cases import CASES
+from web.actions import ACTIONS, EXAMPLES, interact
+from web.cases import CASES, Visit
 from web.report import render
 from web.measure import changed_pixels, describe, observe
 from PIL import Image
@@ -79,19 +80,22 @@ class Measurements(unittest.TestCase):
         self.assertEqual(len({case.name for case in CASES}), len(CASES))
         for case in CASES:
             if case.activity:
-                self.assertTrue(
-                    case.address.startswith(
-                        ("mdn.github.io/learning-area/", "mdn.github.io/dom-examples/")
-                    )
-                )
-                self.assertIn(
-                    case.activity,
-                    ("guess", "list", "name", "missing", "switch", "button", "insert", "choice"),
-                )
+                self.assertTrue(case.address.startswith(EXAMPLES))
+                self.assertIn(case.activity, ACTIONS)
                 if case.activity not in ("button", "switch"):
                     self.assertTrue(case.scripts)
         self.assertEqual(len({case.address for case in CASES}), len(CASES))
         self.assertTrue(any(c.external and not c.scripts for c in CASES))
+
+    def test_unknown_actions_and_unrelated_pages_receive_no_input(self):
+        browser = Mock()
+        for case in [
+            Visit("other", "www.example.org/", True, activity="filter"),
+            Visit("other", "mdn.github.io/dom-examples/other/", True, activity="unlisted"),
+        ]:
+            with self.assertRaises(ValueError):
+                interact(browser, case, {})
+        self.assertFalse(browser.mock_calls)
 
     def test_changes_are_measured_inside_the_page(self):
         def frame(*pixels):

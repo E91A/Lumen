@@ -163,7 +163,7 @@ CASES = (
     ),
     Visit("mdn-fetch", "mdn.github.io/dom-examples/fetch/basic-fetch/", True),
     Visit("mdn-media", "mdn.github.io/dom-examples/mediaquerylist/", True),
-    Visit("mdn-resize", "mdn.github.io/dom-examples/resize-event/", True),
+    Visit("mdn-resize", "mdn.github.io/dom-examples/resize-event/", True, activity="resize"),
     Visit(
         "mdn-switch",
         "mdn.github.io/learning-area/html/forms/toggle-switch-example/",
@@ -201,7 +201,7 @@ CASES = (
         activity="insert",
     ),
     Visit("mdn-json", "mdn.github.io/dom-examples/fetch/fetch-json/", True),
-    Visit("mdn-text", "mdn.github.io/dom-examples/fetch/fetch-text/", True),
+    Visit("mdn-text", "mdn.github.io/dom-examples/fetch/fetch-text/", True, activity="chapter"),
     Visit("mdn-storage", "mdn.github.io/dom-examples/web-storage/", True),
     Visit(
         "mdn-verses",
@@ -218,7 +218,7 @@ CASES = (
         "mdn-products",
         "mdn.github.io/learning-area/javascript/apis/fetching-data/can-store/",
         True,
-        activity="choice",
+        activity="filter",
     ),
     Visit("wikipedia-de", "de.wikipedia.org/wiki/Berlin"),
     Visit("europarl", "www.europarl.europa.eu/portal/fr"),
