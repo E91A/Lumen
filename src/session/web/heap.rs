@@ -8,6 +8,7 @@ const MIB: usize = 1024 * 1024;
 const BLOCK: usize = 256 * 1024;
 const INITIAL: usize = 2 * BLOCK;
 const PASSIVE: usize = 13 * MIB;
+const ACTIVE: usize = 48 * MIB;
 const HEADROOM: usize = 2 * MIB;
 
 #[derive(Default)]
@@ -49,13 +50,17 @@ impl Heap {
             return Err(Failure::Protocol);
         }
         let max = if matches!(view.source, PageSource::Remote { scripts: true }) {
-            MAX_HEAP
+            if view.external {
+                MAX_HEAP
+            } else {
+                ACTIVE
+            }
         } else {
             let extra = source_size
                 .saturating_sub(384 * 1024)
                 .next_multiple_of(BLOCK);
             let assets = if view.external { 4 * MIB } else { 0 };
-            (PASSIVE + assets + 3 * extra).min(MAX_HEAP)
+            (PASSIVE + assets + 3 * extra).min(ACTIVE)
         };
         let available = arena.available().saturating_sub(HEADROOM);
         self.limit = (available / BLOCK * BLOCK).min(max);
