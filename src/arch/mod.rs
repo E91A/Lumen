@@ -3,11 +3,10 @@ mod frame;
 pub mod paging;
 pub mod timer;
 
-use crate::hal::arena::Arena;
 use core::arch::asm;
 pub use frame::Frame;
 
-pub fn init(arena: &mut Arena) {
+pub fn init() {
     unsafe {
         let mut cr0: u64;
         let mut cr4: u64;
@@ -26,7 +25,6 @@ pub fn init(arena: &mut Arena) {
 
         write_msr(0xc000_0080, (efer | (1 << 11)) & !1);
         write_msr(0x174, 0);
-        descriptors::install(arena);
         timer::init();
     }
 }

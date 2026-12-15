@@ -1,3 +1,4 @@
+use super::descriptors;
 use crate::hal::{
     arena::{Arena, PAGE},
     graphics::Driver,
@@ -15,6 +16,10 @@ const DATA: u64 = WRITE | NX;
 const LARGE: u64 = 1 << 7;
 const LARGE_BYTES: usize = 2 * 1024 * 1024;
 const ENTRIES: usize = PAGE / 8;
+const ENTRY_SLOT: usize = descriptors::ENTRY >> 39;
+#[cfg(feature = "diagnostics")]
+pub const ENTRY_ADDRESS: usize = descriptors::ENTRY;
+const _: () = assert!(ENTRY_SLOT > 1 && ENTRY_SLOT < 256);
 
 #[derive(Clone, Copy)]
 struct Table(*mut u64);
@@ -88,6 +93,60 @@ impl Table {
                 address += PAGE;
             }
         }
+    }
+
+    fn map_entry(self, pool: &mut Pool, entry: &descriptors::Entry) {
+        use descriptors::{CONFIG, EMERGENCY, ENTRY, INTERRUPTS, STACK, STACK_PAGES};
+        assert_eq!(self.get(ENTRY_SLOT), 0);
+        self.map(pool, ENTRY, entry.code, 0);
+        self.map(pool, CONFIG, entry.config, DATA);
+        self.map(pool, INTERRUPTS, entry.interrupts, NX);
+        for offset in (0..STACK_PAGES * PAGE).step_by(PAGE) {
+            self.map(pool, STACK + offset, entry.stack + offset, DATA);
+            self.map(pool, EMERGENCY + offset, entry.emergency + offset, DATA);
+        }
+        self.set(ENTRY_SLOT, self.get(ENTRY_SLOT) & !USER);
+    }
+
+    #[cfg(feature = "diagnostics")]
+    fn verify_entry(self, entry: &descriptors::Entry) {
+        use descriptors::{CONFIG, EMERGENCY, ENTRY, INTERRUPTS, STACK, STACK_PAGES, STACK_TOP};
+        let upper = self.get(ENTRY_SLOT);
+        assert_eq!(upper & (PRESENT | USER | LARGE), PRESENT);
+        let mut branch = Table((upper & ADDRESS) as *mut u64);
+        for _ in 0..2 {
+            for i in 1..ENTRIES {
+                assert_eq!(branch.get(i), 0);
+            }
+            let link = branch.get(0);
+            assert_eq!(link & (PRESENT | LARGE), PRESENT);
+            branch = Table((link & ADDRESS) as *mut u64);
+        }
+        let mut count = 0;
+        for i in 0..ENTRIES {
+            let address = ENTRY + i * PAGE;
+            let leaf = branch.get(i);
+            let expected = match address {
+                ENTRY => Some((entry.code, 0)),
+                CONFIG => Some((entry.config, NX)),
+                INTERRUPTS => Some((entry.interrupts, NX)),
+                n if (STACK..STACK_TOP).contains(&n) => Some((entry.stack + (n - STACK), DATA)),
+                n if (EMERGENCY..EMERGENCY + PAGE * STACK_PAGES).contains(&n) => {
+                    Some((entry.emergency + (n - EMERGENCY), DATA))
+                }
+                _ => None,
+            };
+            if let Some((physical, flags)) = expected {
+                assert_eq!(
+                    leaf & (PRESENT | USER | WRITE | NX | ADDRESS),
+                    physical as u64 | flags | PRESENT
+                );
+                count += 1;
+            } else {
+                assert_eq!(leaf, 0);
+            }
+        }
+        crate::log!("TEST entry-map=pass pages={}", count);
     }
 
     #[cfg(feature = "diagnostics")]
@@ -169,7 +228,6 @@ impl Pool {
 
 pub struct KernelMap {
     root: Table,
-    low: Table,
     pub table_pages: usize,
     #[cfg(any(feature = "diagnostics", feature = "trace-apps"))]
     stack: usize,
@@ -190,7 +248,6 @@ impl KernelMap {
     ) -> Self {
         let mut pool = Pool::new(arena, 160);
         let root = pool.take();
-        let low = root.child(0, &mut pool);
         for bank in boot.banks.iter().filter(|r| r.bytes != 0) {
             root.data_pool(&mut pool, bank.base, bank.bytes);
         }
@@ -299,7 +356,14 @@ impl KernelMap {
             let flags = (if w { WRITE } else { 0 }) | (if x { 0 } else { NX });
             root.identity(&mut pool, boot.image + va, size, flags);
         }
+        let entry = descriptors::Entry::new(arena, root.address());
+        root.map_entry(&mut pool, &entry);
         root.activate();
+        entry.activate();
+        root.map(&mut pool, descriptors::CONFIG, entry.config, NX);
+        root.activate();
+        #[cfg(feature = "diagnostics")]
+        root.verify_entry(&entry);
         #[cfg(feature = "diagnostics")]
         for bank in boot.banks.iter().filter(|r| r.bytes != 0) {
             root.verify_pool(bank.base, bank.bytes);
@@ -308,7 +372,6 @@ impl KernelMap {
         arena.activate_firmware_pages();
         Self {
             root,
-            low,
             storage,
             usb,
             table_pages,
@@ -338,12 +401,6 @@ impl KernelMap {
             }
         }
         0
-    }
-
-    pub fn activate(&self) {
-        unsafe {
-            self.root.activate();
-        }
     }
 }
 
@@ -440,31 +497,20 @@ impl ProcessMap {
     ) -> bool {
         use lumen::compat::memory::{Access, Backing, SIZE};
         let is_low = base < 1 << 32;
-        if (is_low && (base < 0x10000 || base + SIZE > 1 << 26)) || base + SIZE > 1 << 39 {
+        if base < 0x10000
+            || !base.is_multiple_of(0x10000)
+            || (is_low && base > (1 << 26) - SIZE)
+            || base > (1 << 39) - SIZE
+        {
             return false;
         }
         self.pool.used = 0;
         self.root = self.pool.take();
-        let low = self.root.child(0, &mut self.pool);
-        for idx in 0..4 {
-            low.set(idx, kernel.low.get(idx));
+        let entry = kernel.root.get(ENTRY_SLOT);
+        if entry & (PRESENT | USER | LARGE) != PRESENT {
+            return false;
         }
-        if is_low {
-            let old = kernel.low.get(0);
-            low.set(0, 0);
-            let private = low.child(0, &mut self.pool);
-            if old & PRESENT != 0 {
-                let shared = Table((old & ADDRESS) as *mut u64);
-                for idx in 0..ENTRIES {
-                    private.set(idx, shared.get(idx));
-                }
-                for i in base >> 21..=(base + SIZE - 1) >> 21 {
-                    if private.get(i) & PRESENT != 0 {
-                        return false;
-                    }
-                }
-            }
-        }
+        self.root.set(ENTRY_SLOT, entry);
         for (off, frame, access) in pages {
             if off >= SIZE || !off.is_multiple_of(PAGE) {
                 return false;
@@ -497,7 +543,7 @@ impl ProcessMap {
         true
     }
 
-    pub unsafe fn activate(&self) {
-        self.root.activate();
+    pub(super) fn address(&self) -> u64 {
+        self.root.address()
     }
 }

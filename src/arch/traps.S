@@ -1,5 +1,5 @@
 .text
-.p2align 4
+.p2align 12
 .globl interrupt_stubs
 interrupt_stubs:
 .macro vector number
@@ -24,6 +24,42 @@ syscall_gate:
     push 0
     push 128
 dispatch:
+    push rax
+    mov rax,cr3
+    cmp rax,[rip + gate_info]
+    je 3f
+    mov rax,[rip + gate_info]
+    mov cr3,rax
+3:
+    pop rax
+    jmp qword ptr [rip + gate_info + 8]
+
+.globl return_gate
+return_gate:
+    mov cr3,r10
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rbx
+    pop rdx
+    pop rcx
+    pop rax
+    add rsp,16
+    iretq
+
+.p2align 12,0x90
+.globl gate_info
+gate_info:
+.globl kernel_dispatch
+kernel_dispatch:
     cld
     cmp qword ptr [rsp],32
     jne 1f
@@ -105,33 +141,22 @@ enter_user:
     mov es,ax
     mov fs,ax
     mov gs,ax
-    mov rsp,rcx
+    mov rsi,rcx
+    mov r10,rdx
 
     mov ecx,0xc0000100
-    cmp qword ptr [rsp+144],0x3b
+    cmp qword ptr [rsi+144],0x3b
     je 2f
     inc ecx
 2:
-    mov eax,[rsp+688]
-    mov edx,[rsp+692]
+    mov eax,[rsi+688]
+    mov edx,[rsi+692]
     wrmsr
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdi
-    pop rsi
-    pop rbp
-    pop rbx
-    pop rdx
-    pop rcx
-    pop rax
-    add rsp,16
-    iretq
+    lea rdi,[r9-176]
+    mov ecx,22
+    rep movsq
+    lea rsp,[rdi-176]
+    jmp r8
 
 .bss
 .p2align 3

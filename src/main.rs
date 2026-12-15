@@ -21,7 +21,7 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
 extern "win64" fn kernel(boot: &'static Boot) -> ! {
     log!("KERNEL exit_boot_services=ok ram={}MiB", boot.memory_mib);
     let mut arena = unsafe { hal::arena::Arena::from_boot(boot) };
-    arch::init(&mut arena);
+    arch::init();
     let bus = hal::pci::Bus::discover();
 
     let driver = hal::graphics::Driver::bind(boot.video, bus.display);

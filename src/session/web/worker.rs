@@ -230,9 +230,7 @@ impl Worker {
         arch::disable_timer();
 
         unsafe {
-            self.map.activate();
-            self.frame.resume();
-            kernel.activate();
+            self.frame.resume(&self.map);
         }
         arch::enable_timer();
         let f = &self.frame;

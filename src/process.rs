@@ -44,19 +44,28 @@ impl Process {
     #[cfg(feature = "diagnostics")]
     pub fn check_permissions(&mut self, kernel: &KernelMap, memory: &mut Arena) {
         use lumen::compat::memory::{PAGE, SIZE, STACK};
-        for (name, target, expected) in [
-            ("nx_stack", Some(SIZE - PAGE), 0x15),
-            ("stack_guard", Some(STACK - 1), 0x14),
-            ("supervisor", None, 0x15),
+        let sample = APPS
+            .iter()
+            .find(|app| !app.external())
+            .expect("no bundled programs");
+        for (name, offset, absolute, expected) in [
+            ("nx_stack", Some(SIZE - PAGE), 0, 0x15),
+            ("stack_guard", Some(STACK - 1), 0, 0x14),
+            (
+                "supervisor",
+                None,
+                crate::arch::paging::ENTRY_ADDRESS as u64,
+                0x15,
+            ),
+            (
+                "kernel_hidden",
+                None,
+                Self::check_permissions as *const () as u64,
+                0x14,
+            ),
         ] {
-            let sample = APPS
-                .iter()
-                .find(|app| !app.external())
-                .expect("no bundled programs");
             self.start(kernel, *sample, sample.name).unwrap();
-            let ip = target
-                .map(|p| self.mem.at(p))
-                .unwrap_or(Self::check_permissions as *const () as u64);
+            let ip = offset.map_or(absolute, |at| self.mem.at(at));
             self.frame.rip = ip;
             while self.state == State::Running {
                 self.slice(kernel, memory, |_| false);
@@ -302,9 +311,7 @@ impl Process {
 
             crate::arch::disable_timer();
             unsafe {
-                self.map.activate();
-                self.frame.resume();
-                kernel.activate();
+                self.frame.resume(&self.map);
             }
             crate::arch::enable_timer();
             let vector = self.frame.vector;

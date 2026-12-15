@@ -1,10 +1,13 @@
 use crate::{
-    hal::{arena::Arena, io},
+    hal::{
+        arena::{Arena, PAGE},
+        io,
+    },
     log,
 };
 use core::{
     arch::{asm, global_asm},
-    mem::size_of,
+    mem::{offset_of, size_of},
 };
 
 global_asm!(include_str!("traps.S"));
@@ -16,10 +19,10 @@ struct Pointer {
 }
 
 impl Pointer {
-    fn to<T>(table: &T) -> Self {
+    fn at<T>(base: usize) -> Self {
         Self {
             last: (size_of::<T>() - 1) as u16,
-            base: table as *const _ as u64,
+            base: base as u64,
         }
     }
 }
@@ -63,12 +66,30 @@ impl Gate {
     }
 }
 
-unsafe fn store<T: 'static>(arena: &mut Arena, value: T) -> &'static mut T {
-    assert!(core::mem::align_of::<T>() <= 4096);
-    let dst = arena.bytes(size_of::<T>()).as_mut_ptr().cast::<T>();
-    dst.write(value);
-    &mut *dst
+pub(super) const ENTRY: usize = 1 << 40;
+pub(super) const CONFIG: usize = ENTRY + PAGE;
+pub(super) const INTERRUPTS: usize = CONFIG + PAGE;
+pub(super) const STACK_PAGES: usize = 4;
+pub(super) const STACK: usize = INTERRUPTS + 2 * PAGE;
+pub(super) const STACK_TOP: usize = STACK + STACK_PAGES * PAGE;
+pub(super) const EMERGENCY: usize = STACK_TOP + PAGE;
+
+type Gdt = [u64; 8];
+type Idt = [Gate; 256];
+
+#[repr(C)]
+struct Config {
+    root: u64,
+    handler: u64,
+    task: TaskState,
+    segments: Gdt,
 }
+
+const _: () = {
+    assert!(size_of::<Config>() <= PAGE);
+    assert!(offset_of!(Config, handler) == 8);
+    assert!(size_of::<Idt>() == PAGE);
+};
 
 extern "win64" {
     fn interrupt_stubs();
@@ -76,57 +97,96 @@ extern "win64" {
     fn syscall_gate();
 
     fn unexpected_gate();
+
+    fn return_gate();
+
+    fn gate_info();
+
+    fn kernel_dispatch();
 }
 
-pub(super) unsafe fn install(arena: &mut Arena) {
-    let stack = arena.bytes(64 * 1024);
-    let emergency = arena.bytes(32 * 1024);
-    let tss = store(
-        arena,
-        TaskState {
-            reserved: 0,
-            sp: [stack.as_ptr_range().end as u64, 0, 0],
-            reserved2: 0,
-            ist: [emergency.as_ptr_range().end as u64, 0, 0, 0, 0, 0, 0],
+pub(super) struct Entry {
+    pub code: usize,
+    pub config: usize,
+    pub interrupts: usize,
+    pub stack: usize,
+    pub emergency: usize,
+}
 
+fn mapped(handler: unsafe extern "win64" fn()) -> usize {
+    let relative = handler as usize - interrupt_stubs as *const () as usize;
+    assert!(relative < PAGE);
+    ENTRY + relative
+}
+
+pub(super) fn return_address() -> usize {
+    mapped(return_gate)
+}
+
+impl Entry {
+    pub fn new(arena: &mut Arena, root: u64) -> Self {
+        let code = interrupt_stubs as *const () as usize;
+        assert!(code.is_multiple_of(PAGE));
+        assert_eq!(gate_info as *const () as usize - code, PAGE);
+        let config = arena.bytes(PAGE).as_mut_ptr().cast::<Config>();
+        let interrupts = arena.bytes(PAGE).as_mut_ptr().cast::<Idt>();
+        let stack = arena.bytes(STACK_PAGES * PAGE).as_mut_ptr() as usize;
+        let emergency = arena.bytes(STACK_PAGES * PAGE).as_mut_ptr() as usize;
+        let task = TaskState {
+            reserved: 0,
+            sp: [STACK_TOP as u64, 0, 0],
+            reserved2: 0,
+            ist: [(EMERGENCY + STACK_PAGES * PAGE) as u64, 0, 0, 0, 0, 0, 0],
             reserved3: 0,
             reserved4: 0,
             bitmap: size_of::<TaskState>() as u16,
-        },
-    );
-    let base = tss as *mut _ as u64;
-    let low = 103 | ((base & 0x00ff_ffff) << 16) | (0x89 << 40) | ((base & 0xff00_0000) << 32);
-    let gdt = store(
-        arena,
-        [
+        };
+        let base = (CONFIG + offset_of!(Config, task)) as u64;
+        let low = 103 | ((base & 0x00ff_ffff) << 16) | (0x89 << 40) | ((base & 0xff00_0000) << 32);
+        let segments = [
             0,
-            0x00af_9a00_0000_ffff,
-            0x00cf_9200_0000_ffff,
-            0x00cf_f200_0000_ffff,
-            0x00af_fa00_0000_ffff,
+            0x00af_9b00_0000_ffff,
+            0x00cf_9300_0000_ffff,
+            0x00cf_f300_0000_ffff,
+            0x00af_fb00_0000_ffff,
             low,
             base >> 32,
-            0x00cf_fa00_0000_ffff,
-        ],
-    );
-    let gdtr = Pointer::to(gdt);
-    asm!(
-        "lgdt [{gdtr}]", "push 8", "lea rax,[rip + 2f]", "push rax", "retfq",
-        "2:", "mov ax,16", "mov ds,ax", "mov es,ax", "mov ss,ax",
-        "xor eax,eax","mov fs,ax","mov gs,ax","lldt ax","mov ax,40","ltr ax",
-        gdtr=in(reg) &gdtr,out("rax") _,
-    );
-    let idt = store(
-        arena,
-        [Gate::at(unexpected_gate as *const () as usize, false, 0); 256],
-    );
-    for (vector, gate) in idt.iter_mut().enumerate().take(48) {
-        let handler = interrupt_stubs as *const () as usize + 16 * vector;
-        *gate = Gate::at(handler, false, u8::from(vector == 8));
+            0x00cf_fb00_0000_ffff,
+        ];
+        let idt = unsafe {
+            config.write(Config {
+                root,
+                handler: kernel_dispatch as *const () as u64,
+                task,
+                segments,
+            });
+            interrupts.write([Gate::at(mapped(unexpected_gate), false, 0); 256]);
+            &mut *interrupts
+        };
+        for (vector, gate) in idt.iter_mut().enumerate().take(48) {
+            *gate = Gate::at(ENTRY + 16 * vector, false, u8::from(vector == 8));
+        }
+        idt[0x80] = Gate::at(mapped(syscall_gate), true, 0);
+        Self {
+            code,
+            config: config as usize,
+            interrupts: interrupts as usize,
+            stack,
+            emergency,
+        }
     }
-    idt[0x80] = Gate::at(syscall_gate as *const () as usize, true, 0);
-    let idtr = Pointer::to(idt);
-    asm!("lidt [{}]",in(reg) &idtr,options(nostack));
+
+    pub unsafe fn activate(&self) {
+        let gdtr = Pointer::at::<Gdt>(CONFIG + offset_of!(Config, segments));
+        let idtr = Pointer::at::<Idt>(INTERRUPTS);
+        asm!(
+            "lgdt [{gdtr}]", "push 8", "lea rax,[rip + 2f]", "push rax", "retfq",
+            "2:", "mov ax,16", "mov ds,ax", "mov es,ax", "mov ss,ax",
+            "xor eax,eax","mov fs,ax","mov gs,ax","lldt ax","mov ax,40","ltr ax",
+            "lidt [{idtr}]",
+            gdtr=in(reg) &gdtr,idtr=in(reg) &idtr,out("rax") _,
+        );
+    }
 }
 
 #[repr(C)]

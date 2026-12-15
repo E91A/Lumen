@@ -1,3 +1,5 @@
+use super::{descriptors, paging::ProcessMap};
+
 #[repr(C, align(16))]
 #[derive(Clone, Copy)]
 pub struct Frame {
@@ -35,7 +37,7 @@ const _: () = {
 };
 
 extern "win64" {
-    fn enter_user(frame: *mut Frame);
+    fn enter_user(frame: *mut Frame, root: u64, gate: usize, stack: usize);
 }
 
 impl Frame {
@@ -58,8 +60,13 @@ impl Frame {
         frame
     }
 
-    pub unsafe fn resume(&mut self) {
+    pub unsafe fn resume(&mut self, map: &ProcessMap) {
         self.flags = (self.flags & 0xcd5) | 0x202;
-        enter_user(self);
+        enter_user(
+            self,
+            map.address(),
+            descriptors::return_address(),
+            descriptors::STACK_TOP,
+        );
     }
 }
