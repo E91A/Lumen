@@ -112,7 +112,7 @@ impl Layout {
         }
     }
 
-    pub fn grow_stack(self, at: usize) -> Option<Self> {
+    pub fn grow_stack(self, at: usize, floor: usize) -> Option<Self> {
         let Self::Packed {
             image,
             shared,
@@ -123,11 +123,16 @@ impl Layout {
         else {
             return None;
         };
-        if !(STACK..SIZE - stack).contains(&at) {
+        if !(floor..SIZE - stack).contains(&at) {
             return None;
         }
-        let stack = (SIZE - at).next_power_of_two();
-        if stack > SIZE - STACK {
+        let extent = SIZE - at;
+        let stack = if extent > SIZE - STACK {
+            extent.next_multiple_of(32 * PAGE)
+        } else {
+            extent.next_power_of_two()
+        };
+        if floor < HEAP + HEAP_SIZE + PAGE || stack > SIZE - floor {
             return None;
         }
         Some(Self::Packed {

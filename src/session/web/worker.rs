@@ -93,6 +93,7 @@ impl Worker {
         if image.abi != Abi::X64 || !image.thread_callbacks.entries().is_empty() {
             return Err(Failure::Protocol);
         }
+        self.mem.reserve_browser_stack();
         let shared = self.mem.share_code(&RENDERER.0);
         if cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
             crate::log!("WEB shared_code_kib={}", shared / 1024);

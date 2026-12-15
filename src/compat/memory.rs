@@ -24,10 +24,11 @@ pub const HEAP: usize = 5 * MIB;
 pub const HEAP_SIZE: usize = 5 * MIB;
 pub const STACK: usize = SIZE - MIB;
 pub const INITIAL_STACK: usize = 16 * PAGE;
+const BROWSER_STACK: usize = SIZE - 1792 * 1024;
 
 pub const WORKING: usize = TLS_DATA + TLS_LIMIT + INITIAL_STACK;
 const _: () = assert!(LEGACY + PAGE <= TLS_DATA && TLS_DATA + TLS_LIMIT <= HEAP);
-const _: () = assert!(HEAP + HEAP_SIZE + PAGE <= STACK);
+const _: () = assert!(HEAP + HEAP_SIZE + PAGE <= BROWSER_STACK && BROWSER_STACK <= STACK);
 const SLOTS: usize = SIZE / PAGE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,7 @@ pub struct Space<'a> {
     pages: [Access; SLOTS],
     base: u64,
     layout: Layout,
+    stack_floor: usize,
     pub(super) resources: Option<(usize, usize)>,
     pub(super) imports: super::api::Imports,
     pub(super) modules: super::pe::Modules,
@@ -58,6 +60,7 @@ impl<'a> Space<'a> {
             pages: [Access::None; SLOTS],
             base: 0,
             layout: Layout::Linear,
+            stack_floor: STACK,
             resources: None,
             imports: Default::default(),
             modules: Default::default(),
@@ -71,6 +74,7 @@ impl<'a> Space<'a> {
             pages: [Access::None; SLOTS],
             base: 0,
             layout: Layout::Linear,
+            stack_floor: STACK,
             resources: None,
             imports: Default::default(),
             modules: Default::default(),
@@ -103,6 +107,7 @@ impl<'a> Space<'a> {
         self.pages.fill(Access::None);
         self.base = base;
         self.layout = Layout::Linear;
+        self.stack_floor = STACK;
         self.resources = None;
         self.imports = Default::default();
         self.modules = Default::default();

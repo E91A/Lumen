@@ -2,13 +2,17 @@ use super::{Access, Layout, Space, PAGE, THREAD};
 use crate::compat::abi::Abi;
 
 impl<'a> Space<'a> {
+    pub fn reserve_browser_stack(&mut self) {
+        self.stack_floor = super::BROWSER_STACK;
+    }
+
     pub fn stack_start(&self) -> usize {
         self.layout.stack_start()
     }
 
     fn stack_plan(&self, address: u64) -> Option<Layout> {
         let at = usize::try_from(address.checked_sub(self.base)?).ok()?;
-        self.layout.grow_stack(at)
+        self.layout.grow_stack(at, self.stack_floor)
     }
 
     pub fn stack_growth(&self, address: u64) -> Option<usize> {
@@ -86,6 +90,32 @@ mod tests {
         assert_eq!(s.stack_start(), SIZE - INITIAL_STACK);
         assert!(s.map(s.stack_start(), INITIAL_STACK, Access::Data));
         s
+    }
+
+    #[test]
+    fn only_the_renderer_can_use_the_extra_stack_and_it_retains_a_guard() {
+        let mut work = vec![0; WORKING];
+        let mut s = start(&mut work);
+        let capacity = s.backing_bytes();
+        let beyond = s.at(STACK - 1);
+        assert!(s.stack_growth(beyond).is_none());
+        s.reserve_browser_stack();
+        assert_eq!(s.backing_bytes(), capacity);
+        assert_eq!(s.stack_start(), SIZE - INITIAL_STACK);
+        let low = super::super::BROWSER_STACK;
+        let end = s.at(low);
+        assert_eq!(s.stack_growth(beyond), Some(0));
+        s.expand_stack(Abi::X64, beyond, &mut []).unwrap();
+        assert_eq!(s.stack_start(), STACK - 128 * 1024);
+        assert!(s.stack_growth(end - 1).is_none());
+        s.expand_stack(Abi::X64, end, &mut []).unwrap();
+        assert_eq!(s.stack_start(), low);
+        assert_eq!(s.access(low - 1), Access::None);
+        assert_eq!(s.access(low), Access::Data);
+        assert!(s.read(s.at(HEAP + HEAP_SIZE), 1).is_none());
+        s.reset(0x400000);
+        s.pack(PAGE).unwrap();
+        assert!(s.stack_growth(beyond).is_none());
     }
 
     #[test]
