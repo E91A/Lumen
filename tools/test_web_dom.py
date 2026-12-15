@@ -319,6 +319,32 @@ class DocumentPolicy(unittest.TestCase):
             </script>"""
         )
 
+    def test_live_computed_values_refresh_after_ancestor_changes(self):
+        self.check_script("""
+        <title>Waiting</title><style>
+          #sample {color:var(--ink, black)}
+          .bright {--ink:tomato}
+        </style>
+        <div id=holder><span id=sample>Reading styles</span></div>
+        <script>
+        const holder=document.getElementById('holder');
+        const el=document.getElementById('sample');
+        const view=getComputedStyle(el);
+        const first=view.color;
+        holder.className='bright';
+        const second=view.getPropertyValue('COLOR');
+        const same=getComputedStyle(el);
+        const changed=Reflect.set(view,'color','red');
+        const still=same.color;
+        const token=view.getPropertyValue('--ink');
+        holder.className='';
+        el.style.fontSize='23px';
+        if(first==='black'&&second==='tomato'&&!changed&&still==='tomato'&&token==='tomato'&&
+           same.color==='black'&&view.fontSize==='23px'&&view[0]===view.item(0)&&
+           'fontSize' in view&&[...view].includes('color'))document.title='Passed';
+        </script>
+        """)
+
     def test_style_properties_preserve_case_and_nested_fallbacks(self):
         self.check_script("""
         <title>Waiting</title><article id=sample>Example</article>

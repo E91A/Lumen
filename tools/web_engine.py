@@ -50,6 +50,7 @@ SCRIPTS = (
     "editing",
     "summary",
     "paint",
+    "computed",
     "loop",
 )
 

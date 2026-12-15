@@ -50,7 +50,9 @@
     let lastId = 0;
     let passiveLeaves = 0;
     let document;
+    let styleReads = null;
     const dirty = () => {
+        styleReads = null;
         page.dirty = true;
         page.edit = null;
         page.moveLink = null;

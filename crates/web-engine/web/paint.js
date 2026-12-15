@@ -457,6 +457,7 @@
 
     function draw() {
         if (!page.dirty || page.waitForStyle) return;
+        styleReads = null;
         refreshSheets();
         if (page.stylesDirty && lastId > 512) port.collect();
         page.dirty = false;
@@ -487,18 +488,3 @@
         if (!port.draw(json)) throw new RangeError('The document exceeds its layout budget');
         port.stage(0);
     }
-
-    define('getComputedStyle', el => {
-        refreshSheets();
-        let current = null;
-        const chain = [];
-        for (let item = el; item && chain.length <= LIMIT.depth; item = item.parentElement)
-            chain.push(item);
-        for (let i = chain.length - 1; i >= 0; i--) current = compute(chain[i], current);
-        return new Proxy(current.raw, {
-            get(o, k) {
-                if (k === 'getPropertyValue') return name => o[name] || current.vars[name] || '';
-                return o[propertyName(k)] || '';
-            },
-        });
-    });

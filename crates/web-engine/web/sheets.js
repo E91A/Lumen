@@ -200,6 +200,7 @@
         }
         if (!page.sheetsChanged && !update) return;
         page.sheetsChanged = false;
+        styleReads = null;
         page.stylesDirty = true;
         styleIndex.clear();
         mediaCache.clear();
