@@ -1458,6 +1458,27 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(opened["groups"][1][0], "column")
         self.assertEqual(before["groups"], closed["groups"])
 
+    def test_inline_controls_wrap_in_groups_between_blocks(self):
+        html = """
+        <button>First</button> <button>Second</button><hr>
+        <button>Third</button> <button>Fourth</button>
+        <p>Separate</p>
+        <button style="display:block">Fifth</button><button>Sixth</button>
+        """
+        page = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]
+        self.assertEqual(len(page["groups"]), 2)
+        self.assertIn("Sixth", page["text"])
+
+    def test_open_hint_is_excluded_from_the_invoking_buttons_text(self):
+        html = """
+        <button popovertarget=tip>Help<span popover=hint id=tip>Hint</span></button>
+        """
+        opened = evaluate(
+            [dict(mode="READ", mask=2, nonce="", html=html, keys=[{"click": "Help"}])]
+        )[0]
+        self.assertEqual(opened["text"].count("Hint"), 1)
+        self.assertIn("Help", opened["text"])
+
     def test_stack_level_is_limited_to_positioned_boxes_and_flex_or_grid_items(self):
         html = """
         <div style="z-index:90">ordinary</div>

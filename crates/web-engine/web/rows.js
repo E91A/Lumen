@@ -46,6 +46,10 @@
                 direction: floating === 'right' ? 'row-reverse' : 'row',
                 justify: 'flex-start',
             };
+        return inlineRow(c, space);
+    }
+
+    function inlineRow(c, space) {
         return {
             display: 'flex',
             wrap: c.raw['white-space'] === 'nowrap' ? 'nowrap' : 'wrap',
@@ -53,4 +57,34 @@
             justify: c.raw['text-align'],
             gap: [0, space ? Math.round(c.font * 0.28) : 0],
         };
+    }
+
+    function lineControl(child) {
+        if (!interactive.has(child.localName) || child.localName === 'summary' || topLayers.has(child))
+            return false;
+        const raw = child._computed?.raw;
+        return (
+            raw &&
+            /^inline(?:-block|-grid|-flex)?$/.test(raw.display) &&
+            !/^(?:absolute|fixed)$/.test(raw.position) &&
+            !/^(left|right)$/.test(raw.float) &&
+            (!raw.clear || raw.clear === 'none')
+        );
+    }
+
+    function controlSequence(children, first, style, hasSpace) {
+        let last = first;
+        let space = hasSpace;
+        for (let i = first + 1; i < children.length; i++) {
+            const item = children[i];
+            if (item.nodeType === 3) {
+                if (/\S/.test(item.data)) break;
+                space ||= !!item.data;
+            } else if (lineControl(item)) {
+                last = i;
+            } else if (item._computed && !topLayers.has(item)) {
+                break;
+            }
+        }
+        if (last > first) return { last, css: inlineRow(style, space) };
     }

@@ -382,7 +382,23 @@
                 pending = [];
             }
 
-            for (const child of layoutChildren(el)) {
+            const children = layoutChildren(el);
+            for (let at = 0; at < children.length; at++) {
+                const child = children[at];
+                if (topLayers.has(child)) continue;
+                if (!container && lineControl(child) && !pending.some(run => run.text.trim())) {
+                    const row = controlSequence(children, at, c, !!el._itemSpacing);
+                    if (row && count + 2 < boxBudget && depth + 2 <= LIMIT.depth) {
+                        pending = [];
+                        const group = enqueue({ parent: index, css: row.css });
+                        for (let i = at; i <= row.last; i++) {
+                            const item = children[i];
+                            if (lineControl(item)) add(item, group, depth + 2);
+                        }
+                        at = row.last;
+                        continue;
+                    }
+                }
                 if (child.nodeType === 3 && !closedDetails(el))
                     pending.push(...runsFor(child, child.parentElement?._computed || c));
                 else if (child._computed) {

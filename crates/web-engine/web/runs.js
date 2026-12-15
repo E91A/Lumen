@@ -95,7 +95,7 @@
             const start = runs.length;
             for (const child of el.childNodes) {
                 if (child.nodeType === 3) push(child.data, c, action);
-                if (!child._computed) continue;
+                if (!child._computed || topLayers.has(child)) continue;
                 const hit = target(child);
                 appendInline(child, child._computed, hit.node ? hit : action, level + 1);
             }
