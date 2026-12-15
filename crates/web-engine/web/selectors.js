@@ -95,6 +95,22 @@
         return parts.filter(Boolean);
     }
 
+    const sharedClasses = new Map();
+
+    function classesOf(element) {
+        if (page.scripts) return element.classList.names;
+        const value = element.className;
+        const cached = sharedClasses.get(value);
+        if (cached) return cached;
+        const names = /[\t\n\f\r ]/.test(value)
+            ? Array.from(new Set(value.split(/[\t\n\f\r ]+/).filter(Boolean)))
+            : value
+              ? [value]
+              : [];
+        if (sharedClasses.size < 768 && value.length <= 128) sharedClasses.set(value, names);
+        return names;
+    }
+
     function compound(source, depth) {
         const tests = [];
         let weight = 0,
@@ -124,7 +140,7 @@
             if (ident) {
                 const [, type, key] = ident;
                 if (type === '#' || index[0] !== '#') index = type + key;
-                tests.push(type === '#' ? e => e.id === key : e => e.classList.contains(key));
+                tests.push(type === '#' ? e => e.id === key : e => classesOf(e).includes(key));
                 weight += type === '#' ? 10000 : 100;
                 source = source.slice(ident[0].length);
             } else if (attr) {
@@ -232,7 +248,7 @@
         return { weight, index, ok: e => !!e && tests.every(t => t(e)) };
     }
 
-    function selectors(input, depth = 0) {
+    function selectors(input, depth = 0, cache = null) {
         const result = [];
         for (const raw of splitOutside(String(input), /,/).slice(0, 32)) {
             if (raw.length > 384) continue;
@@ -251,7 +267,11 @@
 
                 if (dynamic) dynamic = 2;
                 else if (/:(hover|focus|checked)/i.test(token)) dynamic = 1;
-                const simple = compound(token, depth);
+                let simple = cache?.get(token);
+                if (simple === undefined) {
+                    simple = compound(token, depth);
+                    if (cache && cache.size < 768 && token.length <= 128) cache.set(token, simple);
+                }
                 if (!simple || parts.length >= 12) {
                     valid = false;
                     break;

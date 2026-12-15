@@ -235,7 +235,7 @@
         add('*');
         add(el.localName);
         if (el.id) add('#' + el.id);
-        if (el.className) for (const name of el.classList) add('.' + name);
+        if (el.className) for (const name of classesOf(el)) add('.' + name);
         if (lists > 1) result.sort((a, b) => a.order - b.order);
         return result;
     }
@@ -256,13 +256,13 @@
             if (el.nodeType !== 1) return;
             names.add(el.localName);
             if (el.id) names.add('#' + el.id);
-            if (el.className) for (const name of el.classList) names.add('.' + name);
+            if (el.className) for (const name of classesOf(el)) names.add('.' + name);
         });
         staticNames = [...names].join('\n');
         return staticNames;
     }
 
-    function addStyle(text, outer = [], depth = 0, base = null) {
+    function addStyle(text, outer = [], depth = 0, base = null, parts = new Map()) {
         if (depth > 8 || styles.length >= LIMIT.styles) return;
         let s = text
             .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -298,10 +298,10 @@
             const value = s.slice(begin + 1, end - 1);
             i = end;
             if (selector.startsWith('@media')) {
-                addStyle(value, [...outer, selector.slice(6).trim()], depth + 1, base);
+                addStyle(value, [...outer, selector.slice(6).trim()], depth + 1, base, parts);
             } else if (selector.startsWith('@supports')) {
-                if (supported(selector.slice(9))) addStyle(value, outer, depth + 1, base);
-            } else if (selector.startsWith('@layer')) addStyle(value, outer, depth + 1, base);
+                if (supported(selector.slice(9))) addStyle(value, outer, depth + 1, base, parts);
+            } else if (selector.startsWith('@layer')) addStyle(value, outer, depth + 1, base, parts);
             else if (!selector.startsWith('@')) {
                 const declarations = parseDeclarations(value);
                 if (!declarations.length) continue;
@@ -314,7 +314,7 @@
                     );
                     continue;
                 }
-                for (const rule of selectors(selector)) {
+                for (const rule of selectors(selector, 0, parts)) {
                     if (styles.length >= LIMIT.styles) break;
                     indexStyle(rule, declarations, outer);
                 }
@@ -363,7 +363,7 @@
         let imageBase, maskBase;
         const raw = Object.create(null),
             scores = Object.create(null);
-        const vars = Object.create(parent?.vars || null);
+        let vars = parent?.vars ?? null;
         const base = parent?.raw || normal;
         for (const key of inherited) if (base[key] != null) raw[key] = base[key];
         const dir = el.getAttribute('dir');
@@ -378,6 +378,7 @@
                 if (!key.startsWith('--')) continue;
                 const score = weight + (/\s*!important\s*$/i.test(value) ? 5000000 : 0);
                 if ((scores[key] ?? -3) <= score) {
+                    if (!vars || vars === parent?.vars) vars = Object.create(vars);
                     vars[key] = value.replace(/\s*!important\s*$/i, '');
                     scores[key] = score;
                 }
@@ -386,6 +387,7 @@
 
         for (const { rule, declarations } of matched) variables(declarations, rule.weight);
         if (inline) variables(inline, 2000000);
+        if (!vars) vars = Object.create(null);
 
         function apply(declarations, weight) {
             for (const [key, value] of declarations) {
