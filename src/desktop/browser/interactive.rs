@@ -33,6 +33,12 @@ pub enum PageInput {
     Blur,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Queued {
+    input: PageInput,
+    after_focus: bool,
+}
+
 pub(super) struct Interactive {
     pub source: Option<PageSource>,
 
@@ -50,7 +56,7 @@ pub(super) struct Interactive {
     pub hovered: u16,
     pub(super) regions: super::regions::Regions,
     offsets: super::regions::ScrollOffsets,
-    events: [Option<PageInput>; 32],
+    events: [Option<Queued>; 32],
     count: usize,
 }
 
@@ -95,6 +101,18 @@ impl Interactive {
         };
     }
 
+    fn moving_focus(&self) -> bool {
+        self.tab_pending
+            || self.events[..self.count].iter().flatten().any(|entry| {
+                matches!(
+                    entry.input,
+                    PageInput::Key(Stroke { key: Key::Tab, .. })
+                        | PageInput::Click(..)
+                        | PageInput::Blur
+                )
+            })
+    }
+
     pub fn send(&mut self, event: PageInput) {
         if self.source.is_none() {
             return;
@@ -108,27 +126,48 @@ impl Interactive {
         }
         if matches!(event, PageInput::Hover(_))
             && self.count > 0
-            && matches!(self.events[self.count - 1], Some(PageInput::Hover(_)))
+            && matches!(
+                self.events[self.count - 1],
+                Some(Queued {
+                    input: PageInput::Hover(_),
+                    ..
+                })
+            )
         {
-            self.events[self.count - 1] = Some(event);
+            self.events[self.count - 1] = Some(Queued {
+                input: event,
+                after_focus: false,
+            });
         } else if self.count < self.events.len() {
-            if matches!(event, PageInput::Key(Stroke { key: Key::Tab, .. })) {
-                self.tab_pending = true;
-            }
-            self.events[self.count] = Some(event);
+            let after_focus = matches!(
+                event,
+                PageInput::Key(Stroke {
+                    key: Key::Enter,
+                    ..
+                })
+            ) && self.moving_focus();
+            self.events[self.count] = Some(Queued {
+                input: event,
+                after_focus,
+            });
             self.count += 1;
         }
     }
 
-    fn next(&mut self) -> Option<PageInput> {
+    fn next(&mut self) -> Option<Queued> {
+        self.tab_pending = false;
         if self.count == 0 {
             return None;
         }
-        let event = self.events[0];
+        let event = self.events[0]?;
         self.events.copy_within(1..self.count, 0);
         self.count -= 1;
         self.events[self.count] = None;
-        event
+        self.tab_pending = matches!(event.input, PageInput::Key(Stroke { key: Key::Tab, .. }));
+        if matches!(event.input, PageInput::Click(..) | PageInput::Blur) {
+            self.keyboard = 0;
+        }
+        Some(event)
     }
 }
 
@@ -200,12 +239,13 @@ impl Browser {
             return None;
         }
         let editing = self.interactive.editing;
+        let moving = self.interactive.moving_focus();
         if s.ctrl && !(editing && matches!(key, Key::Char('a' | 'A'))) {
             return None;
         }
         let to_page = key == Key::Tab
             || key == Key::Escape && !self.loading()
-            || editing
+            || (editing || moving)
                 && matches!(
                     key,
                     Key::Char(_)
@@ -232,27 +272,8 @@ impl Browser {
             }
             return None;
         }
-        if !editing && key == Key::Enter && self.interactive.keyboard != 0 {
-            let frame = Frame::parse(page)?;
-            let view = surface(area);
-            let projection =
-                self.interactive
-                    .regions
-                    .project(view, self.interactive.left, self.scroll);
-            let (visible, url) = projection.focus(frame)?;
-            if !url.is_empty() {
-                if frame.focus == self.interactive.keyboard
-                    && !visible.empty()
-                    && (!frame.layered
-                        || projection
-                            .target(frame, visible.center())
-                            .is_some_and(|(id, _)| id == frame.focus))
-                {
-                    self.follow(url);
-                    return Some(area);
-                }
-                return Some(Rect::default());
-            }
+        if key == Key::Enter && !moving && self.follow_key(page, area) {
+            return Some(area);
         }
         let clear = self.interactive.form_blocked;
         self.interactive.send(PageInput::Key(s));
@@ -261,6 +282,49 @@ impl Browser {
         } else {
             Rect::default()
         })
+    }
+
+    fn follow_key(&mut self, page: &[u8], area: Rect) -> bool {
+        if self.interactive.editing || self.interactive.keyboard == 0 {
+            return false;
+        }
+        let Some(frame) = Frame::parse(page) else {
+            return true;
+        };
+        let projected =
+            self.interactive
+                .regions
+                .project(surface(area), self.interactive.left, self.scroll);
+        let Some((visible, url)) = projected.focus(frame) else {
+            return true;
+        };
+        if url.is_empty() {
+            return false;
+        }
+        if frame.focus == self.interactive.keyboard
+            && !visible.empty()
+            && (!frame.layered
+                || projected
+                    .target(frame, visible.center())
+                    .is_some_and(|(id, _)| id == frame.focus))
+        {
+            self.follow(url);
+        }
+        true
+    }
+
+    fn dequeue(&mut self, page: &[u8], area: Rect, active: bool) -> Option<PageInput> {
+        let entry = self.interactive.next()?;
+        if entry.after_focus
+            && (!active
+                || self.entry.focused
+                || self.waiting
+                || !self.warning.is_empty()
+                || self.follow_key(page, area))
+        {
+            return None;
+        }
+        Some(entry.input)
     }
 
     fn insertion(&self, page: &[u8], view: Rect, point: Point, id: u16) -> Option<u16> {
@@ -435,8 +499,19 @@ impl Desktop {
             .update(Point::new(state.left, self.reader.scroll), &state.regions)
     }
 
-    pub fn web_input(&mut self) -> Option<PageInput> {
-        self.reader.interactive.next()
+    pub fn web_input(&mut self, page: &[u8]) -> Option<PageInput> {
+        if self.reader.interactive.count == 0 {
+            self.reader.interactive.tab_pending = false;
+            return None;
+        }
+        let active =
+            self.active() == Some(App::Browser) && self.overlay == super::super::Overlay::None;
+        let area = super::super::chrome::content(self.windows.window(App::Browser).bounds);
+        let event = self.reader.dequeue(page, area, active);
+        if event.is_none() {
+            self.invalidate(App::Browser);
+        }
+        event
     }
 
     pub fn web_address(&self) -> &str {
@@ -540,7 +615,10 @@ mod tests {
         let view = surface(WINDOW);
         let point = Point::new(view.x + 30 + Font::Text.width("é🪴"), view.y + 26);
         b.click_page(&data, WINDOW, point);
-        assert_eq!(b.interactive.next(), Some(PageInput::Click(17, Some(10))));
+        assert_eq!(
+            b.interactive.next().map(|q| q.input),
+            Some(PageInput::Click(17, Some(10)))
+        );
         b.interactive.editing = true;
         b.entry.focus();
         assert!(b
@@ -563,6 +641,69 @@ mod tests {
         );
         assert!(!b.interactive.form_blocked);
         assert_eq!(b.page_key(s, &[], WINDOW), Some(Rect::default()));
+    }
+
+    #[test]
+    fn rapid_tab_then_enter_uses_the_last_delivered_focus() {
+        let frame = |id, url: &str| {
+            let mut list = Builder::new(740, 490, 0, false, "").unwrap();
+            list.set_focus(id);
+            list.push(Item::Hit {
+                area: Bounds {
+                    x: 20,
+                    y: 20,
+                    w: 100,
+                    h: 28,
+                },
+                node: id,
+                url,
+            })
+            .unwrap();
+            list.finish().unwrap()
+        };
+        let first = frame(5, "https://previous.example/");
+        let final_frame = frame(9, "https://current.example/");
+        for active in [true, false] {
+            let mut b = Browser::default();
+            b.response("STATUS\t1\tnative\n");
+            b.interactive
+                .reset(Some(PageSource::Remote { scripts: false }));
+            b.interactive.painted = true;
+            b.interactive.keyboard = 5;
+            b.interactive.focus = 5;
+            for key in [Key::Tab, Key::Tab, Key::Enter] {
+                assert!(b.page_key(stroke(key, false), &first, WINDOW).is_some());
+            }
+            assert!(b.request.is_none());
+            for _ in 0..2 {
+                assert_eq!(
+                    b.dequeue(&first, WINDOW, true),
+                    Some(PageInput::Key(stroke(Key::Tab, false)))
+                );
+                assert!(b.interactive.tab_pending);
+                b.interactive.tab_pending = false;
+            }
+            b.interactive.keyboard = 9;
+            b.interactive.focus = 9;
+            assert_eq!(b.dequeue(&final_frame, WINDOW, active), None);
+            assert_eq!(
+                b.request.as_ref().map(|r| r.as_str()),
+                active.then_some("GET https://current.example/")
+            );
+        }
+    }
+
+    #[test]
+    fn immediate_typing_after_tab_survives_until_the_field_receives_focus() {
+        let mut b = Browser::default();
+        b.interactive.painted = true;
+        let tab = stroke(Key::Tab, false);
+        b.page_key(tab, &[], WINDOW).unwrap();
+        assert_eq!(b.dequeue(&[], WINDOW, true), Some(PageInput::Key(tab)));
+        let letter = stroke(Key::Char('u'), false);
+        b.page_key(letter, &[], WINDOW).unwrap();
+        b.interactive.editing = true;
+        assert_eq!(b.dequeue(&[], WINDOW, true), Some(PageInput::Key(letter)));
     }
 
     #[test]

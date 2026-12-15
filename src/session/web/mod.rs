@@ -212,7 +212,7 @@ impl BrowserService {
             self.worker.deliver(line.as_str().as_bytes())?;
         } else if let Some(scroll) = desktop.web_scroll() {
             self.worker.deliver(scroll.as_str().as_bytes())?;
-        } else if let Some(event) = desktop.web_input() {
+        } else if let Some(event) = desktop.web_input(self.display()) {
             self.activation = view.visible
                 && matches!(
                     event,

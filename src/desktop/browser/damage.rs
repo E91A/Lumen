@@ -85,10 +85,11 @@ impl Desktop {
             .reader
             .scroll
             .min((state.height - viewport.height).max(0));
+        let keyboard = core::mem::take(&mut state.tab_pending);
         if state.focus != frame.focus {
             state.focus = frame.focus;
             state.keyboard = 0;
-            if state.tab_pending {
+            if keyboard {
                 state.keyboard = frame.focus;
                 region_change |= frame.layered;
                 if let Some(r) = state.regions.reveal(frame) {
@@ -96,7 +97,6 @@ impl Desktop {
                     self.reader.scroll =
                         reveal(self.reader.scroll, viewport.height, state.height, r.y, r.h);
                 }
-                state.tab_pending = false;
             }
         }
         if let Some((layer, area)) = frame.anchor {

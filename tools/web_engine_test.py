@@ -336,10 +336,10 @@ def home(g, pointer):
     g.key("down")
     g.key("ret")
     g.wait("DESKTOP ready", timeout=90)
-    for trial in range(2):
+    for trial in range(3):
         mark = len(g.log())
         g.key("ctrl", "b")
-        g.wait("WEB frame=1", after=mark, timeout=30)
+        g.wait("WEB frame=1 ", after=mark, timeout=30)
         time.sleep(0.7)
         if trial == 0:
             g.capture("web-start")
@@ -347,7 +347,7 @@ def home(g, pointer):
             g.capture("web-filter")
             marker = len(g.log())
             pointer.click(436, 345)
-            g.wait("WEB frame=1", after=marker, timeout=30)
+            g.wait("WEB frame=1 ", after=marker, timeout=30)
             time.sleep(0.7)
             g.capture("web-convert")
             pointer.click(468, 296)
@@ -362,29 +362,30 @@ def home(g, pointer):
             for _ in range(5):
                 step = len(g.log())
                 g.key("tab")
-                g.wait("WEB frame=", after=step, timeout=15)
+                if trial == 1:
+                    g.wait("WEB frame=", after=step, timeout=15)
             marker = len(g.log())
             g.key("ret")
-            g.wait("WEB frame=1", after=marker, timeout=30)
-            time.sleep(0.5)
-            g.capture("web-keyboard-navigation")
-            print("PASS  keyboard focus and Enter on the converter link", flush=True)
+            g.wait("WEB frame=1 ", after=marker, timeout=30)
+            check = "web-keyboard-navigation" if trial == 1 else "web-rapid-navigation"
+            pixel(g, check, (930, 390), (36, 36, 39))
+            print(f"PASS  {check} opened the converter via five Tabs and Enter", flush=True)
         g.key("alt", "f4")
         g.wait("WEB closed", after=mark)
         time.sleep(0.5)
     workers = [int(k) for k in re.findall(r"WEB frame=1 .+?worker_kib=(\d+)", g.log())]
-    if len(workers) != 4 or max(workers) > 3 * 1024:
+    if len(workers) != 6 or max(workers) > 3 * 1024:
         raise AssertionError(f"Unexpected start page or converter working set (KiB) {workers}")
     print(f"PASS  page worker memory in KiB {workers}", flush=True)
     closed = re.findall(r"WEB closed pool_kib=(\d+)", g.log())
-    if len(closed) != 4 or len(set(closed)) != 1:
+    if len(closed) != 6 or len(set(closed)) != 1:
         raise AssertionError(
             "Page memory was not reclaimed or a navigation was lost.\n" + g.log()[-1100:]
         )
     if "WEB page stopped" in g.log() or "KERNEL PANIC" in g.log():
         raise AssertionError(g.log()[-1200:])
     print(
-        f"PASS  two page activations and two navigations, pool returns to {closed[0]} KiB",
+        f"PASS  three page activations and three navigations, pool returns to {closed[0]} KiB",
         flush=True,
     )
 
@@ -397,7 +398,7 @@ def local(g, p, total):
     g.key("esc")
     g.key("ret")
     g.wait("FILES local page ready")
-    g.wait("WEB frame=1", timeout=35)
+    g.wait("WEB frame=1 ", timeout=35)
     pixel(g, "web-file-static", (361, 233), (145, 32, 72))
     pixel(g, "web-file-grid", (849, 233), (247, 248, 251))
     with Image.open(OUT / "web-file-grid.png") as screen:
@@ -475,7 +476,7 @@ def local(g, p, total):
     time.sleep(0.5)
     g.key("down")
     g.key("ret")
-    g.wait("WEB frame=1", after=mark, timeout=35)
+    g.wait("WEB frame=1 ", after=mark, timeout=35)
     pixel(g, "web-large-sheet", (361, 233), (26, 117, 93))
     print("PASS  matched a late media rule after 2,500 unrelated CSS selectors", flush=True)
     mark = len(g.log())
@@ -484,7 +485,7 @@ def local(g, p, total):
     time.sleep(0.4)
     g.key("down")
     g.key("ret")
-    g.wait("WEB frame=1", after=mark, timeout=35)
+    g.wait("WEB frame=1 ", after=mark, timeout=35)
     pixel(g, "web-dynamic-off", (291, 260), (169, 33, 36))
     p.click(895, 649)
     pixel(g, "web-dynamic-on", (291, 260), (32, 135, 96))
@@ -500,7 +501,7 @@ def local(g, p, total):
     time.sleep(0.4)
     g.key("down")
     g.key("ret")
-    g.wait("WEB frame=1", after=mark, timeout=35)
+    g.wait("WEB frame=1 ", after=mark, timeout=35)
     pixel(g, "web-observe-off", (361, 233), (169, 33, 36))
     p.click(895, 649)
     pixel(g, "web-observe-panel", (361, 233), (36, 100, 190))
@@ -516,7 +517,7 @@ def local(g, p, total):
     time.sleep(0.4)
     g.key("down")
     g.key("ret")
-    g.wait("WEB frame=1", after=mark, timeout=35)
+    g.wait("WEB frame=1 ", after=mark, timeout=35)
     time.sleep(0.6)
     mark = len(g.log())
     p.click(895, 649)
