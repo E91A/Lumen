@@ -163,7 +163,6 @@
                 'rotate',
                 'scale',
                 'contain',
-                'will-change',
             ])
                 if (p[type] && !['none', 'normal', 'auto'].includes(p[type])) return false;
         }

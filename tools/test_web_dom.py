@@ -810,9 +810,9 @@ class DocumentPolicy(unittest.TestCase):
         <style>
         aside {position:fixed;overflow:hidden;left:0;top:0;width:100vw;height:100dvh;transform:translateX(-100%)}
         </style>
-        <aside>"""
+        <header style="will-change: transform"><aside>"""
             + ("<div>Hidden item</div>" * 770)
-            + """</aside><main><p>Article body</p></main>
+            + """</aside></header><main><p>Article body</p></main>
         """
         )
         p = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]
