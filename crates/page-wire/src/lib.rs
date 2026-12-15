@@ -10,6 +10,7 @@ pub use encode::{Builder, Mark};
 pub const MAX_COMMAND_BYTES: usize = 96 * 1024;
 
 pub const MAX_RASTER_BYTES: usize = 384 * 1024;
+const MAX_SCALED_PIXELS: u64 = 2_400_000;
 pub const MAX_FRAME: usize = MAX_COMMAND_BYTES + MAX_RASTER_BYTES;
 pub const MAX_HEAP: usize = 48 * 1024 * 1024;
 pub const MAX_INPUT: usize = 3584 * 1024 + 640;
@@ -267,6 +268,12 @@ impl<'a> Reader<'a> {
     }
 }
 
+fn scaled_pixels(width: u16, area: Bounds) -> u64 {
+    let w = area.w.clamp(0, i32::from(width)) as u64;
+    let h = area.h.clamp(0, 1080) as u64;
+    w * h
+}
+
 fn raster_bytes(width: u16, height: u16) -> Option<usize> {
     if !(1..=2048).contains(&width) || !(1..=2048).contains(&height) {
         return None;
@@ -307,7 +314,7 @@ impl<'a> Frame<'a> {
         let mut pixels = 24_000_000u64;
         let mut glyphs = 49_152usize;
         let mut raster = 0usize;
-        let mut scaled = 2_400_000u64;
+        let mut scaled = MAX_SCALED_PIXELS;
         let mut layered = false;
         let mut current = DOCUMENT;
         let mut anchor = None;
@@ -350,9 +357,7 @@ impl<'a> Frame<'a> {
                     if raster > MAX_RASTER_BYTES {
                         return None;
                     }
-                    let w = area.w.min(i32::from(width)) as u64;
-                    let h = area.h.min(1080) as u64;
-                    scaled = scaled.checked_sub(w * h)?;
+                    scaled = scaled.checked_sub(scaled_pixels(width, area))?;
                 }
             }
         }

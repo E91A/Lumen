@@ -471,3 +471,31 @@ fn an_anchor_marks_the_laid_out_heading_for_only_one_frame() {
         .finish(br#"{"jump":1}"#, &Pictures::default())
         .is_none());
 }
+
+#[test]
+fn a_large_gallery_keeps_its_caption_after_the_scaled_pixel_limit() {
+    let mut images = Pictures::default();
+    let data = br#"<svg width="8" height="8"><rect width="8" height="8" fill="green"/></svg>"#;
+    images.vector(data, 1).unwrap();
+    let mut input = String::from(r#"{"width":800,"height":480,"nodes":[{}"#);
+    for _ in 0..10 {
+        input.push_str(r#",{"picture":1,"css":{"size":[800,500]}}"#);
+    }
+    input.push_str(r#",{"runs":[{"text":"More cards"}]}]}"#);
+    let bytes = Stream::default().finish(input.as_bytes(), &images).unwrap();
+    let page = Frame::parse(&bytes).unwrap();
+    assert!(page.partial);
+    assert_eq!(
+        page.items()
+            .filter(|i| matches!(i, Item::Raster { .. }))
+            .count(),
+        6
+    );
+    assert!(page.items().any(|i| matches!(
+        i,
+        Item::Text {
+            label: "More cards",
+            ..
+        }
+    )));
+}

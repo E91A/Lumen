@@ -6,12 +6,15 @@ pub struct Mark {
     offset: usize,
     count: u16,
     raster: usize,
+    scaled: u64,
 }
 
 pub struct Builder {
     bytes: Vec<u8>,
     count: u16,
     raster: usize,
+    scaled: u64,
+    width: u16,
     exhausted: bool,
 }
 
@@ -38,6 +41,8 @@ impl Builder {
             bytes,
             count: 0,
             raster: 0,
+            scaled: 0,
+            width,
             exhausted: false,
         };
         this.text(title)?;
@@ -208,7 +213,13 @@ impl Builder {
         }
         self.count += 1;
         self.raster += bytes;
+        self.scaled += super::scaled_pixels(self.width, area);
         Some(&mut self.bytes[start..])
+    }
+
+    pub fn raster_fits(&self, area: Bounds, bytes: usize) -> bool {
+        bytes <= self.raster_remaining()
+            && self.scaled + super::scaled_pixels(self.width, area) <= super::MAX_SCALED_PIXELS
     }
 
     pub fn raster_remaining(&self) -> usize {
@@ -220,6 +231,7 @@ impl Builder {
             offset: self.bytes.len(),
             count: self.count,
             raster: self.raster,
+            scaled: self.scaled,
         }
     }
 
@@ -237,6 +249,7 @@ impl Builder {
         }
         self.bytes.truncate(start.offset);
         self.raster = start.raster;
+        self.scaled = start.scaled;
         self.count = start.count;
         self.exhausted = false;
         self.mark_partial();

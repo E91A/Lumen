@@ -277,10 +277,7 @@ impl Pictures {
         if w <= 0 || h <= 0 {
             return Some(true);
         }
-        if !(-8192..=8192).contains(&x)
-            || !(-8192..=119800).contains(&y)
-            || i64::from(w) * i64::from(h) > 2_400_000
-        {
+        if !(-8192..=8192).contains(&x) || !(-8192..=119800).contains(&y) {
             return Some(false);
         }
         let area = Bounds { x, y, w, h };
@@ -297,7 +294,8 @@ impl Pictures {
         let width = (x1 - x0) as u16;
         let height = (y1 - y0) as u16;
         let bytes = (x1 - x0) * (y1 - y0) * 4;
-        if bytes > out.raster_remaining() {
+        if !out.raster_fits(area, bytes) {
+            out.mark_partial();
             return Some(false);
         }
         let stride = usize::from(p.width) * 4;
