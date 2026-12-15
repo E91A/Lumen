@@ -111,6 +111,8 @@ impl BrowserService {
             if native && !ok && cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
                 let label = match field {
                     "Could not find this site." => "dns",
+                    lumen_internet::TRACKER_BLOCKED => "tracking",
+                    "Check the hardware clock." => "clock",
                     "Only public HTTPS sites are available." => "non-public",
                     "The resource server did not permit this origin." => "cors",
                     "Unsupported content type or encoding." => "mime",

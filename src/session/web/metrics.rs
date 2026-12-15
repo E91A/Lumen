@@ -44,6 +44,8 @@ pub(super) fn failure(reason: &str) {
         "limit"
     } else if reason.starts_with("Could not find") {
         "dns"
+    } else if reason == "Check the hardware clock." {
+        "clock"
     } else if reason.contains("TLS") {
         "tls"
     } else if reason.starts_with("HTTP ") {

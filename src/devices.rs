@@ -1,5 +1,6 @@
 pub mod pci;
 pub mod pixel;
+pub mod rtc;
 pub mod sound;
 pub mod usb;
 pub mod virtio;

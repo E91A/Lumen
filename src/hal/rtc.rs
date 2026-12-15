@@ -1,68 +1,34 @@
 use super::io::{read, write};
-use lumen::desktop::Clock;
+use crate::arch::timer;
+use lumen::{
+    desktop::Clock,
+    devices::rtc::{self, Reading},
+};
 
 fn reg(index: u8) -> u8 {
     write(0x70, index);
     read(0x71)
 }
 
-struct Snapshot {
-    year: u16,
-    month: u8,
-    day: u8,
-    hour: u8,
-    minute: u8,
-    second: u8,
-}
-
-fn snapshot() -> Option<Snapshot> {
-    for _ in 0..16 {
-        if reg(10) & 0x80 != 0 {
-            continue;
+fn snapshot() -> Option<Reading> {
+    let start = timer::ticks();
+    let mut retries = 0;
+    rtc::snapshot(reg, || {
+        retries += 1;
+        if retries >= 4096 || timer::ticks().wrapping_sub(start) >= 2 {
+            return false;
         }
-        let second = reg(0);
-        let flags = reg(11);
-        let convert = |b: u8| {
-            if flags & 4 != 0 {
-                return Some(b);
-            }
-            if b & 15 > 9 || b >> 4 > 9 {
-                return None;
-            }
-            Some((b >> 4) * 10 + (b & 15))
-        };
-        let minute = convert(reg(2))?;
-        let raw_hour = reg(4);
-        let mut hour = convert(raw_hour & 0x7f)?;
-        if flags & 2 == 0 {
-            if !(1..=12).contains(&hour) {
-                return None;
-            }
-            hour = hour % 12 + if raw_hour & 0x80 != 0 { 12 } else { 0 };
+        for _ in 0..64 {
+            core::hint::spin_loop();
         }
-        let day = convert(reg(7))?;
-        let month = convert(reg(8))?;
-        let year = 2000 + u16::from(convert(reg(9))?);
-        if reg(10) & 0x80 == 0 && reg(0) == second {
-            return Some(Snapshot {
-                year,
-                month,
-                day,
-                hour,
-                minute,
-                second: convert(second)?,
-            });
-        }
-    }
-    None
+        true
+    })
 }
 
 pub fn sample() -> Option<Clock> {
-    let s = snapshot()?;
-    Clock::from_local(s.year, s.month, s.day, s.hour, s.minute)
+    snapshot()?.clock()
 }
 
 pub fn utc() -> Option<u64> {
-    let s = snapshot()?;
-    Clock::unix_seconds(s.year, s.month, s.day, s.hour, s.minute, s.second)
+    snapshot()?.utc()
 }
