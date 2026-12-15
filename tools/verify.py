@@ -81,6 +81,10 @@ def commands(options):
             python("profile_web_test", *(["--live"] if options.live else [])),
         )
         yield (
+            "VirtIO desktop, browser and encrypted profile at 128 MiB",
+            python("profile_web_test", "--virtio", *(["--live"] if options.live else [])),
+        )
+        yield (
             "Guest memory and input timings",
             python("performance_test", "--name", "current", "--trials", "5"),
         )

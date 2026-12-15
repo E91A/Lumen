@@ -10,9 +10,9 @@ from optical import ISO
 from paths import OUT
 from vm import Guest
 
-def install(target):
+def install(target, machine):
     create_disk(target)
-    with Guest(image=ISO, system=target, native="e1000", ram=128) as guest:
+    with Guest(image=ISO, system=target, **machine) as guest:
         choose(guest)
         step(guest, "Complete", timeout=250)
         guest.key("down")
@@ -32,6 +32,10 @@ def exercise(g, live):
     g.wait("DESKTOP ready", timeout=180)
     g.wait("PROFILE encrypted=true")
     g.wait("READER response=status")
+    if g.controller == "virtio":
+        g.wait("GPU virtio 2D ready")
+        g.wait("READER transport=Virtio Ethernet")
+        g.wait("DRIVE bus=VirtIO")
     used = re.search(r"DESKTOP ready ticks=\d+ used=(\d+)KiB", g.log())
     if not used or int(used[1]) > 20480:
         raise AssertionError("Installed desktop exceeded its memory budget")
@@ -50,7 +54,7 @@ def exercise(g, live):
         g.wait("WEB frame=1", after=mark, timeout=45)
         g.wait("NETWORK idle_kib=512", after=mark, timeout=90)
         time.sleep(0.4)
-        g.capture("profile-browser")
+        g.capture("profile-browser-virtio" if g.controller == "virtio" else "profile-browser")
     else:
         g.wait("READER response=error", after=mark)
         g.wait("NETWORK idle_kib=512", after=mark)
@@ -72,18 +76,31 @@ def exercise(g, live):
         raise AssertionError("Browser or network state survived the profile lock")
     g.type_text(PASSPHRASE + "\n")
     g.wait("PROFILE unlocked", timeout=180, after=mark)
-    if any(w in g.log() for w in ("WEB page stopped", "KERNEL PANIC", "APP fault=", PASSPHRASE)):
+    if any(
+        w in g.log()
+        for w in (
+            "WEB page stopped",
+            "KERNEL PANIC",
+            "APP fault=",
+            "GPU timeout",
+            "GPU stopped",
+            PASSPHRASE,
+        )
+    ):
         raise AssertionError("The browser or another process failed")
     print(
-        f"PASS  installed 128 MiB, {used[1]} KiB desktop, web, native EXE and encrypted re-entry",
+        f"PASS  installed {g.controller}, 128 MiB, {used[1]} KiB desktop, web, native EXE and encrypted re-entry",
         flush=True,
     )
 
-def check(live=False):
+def check(live=False, virtio=False):
+    machine = {"ram": 128, "native": "e1000"}
+    if virtio:
+        machine.update(native="virtio-net-pci", graphics="virtio", controller="virtio")
     with tempfile.TemporaryDirectory(dir=OUT) as work:
         target = Path(work) / "browser-pc.img"
-        install(target)
-        with Guest(image=None, system=target, native="e1000", ram=128) as g:
+        install(target, machine)
+        with Guest(image=None, system=target, **machine) as g:
             try:
                 exercise(g, live)
             except Exception:
@@ -97,4 +114,8 @@ if __name__ == "__main__":
         description="Run a 128 MiB installed desktop with an active browser, then lock it.\nThe optional live check visits only https://www.iana.org/ in the guest.\n"
     )
     parser.add_argument("--live", action="store_true")
-    check(parser.parse_args().live)
+    parser.add_argument(
+        "--virtio", action="store_true", help="Use VirtIO graphics, disk and Ethernet"
+    )
+    args = parser.parse_args()
+    check(args.live, args.virtio)

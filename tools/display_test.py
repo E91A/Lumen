@@ -1,6 +1,6 @@
 import argparse
 import time
-from PIL import Image
+from PIL import Image, ImageChops
 
 from paths import OUT
 from vm import Guest
@@ -12,6 +12,18 @@ ADAPTERS = {
     "qxl": "1b36:0100",
     "cirrus": "1013:00b8",
 }
+
+def cursor(guest, pixels):
+    area = (0, 0, pixels.width, pixels.height - 90)
+    for dx, dy, name in [(-780, -350, "moved"), (780, 350, "restored")]:
+        guest.move(dx, dy)
+        time.sleep(0.55)
+        path = f"display-virtio-{name}"
+        guest.capture(path)
+        with Image.open(OUT / (path + ".png")) as changed:
+            difference = ImageChops.difference(changed.convert("RGB"), pixels).crop(area)
+        if bool(difference.getbbox()) != (name == "moved"):
+            raise AssertionError(f"Incorrect VirtIO pointer repaint after {name}")
 
 def check(selected=None):
     for adapter in selected or ADAPTERS:
@@ -43,6 +55,8 @@ def check(selected=None):
                 )
                 if mark < 40 or text < 350:
                     raise AssertionError(f"Missing desktop for {adapter}. Logo {mark}, text {text}")
+                if adapter == "virtio":
+                    cursor(guest, pixels)
                 print(
                     f"PASS  {adapter} {screen.width}x{screen.height} {ADAPTERS[adapter]}",
                     flush=True,
