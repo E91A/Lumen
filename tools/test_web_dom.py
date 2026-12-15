@@ -1221,6 +1221,29 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(no["masks"], [])
         self.assertEqual(yes["requests"] + no["requests"], [])
 
+    def test_opening_a_popover_preserves_the_surrounding_control_row(self):
+        page = dict(
+            mode="READ",
+            mask=2,
+            nonce="",
+            html="""
+        <div><button popovertarget=panel>More</button> <button>Options</button>
+        <div id=panel popover>Popover</div></div>
+        """,
+        )
+        before, opened, closed = evaluate(
+            [
+                page,
+                dict(page, keys=[{"click": "More"}]),
+                dict(page, keys=[{"click": "More"}, "Escape"]),
+            ]
+        )
+        self.assertIn("Popover", opened["text"])
+        self.assertEqual(len(before["groups"]), 1)
+        self.assertEqual(before["groups"][0], opened["groups"][0])
+        self.assertEqual(opened["groups"][1][0], "column")
+        self.assertEqual(before["groups"], closed["groups"])
+
     def test_closed_popovers_and_declarative_controls_work_without_scripts(self):
         html = """
         <p>Page</p>

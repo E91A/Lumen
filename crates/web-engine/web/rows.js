@@ -12,7 +12,7 @@
                 continue;
             }
             const style = child._computed?.raw;
-            if (!style) continue;
+            if (!style || topLayers.has(child)) continue;
             if (
                 child.localName === 'br' ||
                 style.position === 'fixed' ||
