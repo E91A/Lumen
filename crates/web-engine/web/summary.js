@@ -107,6 +107,13 @@
         }
     }
 
+    function paintedArea(style) {
+        if (!style.background || !(style.background >>> 24)) return false;
+        const w = unit(style.raw.width, style.font, page.width);
+        const h = unit(style.raw.height, style.font, page.height);
+        return (w ?? page.width) > 0 && h > 0;
+    }
+
     function needsSummary(body, level = 0) {
         if (
             page.local ||
@@ -116,6 +123,7 @@
         if (!body?._computed || level > LIMIT.depth) return true;
         if (
             interactive.has(body.localName) ||
+            (level > 0 && paintedArea(body._computed)) ||
             pictureNodes.get(body)?.picture ||
             body._computed.raw['background-image']?.includes('url(')
         )

@@ -440,7 +440,13 @@
         if (lastId > 512) port.collect();
         const html = document.documentElement._computed,
             body = document.body._computed;
-        enqueue(page.scripts ? { parent: 0, element: document.documentElement._id } : { parent: 0 });
+        const root = page.scripts
+            ? { parent: 0, element: document.documentElement._id }
+            : { parent: 0 };
+        const height = html && unit(html.raw.height, html.font, page.height);
+        if (Number.isFinite(height) && height >= 0)
+            root.css = { size: [null, Math.min(height, 120000)] };
+        enqueue(root);
         if (html && body) add(document.body, 0, 1);
         for (const el of topLayers) {
             if (!rendered(el)) continue;

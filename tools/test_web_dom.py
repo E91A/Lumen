@@ -793,6 +793,19 @@ class DocumentPolicy(unittest.TestCase):
         </script>
         """)
 
+    def test_textless_colored_box_and_root_height_survive_resize(self):
+        html = """<title>Shapes</title><style>html{height:100%}body{height:inherit;margin:0}
+        div{background-color:green;width:50%;height:50%}</style><div></div>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+        wide = {**case, "steps": [dict(event="RESIZE\t940\t610\t0")]}
+        flat = {**case, "html": html.replace("height:50%", "height:0")}
+        initial, resized, empty = evaluate([case, wide, flat])
+        self.assertIn([None, 450], initial["boxes"])
+        self.assertIn([None, 610], resized["boxes"])
+        self.assertIn(["50%", "50%"], initial["boxes"])
+        self.assertEqual(initial["title"], "Shapes")
+        self.assertEqual(empty["title"], "Page summary")
+
     def test_inactive_media_do_not_crowd_out_visible_rules(self):
         other = "".join(f".focus{{margin:{i}px}}" for i in range(810))
         html = f"""<style>@media print{{{other}}}.late{{display:none}}</style>
