@@ -27,6 +27,7 @@ SCREENS = (
     "saved-programs",
     "three-processes",
     "win32-window",
+    "win32-form",
     "stopwatch",
     "security",
     "scan-program",
