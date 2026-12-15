@@ -3,7 +3,7 @@ name = "lumen-internet"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Lumen's native opt-in read-only HTTPS client"
+description = "Lumen's native read-only HTTPS client with tracking protection"
 
 [dependencies]
 rustls = { version = "0.23", default-features = false, features = ["custom-provider", "tls12"] }

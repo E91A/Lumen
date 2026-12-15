@@ -3,35 +3,65 @@ use core::cmp::Ordering;
 const INDEX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/trackers.idx"));
 const DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/trackers.dat"));
 
+const CODES: &[u8; 512] = include_bytes!(concat!(env!("OUT_DIR"), "/trackers.codes"));
+
 fn offset(i: usize) -> usize {
     let start = i * 4;
     u32::from_le_bytes(INDEX[start..start + 4].try_into().unwrap()) as usize
+}
+
+fn head(start: usize) -> &'static [u8] {
+    &DATA[start + 1..start + 1 + usize::from(DATA[start])]
+}
+
+fn length(n: u8, at: &mut usize) -> usize {
+    if n < 15 {
+        return usize::from(n);
+    }
+    let value = DATA[*at];
+    *at += 1;
+    usize::from(value)
+}
+
+fn expand(at: usize, output: &mut [u8]) -> usize {
+    let mut pos = at * 8;
+    for ch in output {
+        let i = pos >> 3;
+        let pair = u16::from_le_bytes([DATA[i], DATA[i + 1]]);
+        let token = usize::from((pair >> (pos & 7)) as u8) * 2;
+        *ch = CODES[token];
+        pos += usize::from(CODES[token + 1]);
+    }
+    pos.div_ceil(8)
 }
 
 fn contains(target: &[u8]) -> bool {
     let (mut low, mut high) = (0, INDEX.len() / 4 - 1);
     while low < high {
         let middle = low + (high - low) / 2;
-        let cursor = offset(middle);
-        let end = cursor + 2 + usize::from(DATA[cursor + 1]);
-        if &DATA[cursor + 2..end] <= target {
-            low = middle + 1;
-        } else {
-            high = middle;
+        match head(offset(middle)).cmp(target) {
+            Ordering::Equal => return true,
+            Ordering::Less => low = middle + 1,
+            Ordering::Greater => high = middle,
         }
     }
     if low == 0 {
         return false;
     }
-    let mut entries = &DATA[offset(low - 1)..offset(low)];
+    let start = offset(low - 1);
+    let end = offset(low);
+    let first = head(start);
+    let mut at = start + 1 + first.len();
     let mut current = [0u8; 253];
-    while !entries.is_empty() {
-        let start = usize::from(entries[0]);
-        let length = usize::from(entries[1]);
-        let end = start + length;
-        current[start..end].copy_from_slice(&entries[2..2 + length]);
-        match current[..end].cmp(target) {
-            Ordering::Less => entries = &entries[2 + length..],
+    current[..first.len()].copy_from_slice(first);
+    while at < end {
+        let lengths = DATA[at];
+        at += 1;
+        let prefix = length(lengths >> 4, &mut at);
+        let size = prefix + 1 + length(lengths & 15, &mut at);
+        at = expand(at, &mut current[prefix..size]);
+        match current[..size].cmp(target) {
+            Ordering::Less => (),
             Ordering::Equal => return true,
             Ordering::Greater => return false,
         }
@@ -75,7 +105,8 @@ mod tests {
                 assert!(contains(&bytes), "{entry}");
             }
         }
-        assert!(DATA.len() + INDEX.len() < 1300 * 1024);
+        let bytes = DATA.len() + INDEX.len() + CODES.len();
+        assert!(bytes < 800 * 1024, "Tracker index needs {bytes} bytes");
     }
 
     #[test]
