@@ -68,6 +68,53 @@ class Measurements(unittest.TestCase):
         self.assertEqual(result["first_ms"], 100)
         self.assertEqual(result["elapsed_ms"], 8900)
 
+    def test_active_work_after_an_asset_report_waits_for_the_settled_frame(self):
+        early = "WEB start\nWEB surface=loading\nWEB frame=1\nWEB assets js=3 css=2\n"
+        busy = early + "WEB worker=busy\n"
+        second = busy + "WEB worker=idle\nWEB worker=busy\n"
+        ready = second + "WEB surface=content text=15\nWEB frame=2\nWEB worker=idle\n"
+        guest = Mock(accel="tcg")
+        guest.log.side_effect = [early, busy, busy, second, second, ready, ready, ready]
+        with (
+            patch("web.measure.time.sleep"),
+            patch(
+                "web.measure.time.monotonic",
+                side_effect=[0.1, 0.5, 6.1, 6.6, 12.0, 12.5, 15.2, 17.6],
+            ),
+        ):
+            result, _ = observe(guest, 0, 0)
+        self.assertEqual(result["state"], "content")
+        self.assertEqual(result["frames"], 2)
+        self.assertEqual(result["first_ms"], 100)
+        self.assertEqual(result["content_ms"], 12500)
+        self.assertEqual(result["elapsed_ms"], 17600)
+        self.assertFalse(result["timed_out"])
+
+    def test_unfinished_work_cannot_extend_the_observation_deadline(self):
+        early = (
+            "WEB start\nWEB frame=1\nWEB surface=content text=1\nWEB assets js=2\nWEB worker=busy\n"
+        )
+        guest = Mock(accel="whpx")
+        guest.log.return_value = early
+        with (
+            patch("web.measure.time.sleep"),
+            patch("web.measure.time.monotonic", side_effect=[0.1, 2.1, 3.2]),
+        ):
+            result, _ = observe(guest, 0, 0, timeout=3)
+        self.assertTrue(result["timed_out"])
+        retry = (
+            early
+            + "WEB scripts stopped\nWEB start\nWEB frame=1\nWEB surface=content text=5\nWEB assets js=0\n"
+        )
+        guest.log.side_effect = [early, retry, retry]
+        with (
+            patch("web.measure.time.sleep"),
+            patch("web.measure.time.monotonic", side_effect=[0.1, 2.1, 4.0]),
+        ):
+            result, _ = observe(guest, 0, 0)
+        self.assertFalse(result["timed_out"])
+        self.assertEqual(result["surface"]["text"], 5)
+
     def test_wait_for_the_asset_report_after_a_long_layout_pass(self):
         first = "WEB start\nWEB frame=1\nWEB surface=content text=15\n"
         done = first + "WEB assets js=0 css=22\nWEB frame=2\nWEB surface=content text=200\n"

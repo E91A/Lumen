@@ -35,6 +35,8 @@ pub(super) struct Worker {
     frame: Frame,
     state: Status,
     deadline: u64,
+    #[cfg(any(feature = "trace-apps", feature = "diagnostics"))]
+    long_turn: bool,
     pending_size: usize,
 }
 
@@ -56,6 +58,8 @@ impl Worker {
             frame: Frame::new(0, 0, Abi::X64),
             state: Status::Inactive,
             deadline: 0,
+            #[cfg(any(feature = "trace-apps", feature = "diagnostics"))]
+            long_turn: false,
             pending_size: 0,
         }
     }
@@ -118,7 +122,17 @@ impl Worker {
         Ok(())
     }
 
+    #[cfg(any(feature = "trace-apps", feature = "diagnostics"))]
+    fn report_turn(&mut self, busy: bool) {
+        if self.long_turn != busy {
+            self.long_turn = busy;
+            crate::log!("WEB worker={}", if busy { "busy" } else { "idle" });
+        }
+    }
+
     pub fn stop(&mut self, arena: &mut Arena) {
+        #[cfg(any(feature = "trace-apps", feature = "diagnostics"))]
+        self.report_turn(false);
         self.state = Status::Inactive;
         self.pending_size = 0;
         self.heap.clear(arena);
@@ -224,8 +238,13 @@ impl Worker {
         if !self.ready() || self.frame.rip >= 1 << 47 || self.frame.rsp >= 1 << 47 {
             return Err(Failure::Protocol);
         }
-        if timer::ticks() >= self.deadline {
+        let now = timer::ticks();
+        if now >= self.deadline {
             return Err(Failure::Expired);
+        }
+        #[cfg(any(feature = "trace-apps", feature = "diagnostics"))]
+        if self.deadline - now <= TIMEOUT - timer::HZ / 4 {
+            self.report_turn(true);
         }
         arch::disable_timer();
 
@@ -274,6 +293,8 @@ impl Worker {
                     || self.mem.writable(f.rcx, f.rdx as usize)) =>
             {
                 self.state = Status::Waiting(f.rcx, f.rdx as usize);
+                #[cfg(any(feature = "trace-apps", feature = "diagnostics"))]
+                self.report_turn(false);
                 Ok(Trap::Receive)
             }
             2 => Ok(Trap::Present(f.rcx, f.rdx as usize)),

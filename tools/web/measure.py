@@ -97,14 +97,18 @@ def observe(guest, mark, start, timeout=70):
             + events.count("WEB assets")
             + events.count("WEB heap_kib=")
             + events.count("WEB scripts stopped")
+            + events.count("WEB worker=")
         )
         if updates != count:
             changed = now
             count = updates
         _, marker, current = events.rpartition("WEB scripts stopped")
+        busy = current.rfind("WEB worker=busy") > current.rfind("WEB worker=idle")
         pending = (
-            ("WEB start" in current or marker) and "WEB assets " not in current
-        ) or current.count("NETWORK resource") > current.count("WEB subresource=")
+            busy
+            or (("WEB start" in current or marker) and "WEB assets " not in current)
+            or current.count("NETWORK resource") > current.count("WEB subresource=")
+        )
         visual = last(r"WEB surface=([a-z]+)", current)
         settling = max(4.0, quiet) if visual in ("loading", "summary") else quiet
         if first is not None and not pending and now - max(changed, first) > settling:
