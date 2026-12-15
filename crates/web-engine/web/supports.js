@@ -16,6 +16,8 @@
             case 'background-color':
             case 'border-color':
                 return color(v, -1, 0) !== -1;
+            case 'background-image':
+                return v === 'none' || !!gradientLayer(v, { ink: 0xff20242a, font: 16 });
             case 'mask-image':
             case '-webkit-mask-image':
                 return v === 'none' || /^url\(\s*['"]?data:image\//.test(v);

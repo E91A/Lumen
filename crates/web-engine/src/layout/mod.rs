@@ -2,6 +2,7 @@ mod background;
 mod field;
 mod flow;
 mod font;
+mod gradient;
 mod grid;
 mod intrinsic;
 mod labels;
@@ -70,6 +71,7 @@ struct Node {
     invert: u8,
     backdrop: u8,
     texture: Option<Box<background::Texture>>,
+    gradients: Box<[gradient::Layer]>,
     css: style::Css,
     background: u32,
     stroke: u32,
@@ -154,6 +156,7 @@ impl Node {
             out.push(Item::Shield { area: r })?;
         }
         let fill = self.fill(out, r, radius)?;
+        gradient::paint(&self.gradients, false, fill, radius, out)?;
         if self.backdrop != 0 && fill.w > 0 && fill.h > 0 {
             if let Some(texture) = &self.texture {
                 texture.paint(self.backdrop, fill, images, self.invert, out)?;
@@ -161,6 +164,7 @@ impl Node {
                 images.paint(self.backdrop, fill, self.invert, out)?;
             }
         }
+        gradient::paint(&self.gradients, true, fill, radius, out)?;
         if self.ring {
             update::ring(out, r)?;
         }

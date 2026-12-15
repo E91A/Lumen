@@ -398,6 +398,7 @@
         const height = html && unit(html.raw.height, html.font, page.height);
         if (Number.isFinite(height) && height >= 0)
             root.css = { size: [null, Math.min(height, 120000)] };
+        if (html?.raw['background-image']?.includes('gradient(')) backgroundGradients(html, root);
         enqueue(root);
         if (html && body) add(document.body, 0, 1);
         for (const el of topLayers) {

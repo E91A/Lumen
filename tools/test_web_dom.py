@@ -115,7 +115,8 @@ async function test(page) {
     const decorated=frame.nodes.flatMap(n=>n.runs||[]).filter(s=>s.background||s.left||s.right).map(s=>[s.text,s.left,s.right,s.background,s.radius]);
     const tints=frame.nodes.filter(n=>n.picture).map(n=>n.tint??null);
     const paints=frame.nodes.filter(n=>n.runs?.length).map(n=>[n.runs[0].color,n.background??0]);
-    return {text, groups, rows, decorated, cells, masks, vectors, tints, paints, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const gradients=frame.nodes.filter(n=>n.gradients).map(n=>n.gradients);
+    return {text, groups, rows, decorated, cells, masks, vectors, tints, paints, gradients, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -1298,6 +1299,41 @@ document.querySelector('main').appendChild(icon);
                 [0xFF2468BC, 0],
                 [0xFF2468BC, 0],
             ],
+        )
+
+    def test_gradient_layers_resolve_current_color_direction_and_relative_units(self):
+        html = """
+        <style>
+        body {color:#302055;--sky:#135778}
+        .lead {background:radial-gradient(48rem 30rem at 85% 0%,color-mix(in srgb,white 20%,transparent),transparent 70%), linear-gradient(160deg,currentColor,var(--sky) 45%,navy)}
+        .edge {background-image:linear-gradient(to top right,red 0 25%,blue 25% 80%)}
+        .empty {background:linear-gradient(transparent,transparent)}
+        </style>
+        <div class=lead>Intro</div><div class=edge>Edge</div><div class=empty>Empty</div>"""
+        page = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]
+        self.assertEqual(len(page["gradients"]), 2)
+        (light, base), (edge,) = page["gradients"]
+        self.assertEqual(light["radial"]["position"], ["85%", "0%"])
+        self.assertEqual(light["radial"]["size"], [768, 480])
+        self.assertEqual(light["stops"], [[0x33FFFFFF, None], [0, "70%"]])
+        self.assertEqual(base["angle"], 160)
+        self.assertEqual(
+            base["stops"], [[0xFF302055, None], [0xFF135778, "45%"], [0xFF000080, None]]
+        )
+        self.assertEqual(edge["corner"], [1, -1])
+        self.assertEqual([x[1] for x in edge["stops"]], [0, "25%", "25%", "80%"])
+        self.assertEqual(page["requests"], [])
+
+    def test_gradient_limits_and_image_layer_order(self):
+        html = """
+        <div style="background-image:linear-gradient(.25turn,red,blue),url(/a.png),linear-gradient(to left,#eef,#ffe)">Layers</div>
+        <div style="background-image:linear-gradient(red,blue,red,blue,red,blue,red,blue,red)">Long</div>
+        <div style="background-image:radial-gradient(circle -20px,red,blue)">Bad</div>
+        <div style="background-image:linear-gradient(to left right,red,blue)">Bad</div>"""
+        page = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]
+        self.assertEqual(len(page["gradients"]), 1)
+        self.assertEqual(
+            [(x["angle"], x["over"]) for x in page["gradients"][0]], [(90, True), (270, False)]
         )
 
     def test_vector_paints_resolve_only_color_tokens(self):

@@ -12,7 +12,7 @@
                 size = [];
             for (let i = 0; i < parts.length && i < 2; i++) {
                 for (const word of splitOutside(parts[i], /\s/)) {
-                    if (/^url\(/i.test(word)) image = word;
+                    if (/^(?:url|linear-gradient|radial-gradient)\(/i.test(word)) image = word;
                     else if (/^(repeat(-[xy])?|no-repeat)$/.test(word)) repeat = word;
                     else if (color(word, -1, 0) !== -1) ink = word;
                     else if (
@@ -47,6 +47,23 @@
         return attempt(() => new URL(src, base || page.location.href).href) || '';
     }
 
+    function backgroundPosition(position, font) {
+        const horizontal = k => k === 'left' || k === 'right';
+        const vertical = k => k === 'top' || k === 'bottom';
+        let [x = '0%', y = 'center'] = position;
+        if (vertical(x) || horizontal(y)) [x, y] = [y, x];
+        const toLength = value => unit(value, font);
+
+        function offset(word) {
+            if (word === 'center') return '50%';
+            if (word === 'top' || word === 'left') return 0;
+            if (word === 'bottom' || word === 'right') return '100%';
+            return toLength(word);
+        }
+
+        return [offset(x), offset(y)];
+    }
+
     function placementForBackground(style, index, prefix = 'background-') {
         function layer(name, fallback) {
             const value = style.raw[prefix + name];
@@ -57,22 +74,15 @@
 
         const size = layer('size', 'auto');
         const position = splitOutside(layer('position', '0% 0%'), /\s/);
-        const horizontal = k => k === 'left' || k === 'right';
-        const vertical = k => k === 'top' || k === 'bottom';
-        let [x = '0%', y = 'center'] = position;
-        if (vertical(x) || horizontal(y)) [x, y] = [y, x];
-        const toLength = value => unit(value, style.font);
-
-        function offset(word) {
-            if (word === 'center') return '50%';
-            if (word === 'top' || word === 'left') return 0;
-            if (word === 'bottom' || word === 'right') return '100%';
-            return toLength(word);
-        }
-
-        const output = { position: [offset(x), offset(y)], repeat: layer('repeat', 'repeat') };
+        const output = {
+            position: backgroundPosition(position, style.font),
+            repeat: layer('repeat', 'repeat'),
+        };
         if (size === 'cover' || size === 'contain') output.fit = size;
-        else output.size = splitOutside(size, /\s/).slice(0, 2).map(toLength);
+        else
+            output.size = splitOutside(size, /\s/)
+                .slice(0, 2)
+                .map(v => unit(v, style.font));
         return output;
     }
 
@@ -99,7 +109,14 @@
 
     function backgroundImage(element, style, box) {
         const value = style.raw['background-image'];
-        if (!page.images || !value || !/url\(/i.test(value)) return;
+        if (!value) return;
+        if (
+            /(?:linear|radial)-gradient\(/i.test(value) &&
+            style.raw['background-clip'] !== 'text' &&
+            style.raw['-webkit-background-clip'] !== 'text'
+        )
+            backgroundGradients(style, box);
+        if (!page.images || !/url\(/i.test(value)) return;
         const layers = splitOutside(value, /,/);
         const index = layers.findIndex(v => /^url\(/i.test(v));
         if (index < 0 || index >= 8) return;

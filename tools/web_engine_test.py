@@ -37,7 +37,7 @@ input { width: 250px; height: 42px; margin: 12px; }
 <img alt="Unsupported" width="72" height="48" src="data:image/png;base64,YmFk">
 </div>
 <noscript><div style="background:#5b37a0;height:26px">No page scripts</div></noscript>
-<div style="height:600px"></div>
+<div style="height:600px"><div style="width:384px;height:32px;background:radial-gradient(circle 12px at 50% 50%,#11bb88 80%,transparent),linear-gradient(to right, #d42c42 35%,#375cbf 65%)"></div></div>
 <button type="button" id="check" style="width:160px;height:40px">Check selection</button>
 <script nomodule>window.nomoduleRan=true</script>
 <template><script>window.templateRan=true</script></template>
@@ -409,6 +409,9 @@ def local(g, p, total):
             ((681, 377), (33, 144, 225)),
             ((765, 377), (17, 187, 136)),
             ((550, 414), (91, 55, 160)),
+            ((269, 444), (212, 44, 66)),
+            ((429, 444), (17, 187, 136)),
+            ((565, 444), (55, 92, 191)),
         ]:
             actual = screen.getpixel(point)[:3]
             if max(abs(a - b) for a, b in zip(actual, expected)) > 3:
@@ -416,7 +419,7 @@ def local(g, p, total):
                     f"Image or noscript paint at {point} expected {expected}, got {actual}"
                 )
     print(
-        "PASS  isolated PNG alpha, JPEG, lossless and lossy WebP, GIF, inline SVG and inverted nested sprite crop, invalid image fallback and noscript paint",
+        "PASS  isolated PNG alpha, JPEG, lossless and lossy WebP, GIF, inline SVG and inverted nested sprite crop, gradient layers, invalid image fallback and noscript paint",
         flush=True,
     )
     p.click(895, 649)

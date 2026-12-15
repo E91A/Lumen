@@ -63,6 +63,7 @@ SCRIPTS = (
     "modules",
     "vector",
     "pictures",
+    "gradient",
     "background",
     "forms",
     "picker",
