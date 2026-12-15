@@ -214,6 +214,7 @@
     }
 
     function indexStyle(rule, declarations, media) {
+        if (!canMatch(rule)) return;
         const entry = { rule, declarations, media, order: styles.length };
         styles.push(entry);
         let list = styleIndex.get(rule.index);
@@ -236,6 +237,26 @@
         if (el.id) add('#' + el.id);
         if (el.className) for (const name of classesOf(el)) add('.' + name);
         for (const name in el._attributes) add('[' + name + ']');
+    }
+
+    let candidates;
+
+    function indexCandidate(el, key) {
+        const found = candidates.map.get(key);
+        if (found === null) return;
+        if (found) {
+            if (found.length === 6) candidates.map.set(key, null);
+            else found.push(el);
+        } else if (candidates.map.size < 4096) candidates.map.set(key, [el]);
+        else candidates.capped = true;
+    }
+
+    function canMatch(rule) {
+        if (!candidates || rule.dynamic || rule.index === '*') return true;
+        const list = candidates.map.get(rule.index);
+        if (list === undefined) return candidates.capped;
+        if (!list || !rule.parts) return true;
+        return list.some(el => matches(el, rule));
     }
 
     function applicable(el) {
@@ -277,17 +298,25 @@
         const attributes = page.scripts
             ? null
             : new Set(['@', '@open', '@checked', '@value', '@disabled', '@selected', '@style']);
+        if (attributes) candidates = { map: new Map(), capped: false };
         walk(document, el => {
             if (el.nodeType !== 1) return;
-            names.add(el.localName);
+            if (attributes) {
+                styleKeys(el, key => {
+                    indexCandidate(el, key);
+                    if (key[0] !== '[') names.add(key);
+                });
+            } else {
+                names.add(el.localName);
+                if (el.id) names.add('#' + el.id);
+                if (el.className) for (const name of classesOf(el)) names.add('.' + name);
+            }
             if (attributes && attributes.size <= 512) {
                 for (const name in el._attributes) {
                     if (name.length <= 96) attributes.add('@' + name);
                     if (attributes.size > 512) break;
                 }
             }
-            if (el.id) names.add('#' + el.id);
-            if (el.className) for (const name of classesOf(el)) names.add('.' + name);
         });
         staticNames = [...names].join('\n');
         if (attributes && attributes.size <= 512 && names.size + attributes.size < 4096) {

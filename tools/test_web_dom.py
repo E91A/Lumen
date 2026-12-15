@@ -17,6 +17,7 @@ async function test(page) {
     const evaluate = source => vm.runInContext(source, context, {timeout: 2000});
     context.__lumen = {
         execute: evaluate,
+        filterStyles: value=>value,
         stage() {},
         collect() {},
         now: () => clock,
@@ -791,6 +792,17 @@ class DocumentPolicy(unittest.TestCase):
         }
         </script>
         """)
+
+    def test_static_selectors_preserve_interactions_and_late_rules(self):
+        unused = "".join(f".box[data-index='{i}'] .detail{{height:10px}}" for i in range(900))
+        html = f"""<style>{unused}.detail{{display:none}}details[open] .detail{{display:block}}
+            .irrelevant{{display:none}}</style><details class=box data-index=42><summary>More</summary>
+            <p class=detail>Shown</p></details><div class=irrelevant>Excluded</div>"""
+        case = dict(mode="READ", mask=2, nonce="", html=html, keys=[{"click": "More"}])
+        result = evaluate([case])[0]
+        self.assertNotIn("Excluded", result["text"])
+        self.assertNotIn("Shown", result["before"])
+        self.assertIn("Shown", result["text"])
 
     def test_large_stylesheet_single_class_rules_and_theme_variables(self):
         unused = "".join(f".c{i}{{height:{i}px}}" for i in range(900))

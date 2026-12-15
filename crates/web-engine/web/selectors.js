@@ -274,7 +274,12 @@
                 }
 
                 if (dynamic) dynamic = 2;
-                else if (/:(hover|focus|checked)/i.test(token)) dynamic = 1;
+                else if (
+                    /:(hover|focus|checked|modal|open|popover-open|disabled|enabled)|\[\s*(checked|disabled|open|value|selected|style)\b/i.test(
+                        token
+                    )
+                )
+                    dynamic = 1;
                 let simple = cache?.get(token);
                 if (simple === undefined) {
                     simple = compound(token, depth);

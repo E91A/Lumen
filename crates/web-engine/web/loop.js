@@ -259,6 +259,7 @@
             rule.text = null;
             dirty();
         }
+        candidates = undefined;
         timers.delete(firstPaint);
         page.waitForStyle = false;
         page.parsed = true;
