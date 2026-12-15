@@ -120,6 +120,12 @@
         pictureNodes.set(element, { complete: true, picture, markup: dynamic ? markup : undefined });
     }
 
+    function imageChanged() {
+        if (!page.scripts && page.parsed && !page.dirty && activeResource?.kind === 'IMAGE')
+            deferPaint(90);
+        dirty();
+    }
+
     function updateImage(element) {
         const src = (element.getAttribute('src') || '').trim();
         if (pictureNodes.get(element)?.src === src) return;
@@ -132,7 +138,7 @@
                 return;
             state.complete = true;
             state.picture = picture;
-            dirty();
+            if (picture || page.scripts) imageChanged();
             element.dispatchEvent(new Event(picture ? 'load' : 'error'));
         }
 

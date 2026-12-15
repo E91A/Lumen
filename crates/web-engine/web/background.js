@@ -88,7 +88,7 @@
                 result.then(p => {
                     if (p && backdrops.get(element) === state) {
                         state.picture = p;
-                        dirty();
+                        imageChanged();
                     }
                 });
             else if (result) state.picture = result;

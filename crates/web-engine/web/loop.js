@@ -234,19 +234,8 @@
         scanningResources = false;
         pump();
         port.stage(12);
-        const firstPaint =
-            lastId > 512 && rules.some(rule => rule.url)
-                ? later(
-                      () => {
-                          page.waitForStyle = false;
-                          dirty();
-                      },
-                      300,
-                      false,
-                      []
-                  )
-                : 0;
-        page.waitForStyle = firstPaint !== 0;
+        const batchStyles = lastId > 512 && rules.some(rule => rule.url);
+        if (batchStyles) deferPaint(300);
         for (const rule of rules) {
             const source = typeof rule.text === 'string' ? rule.text : await rule.text;
             const text = sheetText(rule.el, source) ?? '';
@@ -262,10 +251,10 @@
             if (rule.url) rule.received = !!text;
             rule.text = null;
             dirty();
+            if (batchStyles) deferPaint(300);
         }
         candidates = undefined;
-        timers.delete(firstPaint);
-        page.waitForStyle = false;
+        paintDeadline = 0;
         page.parsed = true;
         port.stage(13);
         if (scripts.length) await runScripts(scripts, false);
@@ -310,6 +299,8 @@
             summaryInput(fields[0], content, fields[1])
         )
             return;
+        if (page.parsed && ['CLICK', 'KEY', 'RESIZE', 'BLUR', 'SCROLL', 'HOVER'].includes(fields[0]))
+            paintDeadline = 0;
         switch (fields[0]) {
             case 'LOAD':
                 viewport(fields[1], fields[2], fields[3]);

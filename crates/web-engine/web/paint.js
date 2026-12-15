@@ -445,7 +445,9 @@
     }
 
     function draw() {
-        if (!page.dirty || page.waitForStyle) return;
+        if (paintDeadline && page.dirty && port.now() < paintDeadline) return;
+        paintDeadline = 0;
+        if (!page.dirty) return;
         styleReads = null;
         refreshSheets();
         if (page.scripts && page.stylesDirty) {

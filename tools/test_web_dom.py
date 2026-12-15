@@ -74,13 +74,22 @@ async function test(page) {
         handler();
     }
     const first=frame?.title;
+    const frames=[];
     if(page.serve){
         for(let ticket=1;ticket<=requests.length && ticket<=32;ticket++){
+            if (page.advance)clock+=page.advance;
             const item=requests[ticket-1];
             const response=page.serve[item]??(item.startsWith("SCRIPT ")?"void 0":"body{margin:0}");
             handler('RESOURCE\t'+ticket+'\t1\n'+response);
             await new Promise(resolve=>setImmediate(resolve));
             handler();
+            frames.push(draws);
+            if(ticket===page.tickAfter){
+                clock+=400;handler("TIMER");handler();
+            }
+            if(ticket===page.resizeAfter){
+                handler("RESIZE\t720\t405\t0");handler();
+            }
         }
     }
     if(page.binary && requests.length===1){
@@ -103,7 +112,7 @@ async function test(page) {
     const masks=frame.nodes.filter(n=>n.texture?.mask).map(n=>[n.texture.mask,n.texture.fit,n.texture.repeat,n.background]);
     const groups=frame.nodes.filter(n=>n.css?.display==='flex').map(n=>[n.css.direction,n.css.wrap,n.css.gap]);
     const decorated=frame.nodes.flatMap(n=>n.runs||[]).filter(s=>s.background||s.left||s.right).map(s=>[s.text,s.left,s.right,s.background,s.radius]);
-    return {text, groups, rows, decorated, cells, masks, vectors, anchored, waiting, draws, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    return {text, groups, rows, decorated, cells, masks, vectors, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -1503,6 +1512,33 @@ class DocumentPolicy(unittest.TestCase):
         result = evaluate([dict(mode="ACTIVE", mask=2, nonce="abc123xy", html=html)])[0]
         self.assertEqual(result["title"], "Safe")
         self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
+
+    def test_slow_stylesheets_show_progress_and_batch_the_rest(self):
+        html = (
+            "".join(f"<link rel=stylesheet href=/s{i}.css>" for i in range(5))
+            + "<p>First</p>"
+            + "<i hidden></i>" * 520
+        )
+        rules = {f"CSS https://example.org/s{i}.css": f"p{{width:{120 + i}px}}" for i in range(5)}
+        page = dict(html=html, mode="READ", mask=3, nonce="", serve=rules, timeout=301)
+        quick, tick, slow = evaluate([page, dict(page, tickAfter=2), dict(page, advance=310)])
+        self.assertIn("First", quick["before"])
+        self.assertEqual(quick["frames"], [1, 1, 1, 1, 2])
+        self.assertEqual(tick["frames"], [1, 1, 2, 2, 3])
+        self.assertGreater(slow["draws"], 2)
+        for result in (quick, tick, slow):
+            self.assertIn([124, None], result["boxes"])
+
+    def test_images_share_paints_and_pending_input_still_updates(self):
+        html = "<p>Text</p>" + "".join(f"<img src=/i{i}.png>" for i in range(5))
+        page = dict(html=html, mode="READ", mask=11, nonce="", serve={}, image=True)
+        quick, tick, resized, broken = evaluate(
+            [page, dict(page, tickAfter=2), dict(page, resizeAfter=1), dict(page, image=False)]
+        )
+        self.assertEqual(quick["frames"], [1, 1, 1, 1, 2])
+        self.assertEqual(tick["frames"], [1, 1, 2, 2, 3])
+        self.assertEqual(resized["frames"], [1, 2, 2, 2, 3])
+        self.assertEqual(broken["draws"], 1)
 
     def test_large_pages_wait_briefly_for_linked_css(self):
         html = "<link rel=stylesheet href=/main.css><p>Visible</p>" + "<i hidden></i>" * 520

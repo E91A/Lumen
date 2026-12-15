@@ -92,6 +92,7 @@
             }
         } else current.reject(new TypeError('Request failed'));
         pump();
+        if (page.parsed && !activeResource) paintDeadline = 0;
     }
 
     define('URL', URL);

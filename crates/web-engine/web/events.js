@@ -305,12 +305,18 @@
         }
     }
 
+    let paintDeadline = 0;
+
+    function deferPaint(delay) {
+        if (!paintDeadline) paintDeadline = port.now() + delay;
+    }
+
     function armTimers() {
-        if (!timers.size) {
+        if (!timers.size && !paintDeadline) {
             port.schedule(0);
             return;
         }
-        let next = Infinity;
+        let next = paintDeadline || Infinity;
         for (const timer of timers.values()) next = Math.min(next, timer.due);
         port.schedule(Math.max(1, Math.ceil(next - port.now())));
     }
