@@ -32,6 +32,10 @@ The instrumented build with image SHA-256 `78f750b6db39e5b7aaa418d2986aa232e3fc9
 
 Keystroke times pool the 15 measurements per row. Timing ends at a validated frame, which can include a page update. The first site frame can arrive before styles, images or scripts have finished loading. The software emulator was particularly slow during one input. These runs overlapped some other guest checks. Memory here covers the page process only. See the [wider page survey](browser-results.md) for peak memory on more sites.
 
+## VirtIO graphics
+
+With the same 128 MiB TCG configuration and no audio or network adapter, the active 1280 × 800 live desktop used 27,376 KiB with a dedicated full-HD transfer buffer and 19,280 KiB after the driver began sharing the compositor’s frame. That saves 8,096 KiB in these instrumented images. The comparison covered the Files window, pointer movement and cursor restoration. All pixels above the bottom panel matched across builds. The standard VGA driver used 19,272 KiB in the second run. [Hardware checks](hardware.md#virtio-devices) also exercise storage and network traffic on the same VM.
+
 ## Where memory goes
 
 - The desktop keeps packed wallpaper rows, indexed artwork and shared glyphs. It redraws damaged rectangles. A small machine can decode just the visible area.

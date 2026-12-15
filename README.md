@@ -29,7 +29,7 @@ Lumen starts with 128 MiB of guest RAM and uses hardware acceleration where avai
 
 ![Setup on the installer](docs/screens/setup.png)
 
-- Add a new, empty 128 MiB virtual disk to the VM, keeping the installer attached. Use IDE, AHCI or NVMe with 512-byte logical sectors.
+- Add a new, empty 128 MiB virtual disk to the VM, keeping the installer attached. Use IDE, AHCI, NVMe or VirtIO block with 512-byte logical sectors. A VirtIO target must support cache flushes.
 - Select **Install Lumen**. Verify the controller, size and target. Type `INSTALL` only for that blank test disk. Setup checks the entire disk for existing data before writing and verifies the installation.
 - Choose **Set up my profile**. Set a unique passphrase of 12 to 96 printable ASCII characters. Re-enter it to confirm. Select the matching keyboard layout on later boots.
 - Press **Ctrl + N** to write a note and **Ctrl + S** to save. Press **Ctrl + Alt + L** to lock. Use the power menu for a clean shutdown. Detach the installer before booting the new disk.
@@ -50,7 +50,7 @@ With Python 3.13 and Pillow installed, run `python tools/setup.py` once to prepa
 
 To create **Lumen - QEMU.cmd** on your own Windows desktop, run `python tools/desktop.py`. If the installed kernel differs from the current build, press Enter to try the latest live build or choose **2** to start your saved installation. The existing disk is never updated automatically.
 
-The virtual PC uses Lumen’s own TCP/IP and TLS stack. `--native-network rtl8139` selects the Realtek adapter in place of the default Intel adapter. **Open apps in Lumen.cmd** offers an optional Windows file picker and antivirus check. **Start with Windows tools.cmd** enables a separate text reader and an opt-in handoff to installed game clients on Windows. The ISO and installed system require none of those helpers.
+The virtual PC uses Lumen’s own TCP/IP and TLS stack. Intel Ethernet is the default. Use `--native-network rtl8139` for Realtek or `--native-network virtio-net-pci` for VirtIO. **Open apps in Lumen.cmd** offers an optional Windows file picker and antivirus check. **Start with Windows tools.cmd** enables a separate text reader and an opt-in handoff to installed game clients on Windows. The ISO and installed system require none of those helpers.
 
 ## More information
 

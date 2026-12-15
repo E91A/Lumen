@@ -14,9 +14,24 @@ The verified machine is a QEMU x86-64 PC with EDK II firmware, a single virtual 
 | `--controller ide` | ATA PIO and PIIX bus-master DMA | Setup, profiles and file reads |
 | `--controller sata` | [AHCI](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf) command and transfer tables | SATA disks on ports 0 through 7 |
 | `--controller nvme` | [NVMe](https://nvmexpress.org/wp-content/uploads/NVM-Express-Base-Specification-Revision-2.1-2024.08.05-Ratified.pdf) controller and queues | Namespace 1 |
+| `--controller virtio` | [VirtIO block](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html) on PCI, `1af4:1001` or `1af4:1042` | First device. Setup needs write access, 512-byte logical sectors and flush support |
 | USB mass storage | xHCI and [Bulk-Only Transport](https://www.usb.org/sites/default/files/usbmassbulk_10.pdf) | Read-only after Setup, LUN 0, 512-byte sectors |
 
 Files can browse additional FAT32, [exFAT](https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification) and [NTFS](https://learn.microsoft.com/en-us/windows/win32/devnotes/master-file-table) volumes read-only. Readers support whole volumes and selected MBR/GPT partitions. Files displays up to 128 items per folder, 16 nested folders and 16 drives. The readers reject unsupported metadata and bound chain traversal. NTFS support includes resident data, ordinary runs, update-sequence records and directory indexes. Sparse, compressed, attribute-list, reparse and EFS files are outside this subset. See [the NTFS format notes](https://github.com/libyal/libfsntfs/blob/main/documentation/New%20Technologies%20File%20System%20%28NTFS%29.asciidoc).
+
+### VirtIO devices
+
+The block, Ethernet and display drivers use the [modern PCI transport and split queues](https://docs.oasis-open.org/virtio/virtio/v1.2/virtio-v1.2.html). They require version 1, non-overlapping capability windows and a supported memory BAR above 4 GiB. A transitional device must expose modern registers. Lumen bounds the number of descriptors, keeps a private record of outstanding requests and checks completion indices, lengths and ownership.
+
+The block driver submits one request at a time, with a 64 KiB maximum transfer and a smaller sector-aligned limit if the device requires one. It verifies the returned status and length before delivering data. A timeout or invalid reply stops the queue. Read-only disks and disks without a negotiated flush command are ineligible for installation. Lumen also rejects a device reporting 4 KiB logical sectors.
+
+Run the following checks on a [built copy](development.md). They use disposable virtual disks. The last check can also take `--live` to visit the IANA home page in the guest.
+
+```powershell
+python tools/install_test.py --controller virtio
+python tools/virtio_test.py
+python tools/profile_web_test.py --virtio
+```
 
 ## Keyboard and pointer
 
@@ -27,14 +42,14 @@ Lumen supports PS/2 keyboard and wheel mouse input. The first compatible [xHCI](
 | Test option | PCI ID | Path | Verified modes |
 | --- | --- | --- | --- |
 | `--graphics std` | `1234:1111` | QEMU VGA, Bochs DISPI modesetting | Five live modes |
-| `--graphics virtio` | `1af4:1050` | Modern Virtio GPU control queue, 2D resource, dirty rectangle transfers | Five live modes |
+| `--graphics virtio` | `1af4:1050` | VirtIO 2D commands with fenced updates to damaged regions | Five live modes |
 | `--graphics vmware` | `15ad:0405` | SVGA II register interface and update FIFO | Five live modes |
 | `--graphics qxl` | `1b36:0100` | UEFI framebuffer | 1280 × 800 at boot |
 | `--graphics cirrus` | `1013:00b8` | UEFI framebuffer | 1024 × 768 at boot |
 
 **Devices** offers 1024 × 768, 1280 × 720, 1280 × 800, 1600 × 900 and 1920 × 1080 on the three modesetting drivers. Boot defaults to 1280 × 800 when available. The framebuffer reader also understands 1366 × 768 and several RGB/BGR pixel layouts. The two firmware paths have no guest QXL or Cirrus command engine. Mode changes last for this boot.
 
-The compositor repaints damaged areas and uses a separate cursor tile. An idle desktop can sleep between timer events. Drawing and window composition are CPU work. The Virtio path uses two-dimensional commands. Lumen has no Direct3D, Vulkan, GPU compute or vendor-specific hardware acceleration.
+The compositor repaints damaged areas and uses a separate cursor tile. An idle desktop can sleep between timer events. Drawing and window composition are CPU work. The VirtIO path uses the compositor’s buffer directly. The driver validates a completion fence before restoring pixels under the pointer or recycling a frame on a mode change. Lumen has no Direct3D, Vulkan, GPU compute or vendor-specific hardware acceleration.
 
 ## Audio
 
@@ -51,9 +66,9 @@ App sound is a per-boot choice. Short clips are limited to 400 ms and app reques
 
 ## Network
 
-The kernel has DMA drivers for [Intel 82540EM](https://www.intel.com/content/dam/doc/manual/pci-pci-x-family-gbe-controllers-software-dev-manual.pdf) (`8086:100e`) and [Realtek RTL8139](https://people.freebsd.org/~wpaul/RealTek/spec-8139c%28160%29.pdf) (`10ec:8139`). A supported adapter on a standalone boot uses Lumen's own DHCP, DNS, IPv4, TCP and TLS stack. The Windows test helper attaches `e1000` by default. Choose `--native-network rtl8139` for Realtek, or `--offline` for no connection. Both adapters use QEMU user-mode networking with no incoming port forwards. The first submitted search or HTTPS visit starts the native network client.
+The three Ethernet drivers use DMA. Lumen supports [Intel 82540EM](https://www.intel.com/content/dam/doc/manual/pci-pci-x-family-gbe-controllers-software-dev-manual.pdf) (`8086:100e`), [Realtek RTL8139](https://people.freebsd.org/~wpaul/RealTek/spec-8139c%28160%29.pdf) (`10ec:8139`) and VirtIO Ethernet (`1af4:1000` or `1af4:1041`). A supported adapter on a standalone boot uses Lumen's own DHCP, DNS, IPv4, TCP and TLS stack. The Windows test helper attaches `e1000` by default. Choose `--native-network rtl8139` for Realtek or `--native-network virtio-net-pci` for VirtIO. Use `--offline` to omit the adapter. All three use QEMU user-mode networking with no incoming port forwards. The first submitted search or HTTPS visit starts the native network client.
 
-`--windows-tools` selects a separate optional text reader with a private virtual hub or COM2 link. `--network e1000`, `--network rtl8139` and `--network serial` select that transport. No guest IP route is attached to the private hub. Windows owns its real network adapter and can report [Wi-Fi signal quality](https://learn.microsoft.com/en-us/windows/win32/api/wlanapi/ns-wlanapi-wlan_realtime_connection_quality) to this helper. The helper does not request SSIDs or change profiles.
+`--windows-tools` selects a separate optional text reader with a private virtual hub or COM2 link. `--network e1000`, `--network rtl8139`, `--network virtio-net-pci` and `--network serial` select that transport. No guest IP route is attached to the private hub. Windows owns its real network adapter and can report [Wi-Fi signal quality](https://learn.microsoft.com/en-us/windows/win32/api/wlanapi/ns-wlanapi-wlan_realtime_connection_quality) to this helper. The helper does not request SSIDs or change profiles.
 
 Native Wi-Fi, Bluetooth, sound input, Windows driver packages, vendor GPU acceleration and a general [WDDM](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/windows-vista-display-driver-model-design-guide) environment remain unsupported. A working virtual device proves compatibility with its tested virtual implementation.
 

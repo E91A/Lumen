@@ -7,6 +7,7 @@ Use an isolated test VM with replaceable data. Lumen is experimental, unsigned a
 - The UEFI startup code checks the EFI file against its medium's SHA-256 record. The optional helper checks a private image snapshot against its adjacent checksum. An attacker who can replace both data and checksums can bypass these checks. Use a trusted release and an isolated VM.
 - Setup accepts a separate, zero-filled test drive after explicit confirmation. A fast initial eligibility check is followed by a full read before the first write. A read error or any existing content stops installation. A write failure after copying begins can leave a partly initialized disk.
 - A supported source of CPU randomness is required for installation, encrypted saves and TLS. The kernel uses [getrandom](https://docs.rs/getrandom/0.4.4/getrandom/) with its RDRAND backend. The test tools select a CPU model with usable hardware-random instructions. No time-based substitute is used for storage keys.
+- Only use trusted virtual hardware. The kernel checks the ranges and responses it processes, including VirtIO request ownership. It has no IOMMU isolation for DMA. A malicious device or hypervisor could read or change guest memory.
 - **Never install a diagnostic or lab disk as a personal system.** The lab profile is disposable and unencrypted. The packaged setup images use the standalone installation path.
 
 ## Encrypted profiles
