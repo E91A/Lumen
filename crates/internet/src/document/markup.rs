@@ -10,7 +10,7 @@ pub enum Token<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub struct Attrs<'a>(&'a str);
+pub struct Attrs<'a>(pub(super) &'a str);
 
 impl<'a> Attrs<'a> {
     pub fn get(self, name: &str) -> Option<&'a str> {
@@ -48,7 +48,7 @@ impl<'a> Attrs<'a> {
     }
 }
 
-fn tag_end(tail: &str) -> Option<usize> {
+pub(super) fn tag_end(tail: &str) -> Option<usize> {
     let mut quote = 0;
     for (i, b) in tail.bytes().enumerate() {
         match b {

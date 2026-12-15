@@ -1,8 +1,11 @@
 pub(super) mod markup;
+mod refresh;
 mod search;
 use super::address::{Url, MAX_URL};
 use alloc::{format, string::String};
 use markup::{Token, Tokens};
+use refresh::alternate;
+pub(super) use refresh::immediate;
 
 const LIMIT: usize = 12 * 1024;
 const ROW_LIMIT: usize = 175;
@@ -41,21 +44,6 @@ fn entity(input: &str) -> Option<(char, usize)> {
         _ => return None,
     };
     Some((value, n + 1))
-}
-
-fn alternate(base: &Url, content: &str) -> Option<Url> {
-    let (delay, target) = content.split_once(';')?;
-    let (key, value) = target.trim().split_once('=')?;
-    let path = value.trim().trim_matches(['\'', '"']);
-    if delay.trim() != "0"
-        || !key.trim().eq_ignore_ascii_case("url")
-        || !path.starts_with('/')
-        || path.starts_with("//")
-    {
-        return None;
-    }
-    let link = base.join(&path.replace("&amp;", "&"))?;
-    (link.host == base.host && link.path != base.path).then_some(link)
 }
 
 impl<'a> Document<'a> {

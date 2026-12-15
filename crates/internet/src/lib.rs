@@ -56,6 +56,7 @@ struct Visit {
     time: u64,
     port_bits: u64,
     redirects: u8,
+    after_refresh: bool,
     phase: Phase,
     origin: Option<String>,
 }
@@ -68,14 +69,22 @@ impl Visit {
         if self.redirects >= 3 {
             return Err("Too many redirects.");
         }
-        if !self.kind.allows(&self.url, &url) {
+        if (self.after_refresh && self.url.host != url.host) || !self.kind.allows(&self.url, &url) {
             return Err("Cross-site resource redirect denied.");
         }
         privacy::guard(&mut url, self.kind)?;
+        if self.url == url {
+            return Err("The page redirects to itself.");
+        }
         self.redirects += 1;
         self.url = url;
         self.phase = Phase::Resolving;
         Ok(())
+    }
+
+    fn follow_refresh(&mut self, next: Url) -> Result<()> {
+        self.after_refresh = true;
+        self.redirect(next)
     }
 
     fn poll(
@@ -126,6 +135,11 @@ impl Visit {
                         if self.kind == Kind::Document
                             && matches!(mime, http::Media::Html | http::Media::Protected(_))
                         {
+                            if let Some(next) = document::immediate(&self.url, &data) {
+                                self.follow_refresh(next)?;
+                                stack.cancel();
+                                return Ok(None);
+                            }
                             *assets = if mime == http::Media::Html {
                                 AssetPolicy::unprotected()
                             } else {
@@ -326,6 +340,7 @@ impl Client {
             time,
             port_bits,
             redirects: 0,
+            after_refresh: false,
             origin,
             phase,
         });
@@ -523,6 +538,48 @@ mod tests {
             assert!(c.visit.is_none());
             assert!(c.poll(26_000, &mut nic).is_none());
         }
+    }
+
+    #[test]
+    fn html_redirects_keep_tracker_checks_origin_and_the_shared_hop_limit() {
+        let mut c = Client::new([2, 0, 1, 2, 3, 4]).unwrap();
+        let mut nic = Nic::default();
+        c.request("ON", 0, None, Some(123), &mut nic);
+        assert_eq!(c.poll(0, &mut nic), Some(ON));
+        let sent = nic.0;
+        c.request(
+            "GET https://example.org/",
+            10,
+            Some(1_800_000_000),
+            Some(9),
+            &mut nic,
+        );
+        let v = c.visit.as_mut().unwrap();
+        let next = |path: &str| {
+            let html = format!(r#"<meta http-equiv="refresh" content="0;url={path}">"#);
+            document::immediate(
+                &Url::parse("https://example.org/").unwrap(),
+                html.as_bytes(),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            v.follow_refresh(next("/cdn-cgi/rum")),
+            Err(privacy::BLOCKED)
+        );
+        assert!(v.follow_refresh(next("/?fbclid=visit")).is_err());
+        assert_eq!(v.redirects, 0);
+        v.follow_refresh(next("/home?utm_source=ads&amp;q=42"))
+            .unwrap();
+        assert_eq!(v.url.path, "/home?q=42");
+        assert!(v
+            .redirect(Url::parse("https://alternate.org/").unwrap())
+            .is_err());
+        v.redirect(v.url.join("/home/").unwrap()).unwrap();
+        v.follow_refresh(next("/landing")).unwrap();
+        assert_eq!(v.redirect(next("/another")), Err("Too many redirects."));
+        assert_eq!(v.url.path, "/landing");
+        assert_eq!(nic.0, sent);
     }
 
     #[test]
