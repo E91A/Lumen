@@ -172,7 +172,11 @@ const observer=new MutationObserver(records=>{
             document.createElement('div').getClientRects().length!==0) return;
         const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
         icon.setAttribute('viewBox','0 0 8 8');
-        icon.style.cssText='display:block;position:absolute;left:710px;top:35px;width:40px;height:40px;--accent:#375cbf';
+        icon.style.cssText='display:block;position:absolute;left:710px;top:35px;width:40px;height:40px;--accent:#375cbf;color:#7838a4';
+        icon.setAttribute('fill','currentColor');
+        const inset=document.createElementNS(icon.namespaceURI,'path');
+        inset.setAttribute('d','M0 0 H2 V2 H0 Z');
+        icon.appendChild(inset);
         const ring=document.createElementNS(icon.namespaceURI,'circle');
         ring.setAttribute('r','3');
         ring.setAttribute('cx','4');
@@ -481,6 +485,7 @@ def local(g, p, total):
     p.click(895, 649)
     pixel(g, "web-dynamic-on", (291, 260), (32, 135, 96))
     pixel(g, "web-dynamic-svg", (967, 233), (55, 92, 191))
+    pixel(g, "web-dynamic-color", (951, 217), (120, 56, 164))
     print(
         "PASS  resource integrity, live DOM order, styles, dynamic SVG, source reflection and UTF-8",
         flush=True,

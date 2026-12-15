@@ -2,6 +2,7 @@ import json
 import shutil
 import subprocess
 import unittest
+from xml.etree import ElementTree
 
 from web_engine import ENGINE, SCRIPTS
 
@@ -1227,6 +1228,34 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(len(page["vectors"]), 2)
         self.assertEqual(page["tints"], [0xFFAABBCC, 0xFF332211, None])
         self.assertIn('stroke="#004400"', page["vectors"][1])
+
+    def test_generated_vectors_serialize_current_color_once_and_inherit_the_cascade(self):
+        html = """<html><body style="color:#334455"><main></main><style>path.accent{color:#345678}</style><script>
+const ns='http://www.w3.org/2000/svg';
+const icon=document.createElementNS(ns,'svg');
+icon.setAttribute('viewBox','0 0 24 24');
+icon.setAttribute('width','16');
+icon.setAttribute('height','16');
+icon.setAttribute('fill','currentColor');
+const stroke=document.createElementNS(ns,'path');
+stroke.setAttribute('d','M2 2L22 2L22 22L2 22Z');
+icon.appendChild(stroke);
+const other=stroke.cloneNode();
+other.setAttribute('color','#56789a');
+icon.appendChild(other);
+const accent=other.cloneNode();
+accent.setAttribute('class','accent');
+icon.appendChild(accent);
+document.querySelector('main').appendChild(icon);
+</script></body></html>"""
+        active = evaluate([dict(mode="ACTIVE", mask=67, nonce="", html=html, image=True)])[0]
+        self.assertTrue(active["vectors"])
+        root = ElementTree.fromstring(active["vectors"][-1])
+        self.assertEqual(root.attrib["color"], "#334455")
+        self.assertEqual(root.attrib["fill"], "currentColor")
+        self.assertNotIn("color", root[0].attrib)
+        self.assertEqual(root[1].attrib["color"], "#56789a")
+        self.assertEqual(root[2].attrib["color"], "#345678")
 
     def test_vector_paints_resolve_only_color_tokens(self):
         html = """

@@ -71,6 +71,11 @@
                 if (attr) attribute(attr, value);
             }
             for (const key of vectorStyles) {
+                if (key === 'color' && style) {
+                    if (el === root || style.ink !== el.parentElement?._computed?.ink)
+                        attribute('color', vectorInk(style.ink));
+                    continue;
+                }
                 const value = style?.raw[key] ?? el.getAttribute(key);
                 if (value) attribute(key, style ? resolveVars(value, style.vars) : value);
             }

@@ -73,6 +73,12 @@
         return value;
     }
 
+    function vectorInk(ink) {
+        const hex = (ink & 0xffffff).toString(16).padStart(6, '0');
+        const alpha = (ink >>> 24).toString(16).padStart(2, '0');
+        return '#' + hex + (alpha === 'ff' ? '' : alpha);
+    }
+
     function vectorColors(element, markup) {
         if (markup.includes('var(')) {
             const vars = element._computed.vars;
@@ -83,15 +89,13 @@
                     if (!value.includes('var(') || --quota < 0) return original;
                     const ink = color(resolveVars(value, vars), -1);
                     if (ink === -1) return original;
-                    const hex = (ink & 0xffffff).toString(16).padStart(6, '0');
-                    const alpha = (ink >>> 24).toString(16).padStart(2, '0');
-                    return start + quote + '#' + hex + (alpha === 'ff' ? '' : alpha) + quote;
+                    return start + quote + vectorInk(ink) + quote;
                 }
             );
         }
         if (!element.hasAttribute('color') && /currentColor/i.test(markup)) {
-            const color = (element._computed.ink & 0xffffff).toString(16).padStart(6, '0');
-            markup = markup.replace(/^<svg\b/i, '<svg color="#' + color + '"');
+            const color = vectorInk(element._computed.ink);
+            markup = markup.replace(/^<svg\b/i, '<svg color="' + color + '"');
         }
         return markup;
     }
@@ -131,7 +135,7 @@
             pictureNodes.set(element, { complete: true, monochrome: true, picture: inlineVector(raw) });
             return;
         }
-        const markup = vectorColors(element, raw);
+        const markup = source ? vectorColors(element, raw) : raw;
         if (markup === previous?.markup) return;
         const dynamic =
             !source || (raw.length <= 8192 && (/currentColor/i.test(raw) || raw.includes('var(')));

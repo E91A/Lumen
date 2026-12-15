@@ -419,10 +419,11 @@
         }
         const align = el.getAttribute('align')?.toLowerCase();
         const hints = tableHints(el);
+        const presentationColor = el._ns === svgNamespace && el.getAttribute('color');
         const popup = el.hasAttribute('popover');
         const dialog = el.localName === 'dialog';
         let table, key;
-        if (cache && parent && !el._inline && !popup && !dialog) {
+        if (cache && parent && !el._inline && !popup && !dialog && !presentationColor) {
             table = cache.get(parent);
             if (!table) cache.set(parent, (table = new Map()));
             key =
@@ -491,6 +492,7 @@
 
         if (defaults[el.localName]) for (const props of defaults[el.localName]) apply(props, -2);
         if (hints) apply(hints, -1);
+        if (presentationColor) apply([['color', presentationColor]], -1);
         if (dialog || (popup && openPopovers.has(el))) {
             const modal = modalStack.includes(el);
             const floating = modal || openPopovers.has(el);
