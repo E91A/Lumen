@@ -1,3 +1,7 @@
+    function closedDetails(e) {
+        return e.localName === 'details' && !e.open;
+    }
+
     function target(e) {
         if (page.modal && !page.modal.contains(e)) return {};
         if (e.disabled || e._computed?.raw['pointer-events'] === 'none') return {};
@@ -49,6 +53,13 @@
                 push(el.alt, c, action);
                 return;
             }
+            if (
+                tag === 'summary' &&
+                el.parentElement?.localName === 'details' &&
+                c.raw['list-style-type'] !== 'none' &&
+                c.raw.display !== 'none'
+            )
+                push(el.parentElement.open ? '▾ ' : '▸ ', c);
             if (tag === 'li' && c.raw['list-style-type'] !== 'none') push('•  ', c);
             if (tag === 'input' || tag === 'textarea') {
                 const type = el.type.toLowerCase();
@@ -173,6 +184,7 @@
                 level > LIMIT.depth ||
                 invisible.has(e.localName) ||
                 e.hidden ||
+                (e.localName === 'dialog' && !e.open) ||
                 (e.localName === 'noscript' && page.scripts) ||
                 (e.localName === 'input' && e.type.toLowerCase() === 'hidden')
             ) {
@@ -192,9 +204,18 @@
             }
             e._computed = c;
             if (e.localName === 'img') updateImage(e);
+            const collapsed = closedDetails(e);
+            let summary = false;
             if (e.localName !== 'select')
                 for (const child of e.childNodes) {
                     if (child.nodeType === 1) {
+                        if (collapsed) {
+                            if (summary || child.localName !== 'summary') {
+                                delete child._computed;
+                                continue;
+                            }
+                            summary = true;
+                        }
                         visit(child, c, level + 1, full);
                         if (child._reactive) e._reactive = true;
                     }
@@ -353,7 +374,10 @@
                 return;
             }
             let container = /flex|grid/.test(c.raw.display);
-            if (interactive.has(el.localName) || (!container && el.childNodes.every(inline))) {
+            if (
+                interactive.has(el.localName) ||
+                (!container && !closedDetails(el) && el.childNodes.every(inline))
+            ) {
                 if (interactive.has(el.localName)) box.middle = true;
                 box.runs = truncate(runsFor(el, c));
                 return;
@@ -374,7 +398,7 @@
             }
 
             for (const child of el.childNodes) {
-                if (child.nodeType === 3) pending.push(...runsFor(child, c));
+                if (child.nodeType === 3 && !closedDetails(el)) pending.push(...runsFor(child, c));
                 else if (child._computed) {
                     if (!container && inline(child) && !target(child).node)
                         pending.push(...runsFor(child, child._computed));

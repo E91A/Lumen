@@ -105,6 +105,15 @@
                     if (observer._records.length) observer._notify(observer.takeRecords(), observer);
                 });
         }
+        if (
+            type === 'attributes' &&
+            name === 'open' &&
+            ['dialog', 'details'].includes(target.localName)
+        ) {
+            page.stylesDirty = true;
+            if (page.scripts && target.localName === 'details')
+                Promise.resolve().then(() => target.dispatchEvent(new Event('toggle')));
+        }
         if (!page.scripts) return;
         if (
             (type === 'attributes' && (name === 'id' || name === 'class')) ||

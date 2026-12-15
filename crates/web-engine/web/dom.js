@@ -713,6 +713,7 @@
     }
     for (const k of [
         'hidden',
+        'open',
         'disabled',
         'readOnly',
         'required',

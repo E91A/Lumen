@@ -27,6 +27,19 @@
             e.value = options[(Math.max(0, selected) + 1) % options.length].value;
             e.dispatchEvent(new Event('change', { bubbles: true }));
         }
+        const details = e.parentElement;
+        if (
+            e.localName === 'summary' &&
+            details?.localName === 'details' &&
+            details.children.find(n => n.localName === 'summary') === e
+        ) {
+            details.open = !details.open;
+            const name = details.getAttribute('name');
+            if (details.open && name)
+                for (const other of document.querySelectorAll('details[open]'))
+                    if (other !== details && other.getAttribute('name') === name) other.open = false;
+            page.stylesDirty = true;
+        }
         if (submitButton(e)) submitForm(e, trusted);
         dirty();
     }

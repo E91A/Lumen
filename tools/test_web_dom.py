@@ -38,6 +38,12 @@ async function test(page) {
     handler(header.join('\t') + '\n' + page.html);
     await new Promise(resolve => setImmediate(resolve));
     handler();
+    const before = frame.nodes.flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
+    for (const key of page.keys||[]) {
+        handler('KEY\t0\n'+key);
+        await new Promise(resolve=>setImmediate(resolve));
+        handler();
+    }
     const first=frame.title;
     if(page.stub && requests.length===1){
         handler('RESOURCE\t1\t1\n'+page.stub);
@@ -47,7 +53,7 @@ async function test(page) {
     const text = frame.nodes.flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
     const boxes = frame.nodes.filter(n=> n.css?.size).map(n=>n.css.size);
     const grids = frame.nodes.filter(n => n.css?.columns).map(n => n.css.columns);
-    return {text, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    return {text, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -290,6 +296,25 @@ class DocumentPolicy(unittest.TestCase):
             )[0]
             self.assertEqual(result["requests"], ["CSS https://example.org/main.css"])
             self.assertIn([128, None], result["boxes"])
+
+    def test_disclosure_controls_work_without_scripts(self):
+        html = """
+        <details name="group"><summary>Info</summary>Extra <p>More news</p></details>
+        <details name="group" open><summary>Older</summary><p>Previous</p></details>
+        <dialog>Closed modal</dialog>
+        """
+        for mode in ("READ", "ACTIVE"):
+            result = evaluate(
+                [dict(mode=mode, mask=66, nonce="", html=html, keys=["Tab", "Enter"])]
+            )[0]
+            self.assertIn("Info", result["before"])
+            self.assertIn("Previous", result["before"])
+            self.assertNotIn("Extra", result["before"])
+            self.assertNotIn("More news", result["before"])
+            self.assertIn("Extra", result["text"])
+            self.assertIn("More news", result["text"])
+            self.assertNotIn("Previous", result["text"])
+            self.assertNotIn("Closed modal", result["text"])
 
     def test_inserted_script_nonce(self):
         cases = [
