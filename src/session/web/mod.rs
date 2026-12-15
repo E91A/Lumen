@@ -378,6 +378,38 @@ impl BrowserService {
         Ok(())
     }
 
+    fn recover(
+        &mut self,
+        failure: Failure,
+        desktop: &mut Desktop,
+        arena: &mut Arena,
+        kernel: &KernelMap,
+    ) -> Result<(), Failure> {
+        let Some(view) = self.view else {
+            return Err(failure);
+        };
+        if !matches!(
+            failure,
+            Failure::Expired | Failure::Memory | Failure::Engine(1 | 5 | 6 | 9..=13 | 20..=25)
+        ) || !matches!(view.source, PageSource::Remote { scripts: true })
+            || self.source.capacity() == 0
+        {
+            return Err(failure);
+        }
+        let Some(retry) = desktop.web_retry_without_scripts(view.revision) else {
+            return Err(failure);
+        };
+        log!(
+            "WEB scripts stopped reason={:?} worker_kib={}",
+            failure,
+            self.worker.backing_bytes() / 1024
+        );
+        let budget = (self.requests, self.attempts);
+        self.start(retry, desktop.web_address(), None, arena, kernel)?;
+        (self.requests, self.attempts) = budget;
+        Ok(())
+    }
+
     pub fn step(
         &mut self,
         desktop: &mut Desktop,
@@ -395,6 +427,9 @@ impl BrowserService {
             if let Some(net) = link.as_mut() {
                 net.cancel();
             }
+            let Err(reason) = self.recover(reason, desktop, arena, kernel) else {
+                return;
+            };
             log!(
                 "WEB page stopped worker_kib={}",
                 self.worker.backing_bytes() / 1024

@@ -53,6 +53,7 @@ pub(super) struct Interactive {
     pub keyboard: u16,
     pub tab_pending: bool,
     pub form_blocked: bool,
+    pub scripts_stopped: bool,
     pub hovered: u16,
     pub(super) regions: super::regions::Regions,
     offsets: super::regions::ScrollOffsets,
@@ -75,6 +76,7 @@ impl Default for Interactive {
             keyboard: 0,
             tab_pending: false,
             form_blocked: false,
+            scripts_stopped: false,
             hovered: 0,
             regions: super::regions::Regions::default(),
             offsets: super::regions::ScrollOffsets::default(),
@@ -108,6 +110,17 @@ impl Interactive {
             revision: self.revision.wrapping_add(1),
             ..Self::default()
         };
+    }
+
+    fn retry_without_scripts(&mut self, revision: u64) -> bool {
+        if self.revision != revision || self.source != Some(PageSource::Remote { scripts: true }) {
+            return false;
+        }
+        let external = self.external;
+        self.reset(Some(PageSource::Remote { scripts: false }));
+        self.external = external;
+        self.scripts_stopped = true;
+        true
     }
 
     fn moving_focus(&self) -> bool {
@@ -507,6 +520,15 @@ impl Desktop {
         self.reader.location.as_str()
     }
 
+    pub fn web_retry_without_scripts(&mut self, revision: u64) -> Option<Viewport> {
+        if self.reader.waiting || !self.reader.interactive.retry_without_scripts(revision) {
+            return None;
+        }
+        self.reader.scroll = 0;
+        self.invalidate(App::Browser);
+        self.web_viewport()
+    }
+
     pub fn web_failure(&mut self, error: &str) {
         if self.reader.has_preview() {
             self.reader.read_text(super::Reading::Fallback);
@@ -614,6 +636,38 @@ mod tests {
             .page_key(stroke(Key::Char('x'), false), &data, WINDOW)
             .is_none());
         assert_eq!(b.interactive.next(), None);
+    }
+
+    #[test]
+    fn recovery_is_bound_to_one_active_remote_document() {
+        let mut state = Interactive::default();
+        for source in [
+            PageSource::Home,
+            PageSource::Converter,
+            PageSource::File { scripts: true },
+            PageSource::Passive { images: true },
+            PageSource::Remote { scripts: false },
+        ] {
+            state.reset(Some(source));
+            assert!(!state.retry_without_scripts(state.revision));
+            assert_eq!(state.source, Some(source));
+        }
+        for external in [None, Some(false), Some(true)] {
+            state.remote(false, true, true);
+            state.external = external;
+            let revision = state.revision;
+            state.send(PageInput::Click(1, None));
+            assert!(!state.retry_without_scripts(revision - 1));
+            assert_eq!(state.count, 1);
+            assert!(state.retry_without_scripts(revision));
+            assert_eq!(state.count, 0);
+            assert_eq!(state.external, external);
+            assert!(state.scripts_stopped);
+            assert_eq!(state.source, Some(PageSource::Remote { scripts: false }));
+            assert!(!state.retry_without_scripts(state.revision));
+            state.remote(false, true, true);
+            assert!(!state.scripts_stopped);
+        }
     }
 
     #[test]

@@ -150,6 +150,8 @@ def card(row, number, note, rating=None):
         metrics.append(f"{last['worker_peak_kib'] / 1024:.1f} MiB peak")
     if assets.get("js"):
         metrics.append(f"{int(assets['js'])} scripts")
+    if last.get("scripts_stopped"):
+        metrics.append("Scripts stopped · Static retry")
     if last.get("trackers_blocked"):
         metrics.append(f"{int(last['trackers_blocked'])} tracker requests blocked")
     if last.get("resource_rejections"):

@@ -22,9 +22,10 @@ def fields(line):
     return {k: int(v) for k, v in re.findall(r"([a-z]+)=(\d+)", line)}
 
 def describe(events):
-    visual = last(r"WEB surface=([a-z]+)(.*)", events)
+    _, marker, current = events.rpartition("WEB scripts stopped")
+    visual = last(r"WEB surface=([a-z]+)(.*)", current)
     failure = last(r"WEB response_failure=([a-z]+)", events)
-    counts = fields(last(r"WEB assets (.+)", events, ""))
+    counts = fields(last(r"WEB assets (.+)", current, ""))
     permissions = last(
         r"WEB permissions script=(true|false) external=(true|false)", events, ("false", "false")
     )
@@ -34,9 +35,9 @@ def describe(events):
         state = failure or "error"
     elif visual:
         state = visual[0]
-    elif "WEB frame=" in events:
+    elif "WEB frame=" in current:
         state = "no_metrics"
-    elif "WEB start" in events:
+    elif "WEB start" in current:
         state = "no_frame"
     elif "READER response=page" in events:
         state = "text"
@@ -53,6 +54,7 @@ def describe(events):
     return dict(
         state=state,
         scripts_allowed=permissions[0] == "true",
+        scripts_stopped=bool(marker),
         external_allowed=permissions[1] == "true",
         trackers_blocked=int(last(r"WEB trackers blocked=(\d+)", events, "0")),
         stop_code=None if code is None else int(code),
@@ -93,14 +95,16 @@ def observe(guest, mark, start, timeout=70):
             + events.count("WEB frame=")
             + events.count("WEB assets")
             + events.count("WEB heap_kib=")
+            + events.count("WEB scripts stopped")
         )
         if updates != count:
             changed = now
             count = updates
-        pending = ("WEB start" in events and "WEB assets " not in events) or events.count(
-            "NETWORK resource"
-        ) > events.count("WEB subresource=")
-        visual = last(r"WEB surface=([a-z]+)", events)
+        _, marker, current = events.rpartition("WEB scripts stopped")
+        pending = (
+            ("WEB start" in current or marker) and "WEB assets " not in current
+        ) or current.count("NETWORK resource") > current.count("WEB subresource=")
+        visual = last(r"WEB surface=([a-z]+)", current)
         settling = 4.0 if visual in ("loading", "summary") else 1.6
         if first is not None and not pending and now - max(changed, first) > settling:
             break

@@ -281,6 +281,11 @@ impl Browser {
                 target = interactive::hovered_url(frame, self.interactive.hovered)
                     .or_else(|| interactive::hovered_url(frame, self.interactive.keyboard))
                     .or_else(|| frame.password.then_some("Password entry is disabled"))
+                    .or_else(|| {
+                        self.interactive
+                            .scripts_stopped
+                            .then_some("Scripts stopped · Static view")
+                    })
                     .or_else(|| frame.partial.then_some("Showing part of this page"))
                     .or_else(|| (!frame.title.is_empty()).then_some(frame.title));
             } else {

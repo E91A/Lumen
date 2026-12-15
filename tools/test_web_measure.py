@@ -9,6 +9,33 @@ from PIL import Image
 from io import BytesIO
 
 class Measurements(unittest.TestCase):
+    def test_wait_for_static_retry_without_counting_cancelled_resources_as_pending(self):
+        first = (
+            "READER response=page\nWEB permissions script=true external=true\nWEB start\n"
+            "WEB frame=1 worker_kib=4132\nWEB surface=content text=15\nWEB assets js=11 css=2\nNETWORK resource\n"
+        )
+        retry = first + "WEB scripts stopped reason=Expired worker_kib=6864\nWEB start\n"
+        done = (
+            retry
+            + "WEB frame=1 worker_kib=3104\nWEB surface=content text=440\nWEB assets js=0 css=3\n"
+        )
+        guest = Mock()
+        guest.log.side_effect = [first, retry, retry, done, done]
+        with (
+            patch("web.measure.time.sleep"),
+            patch("web.measure.time.monotonic", side_effect=[0.1, 0.5, 2.4, 2.7, 4.6]),
+        ):
+            result, _ = observe(guest, 0, 0)
+        self.assertEqual(describe(retry)["state"], "no_frame")
+        self.assertTrue(result["scripts_stopped"])
+        self.assertTrue(result["scripts_allowed"])
+        self.assertEqual(result["worker_peak_kib"], 6864)
+        self.assertEqual(result["state"], "content")
+        self.assertEqual(result["surface"]["text"], 440)
+        self.assertEqual(result["assets"], dict(js=0, css=3))
+        self.assertEqual(result["frames"], 2)
+        self.assertFalse(result["timed_out"])
+
     def test_wait_for_the_asset_report_after_a_long_layout_pass(self):
         first = "WEB start\nWEB frame=1\nWEB surface=content text=15\n"
         done = first + "WEB assets js=0 css=22\nWEB frame=2\nWEB surface=content text=200\n"
