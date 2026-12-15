@@ -246,6 +246,10 @@ body { margin:0 }
 <div style="height:390px">Space before target</div>
 <div id="target">Visible after Page Down</div><div style="height:590px">After target</div>
 <script>
+const localDate=new Intl.DateTimeFormat('en-GB',{timeZone:'UTC'}).format(Date.UTC(2024,1,29));
+const currency=Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(9.999);
+if(localDate!=='29/02/2024'||currency!=='$10.00'||new Intl.PluralRules('fr').select(0)!=='one'
+    ||Intl.NumberFormat('en').format(12345)!=='12,345')throw Error('Locale formatting failed');
 const status=document.getElementById('indicator');
 const panel=document.getElementById('panel');
 const target=document.getElementById('target');
