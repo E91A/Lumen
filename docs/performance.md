@@ -20,6 +20,18 @@ Three TCG runs of the early live image were compared with an optimized developme
 | Open Terminal | 196 ms | 74 ms |
 | Run hello.exe | 110 ms | 22 ms |
 
+## Browser input
+
+The instrumented build with image SHA-256 `78f750b6db39e5b7aaa418d2986aa232e3fc9b3eac9f91683958b3dbe52380b7` ran three fresh 128 MiB sessions per row. Each session typed five letters in the focused field without submitting them. The live test used [Wikipedia](https://www.wikipedia.org/) and its own scripts. A field that already has focus receives text directly. Otherwise the test sends Tab until focus reaches an editable control.
+
+| Site and QEMU mode | Median browser open | Median first site frame | Median keystroke | Slowest keystroke | Final page memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Local start page, WHPX | 63 ms | — | 19 ms | 26 ms | 2,632 KiB |
+| Wikipedia, WHPX | 67 ms | 1,565 ms | 34 ms | 44 ms | 6,216 KiB |
+| Wikipedia, TCG | 420 ms | 4,479 ms | 247 ms | 1,893 ms | 6,216 KiB |
+
+Keystroke times pool the 15 measurements per row. Timing ends at a validated frame, which can include a page update. The first site frame can arrive before styles, images or scripts have finished loading. The software emulator was particularly slow during one input. These runs overlapped some other guest checks. Memory here covers the page process only. See the [wider page survey](browser-results.md) for peak memory on more sites.
+
 ## Where memory goes
 
 - The desktop keeps packed wallpaper rows, indexed artwork and shared glyphs. It redraws damaged rectangles. A small machine can decode just the visible area.
@@ -37,8 +49,8 @@ python tools/performance_test.py --name current --trials 5
 python tools/ram_test.py --ram 128 --ram 96 --web
 python tools/build.py --quick --trace-apps
 python tools/browser_benchmark.py --accel whpx --trials 3
-python tools/browser_benchmark.py --accel whpx --live
-python tools/browser_benchmark.py --accel tcg --live
+python tools/browser_benchmark.py --accel whpx --live --trials 3
+python tools/browser_benchmark.py --accel tcg --live --trials 3
 python tools/build.py
 ```
 
