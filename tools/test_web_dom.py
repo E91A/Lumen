@@ -1210,6 +1210,78 @@ class DocumentPolicy(unittest.TestCase):
                 self.assertIn(size, page["boxes"], page)
         self.assertNotIn([176, None], restricted["boxes"])
 
+    def test_shadow_host_conditions_control_descendants_without_crossing_other_scopes(self):
+        html = r"""
+        <title>Waiting</title>
+        <menu-panel class=wide><template shadowrootmode=open>
+        <style>
+        :host(:not([ready],:focus-within)) slot[name=panel]{display:none}
+        :host(.wide) > p{width:181px}
+        :host(.wide) section p{width:120px}
+        :host(.wide)>section>p{height:25px}
+        :host([inactive]) p{display:none}
+        :host(.wide) + p{display:none}
+        </style>
+        <p>Heading</p><section><p>Section</p></section>
+        <slot name=button></slot><slot name=panel></slot>
+        </template>
+        <button id=action slot=button>Show options</button><div slot=panel>More options</div>
+        </menu-panel><p>Outside menu</p>
+        <script>
+        const host=document.querySelector('menu-panel');
+        const panel=host.shadowRoot.querySelector('slot[name=panel]');
+        const trigger=document.getElementById('action');
+        const hidden=()=>getComputedStyle(panel).display==='none';
+        const closed=hidden();
+        trigger.focus(); const focused=!hidden();
+        trigger.blur(); const dismissed=hidden();
+        host.setAttribute('ready','');
+        if(closed&&focused&&dismissed&&!hidden())document.title='Passed';
+        host.removeAttribute('ready');
+        </script>"""
+        case = dict(mode="ACTIVE", mask=67, nonce="", serve={}, html=html)
+        active, quiet, unscoped, open_menu = evaluate(
+            [
+                case,
+                dict(case, mode="READ"),
+                dict(case, mode="READ", mask=1),
+                dict(case, mode="READ", html=html.replace("class=wide", "ready class=narrow")),
+            ]
+        )
+        self.assertEqual(active["title"], "Passed", active)
+        for page in [active, quiet, unscoped, open_menu]:
+            for content in ["Heading", "Section", "Show options", "Outside menu"]:
+                self.assertIn(content, page["text"])
+        for page in [active, quiet]:
+            self.assertNotIn("More options", page["text"])
+            self.assertIn([181, None], page["boxes"])
+            self.assertIn([120, 25], page["boxes"])
+        for page in [unscoped, open_menu]:
+            self.assertIn("More options", page["text"])
+            self.assertNotIn([181, None], page["boxes"])
+
+    def test_keyboard_focus_reveals_and_hides_a_conditional_shadow_slot(self):
+        html = """
+        <drop-list><template shadowrootmode=closed>
+        <style>:host(:not([shown],:focus-within)) > slot[name=items]{display:none}</style>
+        <slot></slot><slot name=items></slot></template>
+        <button>Choose</button><button slot=items>Option</button></drop-list>
+        <button>Close</button>"""
+        for mode in ("READ", "ACTIVE"):
+            with self.subTest(mode=mode):
+                rows = evaluate(
+                    [
+                        dict(mode=mode, mask=67, nonce="", html=html, keys=["Tab"] * count)
+                        for count in range(4)
+                    ]
+                )
+                self.assertEqual(
+                    ["Option" in row["text"] for row in rows], [False, True, True, False]
+                )
+                for row in rows:
+                    self.assertIn("Choose", row["text"])
+                    self.assertIn("Close", row["text"])
+
     def test_declarative_shadow_parsing_excludes_fragments_and_inert_templates(self):
         html = r"""
         <title>Waiting</title>
