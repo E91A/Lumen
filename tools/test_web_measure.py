@@ -45,8 +45,27 @@ class Measurements(unittest.TestCase):
                 self.assertTrue(case.scripts)
                 self.assertTrue(case.address.startswith("mdn.github.io/learning-area/"))
                 self.assertIn(case.activity, ("guess", "list"))
-            if case.external:
-                self.assertTrue(case.scripts)
+        self.assertTrue(any(c.external and not c.scripts for c in CASES))
+
+    def test_partial_and_image_only_frames_are_identified(self):
+        partial = describe(
+            "WEB surface=content text=120 boxes=1 images=3 targets=0 fields=0 partial=1"
+        )
+        self.assertEqual(partial["state"], "partial")
+        splash = describe(
+            "WEB surface=content text=0 boxes=1 images=2 targets=0 fields=0 partial=0"
+        )
+        self.assertEqual(splash["state"], "images")
+        populated = describe(
+            "WEB surface=content text=0 boxes=1 images=2 targets=0 fields=1 partial=0"
+        )
+        self.assertEqual(populated["state"], "content")
+
+    def test_addresses_can_be_typed_in_the_live_guest(self):
+        for case in CASES:
+            self.assertRegex(case.address, r"^[A-Za-z0-9._:/ +!?-]+$")
+            self.assertRegex(case.name, r"^[a-z0-9-]+$")
+            self.assertNotIn("@", case.address)
 
 if __name__ == "__main__":
     unittest.main()

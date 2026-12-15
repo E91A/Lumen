@@ -89,19 +89,21 @@ class Browser:
         ):
             active, _ = self.measure(case, "active", lambda: self.click(895, 649))
             stages.append(active)
-            if (
-                case.external
-                and permission[2] == "true"
-                and active["state"] != "stopped"
-                and not active["timed_out"]
-            ):
-                external, _ = self.measure(case, "external", lambda: self.click(766, 649))
-                stages.append(external)
-            if case.activity and stages[-1]["state"] == "content":
-                try:
-                    stages[-1]["input_changed_frame"] = self.interact(case)
-                except TimeoutError:
-                    stages[-1]["input_changed_frame"] = False
+        if (
+            case.external
+            and permission
+            and permission[2] == "true"
+            and stages[-1]["state"] != "stopped"
+            and not stages[-1]["timed_out"]
+        ):
+            x = 766 if permission[1] == "true" else 895
+            external, _ = self.measure(case, "external", lambda: self.click(x, 649))
+            stages.append(external)
+        if case.activity and case.scripts and len(stages) > 1 and stages[-1]["state"] == "content":
+            try:
+                stages[-1]["input_changed_frame"] = self.interact(case)
+            except TimeoutError:
+                stages[-1]["input_changed_frame"] = False
         return dict(name=case.name, address=case.address, stages=stages)
 
 def run(iso, accel, names, ram=128):

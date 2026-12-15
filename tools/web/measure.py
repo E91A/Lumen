@@ -27,13 +27,19 @@ def describe(events):
         state = "text"
     else:
         state = "timeout"
+    surface = fields(visual[1]) if visual else {}
+    if state == "content":
+        if surface.get("partial"):
+            state = "partial"
+        elif not (surface.get("text") or surface.get("fields")) and surface.get("images"):
+            state = "images"
     code = last(r"WEB engine stopped code=(\d+)", events)
     sizes = re.findall(r"(?:worker|heap)_kib=(\d+)", events)
     return dict(
         state=state,
         stop_code=None if code is None else int(code),
         resource_failures=dict(Counter(re.findall(r"WEB request failure=([a-z-]+)", events))),
-        surface=fields(visual[1]) if visual else {},
+        surface=surface,
         assets=counts,
         frames=len(re.findall(r"WEB frame=\d+", events)),
         resource_rejections=events.count("WEB subresource=false"),
@@ -57,7 +63,9 @@ def observe(guest, mark, start, timeout=70):
             or ("READER response=page" in events and "WEB start" not in events)
         ):
             first = now
-        if content is None and "WEB surface=content " in events:
+        if content is None and re.search(
+            r"WEB surface=content [^\n]*?(?:text|fields)=[1-9]", events
+        ):
             content = now
         if "WEB page stopped" in events or "READER response=error" in events:
             break

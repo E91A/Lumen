@@ -64,6 +64,7 @@ def commands(options):
     )
     yield "Import and web policies", python("test_policy")
     yield "Page script policy", python("test_web_dom")
+    yield "Browser survey measurements", python("test_web_measure")
     yield "External game consent", python("test_games")
     yield "Boot release", python("launch", "--check")
     yield "CPU and binary compatibility", python("kernel_test")
