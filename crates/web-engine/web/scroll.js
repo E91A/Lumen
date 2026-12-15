@@ -99,11 +99,15 @@
         viewOffsets.x = x;
         viewOffsets.y = y;
         viewOffsets.panels = next;
+        if (page.anchoredPopover && rootChanged) dirty();
         if (rootChanged) document.dispatchEvent(new Event('scroll', { bubbles: true }));
         for (const [id, element] of scrollable) {
             const old = previous.get(id) ?? origin;
             const now = next.get(id) ?? origin;
-            if (old.x !== now.x || old.y !== now.y) element.dispatchEvent(new Event('scroll'));
+            if (old.x !== now.x || old.y !== now.y) {
+                if (page.anchoredPopover) dirty();
+                element.dispatchEvent(new Event('scroll'));
+            }
         }
     }
 

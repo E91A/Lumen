@@ -116,7 +116,8 @@ async function test(page) {
     const tints=frame.nodes.filter(n=>n.picture).map(n=>n.tint??null);
     const paints=frame.nodes.filter(n=>n.runs?.length).map(n=>[n.runs[0].color,n.background??0]);
     const gradients=frame.nodes.filter(n=>n.gradients).map(n=>n.gradients);
-    return {text, groups, rows, decorated, cells, masks, vectors, tints, paints, gradients, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const placements=frame.nodes.filter(n=>n.placement).map(n=>n.placement);
+    return {text, groups, rows, decorated, cells, masks, vectors, tints, paints, gradients, placements, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -1455,6 +1456,35 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(before["groups"][0], opened["groups"][0])
         self.assertEqual(opened["groups"][1][0], "column")
         self.assertEqual(before["groups"], closed["groups"])
+
+    def test_implicit_popover_insets_use_the_triggering_button(self):
+        def anchor(style):
+            page = dict(
+                mode="READ",
+                mask=2,
+                nonce="",
+                keys=[{"click": "More"}],
+                html=f"""
+                <style>[popover]{{position:absolute;inset:unset;margin:0;{style}}}</style>
+                <div><button popovertarget=panel>More</button></div>
+                <div id=panel popover>Popover</div>
+                """,
+            )
+            return evaluate([page])[0]["placements"]
+
+        (item,) = anchor("bottom:calc(anchor(top) + 1.25rem);justify-self:anchor-center")
+        self.assertGreater(item["source"], 0)
+        self.assertEqual(item["x"], {"from": 1, "to": 1, "shift": 0})
+        self.assertEqual(item["y"], {"from": 0, "to": 2, "shift": -20})
+        (item,) = anchor("left:calc(anchor(right) - 4px);top:anchor(bottom)")
+        self.assertEqual(item["x"], {"from": 2, "to": 0, "shift": -4})
+        self.assertEqual(item["y"], {"from": 2, "to": 0, "shift": 0})
+        for style in [
+            "left:anchor(bottom)",
+            "top:anchor(bad)",
+            "position-anchor:--other;top:anchor(top)",
+        ]:
+            self.assertEqual(anchor(style), [])
 
     def test_closed_popovers_and_declarative_controls_work_without_scripts(self):
         html = """

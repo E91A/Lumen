@@ -1,3 +1,4 @@
+mod anchor;
 mod background;
 mod field;
 mod flow;
@@ -72,6 +73,7 @@ struct Node {
     backdrop: u8,
     texture: Option<Box<background::Texture>>,
     gradients: Box<[gradient::Layer]>,
+    placement: Option<Box<anchor::Placement>>,
     css: style::Css,
     background: u32,
     stroke: u32,
@@ -300,7 +302,10 @@ fn layout(
     let mut boxes = Vec::<Measured>::with_capacity(n);
     for (i, node) in nodes.iter().enumerate() {
         let (x, y) = parents[i].map_or((0, 0), |index| (boxes[index].area.x, boxes[index].area.y));
-        let m = bounds(tree.layout(i), x, y, &node.css, parents[i]);
+        let mut m = bounds(tree.layout(i), x, y, &node.css, parents[i]);
+        if let Some(placement) = &node.placement {
+            placement.apply(&boxes, &mut m)?;
+        }
         boxes.push(m);
     }
     drop(tree);

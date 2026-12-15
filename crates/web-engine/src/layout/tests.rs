@@ -759,3 +759,38 @@ fn proportional_flex_panels_leave_room_for_the_caption() {
     assert_eq!(stream.bounds(4).unwrap().w, 300);
     assert_eq!(stream.bounds(2).unwrap().w, 198);
 }
+
+#[test]
+fn popovers_measure_their_source_in_the_same_layout_pass() {
+    let source = br#"{
+        "width": 600, "height": 420, "nodes": [
+            {"css":{"display":"flex","justify":"center","align":"center"}},
+            {"parent":0,"css":{"size":[140,40]}},
+            {"parent":0,"css":{"position":"fixed","inset":[0,0,0,0]}},
+            {"parent":2,"css":{"position":"absolute","size":[200,70]},
+             "placement":{"source":1,"x":{"from":1,"to":1,"shift":0},"y":{"from":0,"to":2,"shift":-20}}},
+            {"parent":3,"node":9,"css":{"size":[100,40]},"runs":[{"text":"Open"}]},
+            {"parent":2,"node":10,"css":{"position":"absolute","size":[80,30]},
+             "placement":{"source":1,"x":{"from":1,"to":1,"shift":0},"y":{"from":2,"to":0,"shift":5}},
+             "runs":[{"text":"Hint"}]}
+        ]
+    }"#;
+    let data = render(source).unwrap();
+    let page = Frame::parse(&data).unwrap();
+    assert_eq!(page.target(199, 101), None);
+    assert_eq!(page.target(201, 99), None);
+    assert_eq!(page.target(201, 101), Some((9, "")));
+    assert_eq!(page.target(261, 234), None);
+    assert_eq!(page.target(261, 236), Some((10, "")));
+}
+
+#[test]
+fn anchor_placement_rejects_forward_or_invalid_edges() {
+    for data in [
+        br#"{"width":400,"height":280,"nodes":[{},{"placement":{"source":1}}]}"#.as_slice(),
+        br#"{"width":400,"height":280,"nodes":[{},{"placement":{"source":0,"x":{"from":3,"to":0,"shift":0}}}]}"#,
+        br#"{"width":400,"height":280,"nodes":[{},{"placement":{"source":0,"y":{"from":1,"to":0,"shift":-2147483648}}}]}"#,
+    ] {
+        assert!(render(data).is_none());
+    }
+}

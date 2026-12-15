@@ -73,6 +73,8 @@
         const computed = new WeakMap();
         let visited = 0;
         let count = 0;
+        const sources = popoverSources();
+        page.anchoredPopover = false;
         const boxBudget = picker ? LIMIT.boxes - 13 : LIMIT.boxes;
         let blocks = 0;
         const bounded = !page.scripts && !page.local && lastId > LIMIT.boxes;
@@ -329,7 +331,12 @@
             const grid = /^(?:inline-)?grid$/.test(c.raw.display) ? gridTemplate(c, box.css) : null;
             if (grid?.areas) box.css = { ...box.css, rows: grid.rows, columns: grid.columns };
             if (parentGrid) box.css = gridPosition(c.raw, parentGrid, box.css);
+            if (layer && sources) {
+                box.placement = popoverPlacement(el, c, sources);
+                if (box.placement) page.anchoredPopover = true;
+            }
             const index = enqueue(box);
+            if (sources?.has(el)) sources.set(el, index);
             if (destination && el.contains(destination)) anchor = index;
             if (box.backdrop && c.raw['text-indent'] && px(c.raw['text-indent'], c.font) <= -1000)
                 return;
