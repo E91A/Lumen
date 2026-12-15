@@ -4,6 +4,7 @@ mod flow;
 mod font;
 mod grid;
 mod intrinsic;
+mod labels;
 mod layers;
 mod math;
 mod style;
@@ -165,7 +166,7 @@ impl Node {
             })?;
         }
         if self.picture != 0 && images.paint(self.picture, layout.inner, self.invert, out)? {
-            return Some(());
+            return labels::paint(out, layout.inner, images.labels(self.picture), self.invert);
         }
         if let Some(field) = &self.field {
             let start = out.mark();

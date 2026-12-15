@@ -1,4 +1,7 @@
+mod label;
 mod path;
+use alloc::vec::Vec;
+pub(super) use label::Label;
 mod style;
 mod viewport;
 
@@ -64,6 +67,7 @@ fn xml(mut s: &str) -> Option<&str> {
 
 struct Canvas<'a, 'input> {
     target: Pixmap,
+    labels: Vec<Label>,
     sheet: Sheet<'a, 'input>,
     viewports: usize,
     paths: usize,
@@ -108,6 +112,10 @@ impl<'a, 'input> Canvas<'a, 'input> {
             for child in node.children().filter(Node::is_element) {
                 self.visit(child, style, view, mask.as_ref().or(clip), depth + 1)?;
             }
+        } else if node.has_tag_name("text") && self.labels.len() < 8 && clip.is_none() {
+            if let Some(label) = Label::read(node, style, view, &self.target) {
+                self.labels.push(label);
+            }
         } else if matches!(
             node.tag_name().name(),
             "path" | "rect" | "ellipse" | "circle" | "line" | "polyline" | "polygon"
@@ -145,7 +153,19 @@ impl<'a, 'input> Canvas<'a, 'input> {
     }
 }
 
-pub(super) fn draw(input: &str, budget: usize) -> Option<(usize, usize, Pixmap)> {
+pub(super) struct Raster {
+    pub natural: (usize, usize),
+    pub pixels: Pixmap,
+    pub labels: Vec<Label>,
+}
+
+#[cfg(test)]
+fn draw(input: &str, budget: usize) -> Option<(usize, usize, Pixmap)> {
+    let raster = rasterize(input, budget)?;
+    Some((raster.natural.0, raster.natural.1, raster.pixels))
+}
+
+pub(super) fn rasterize(input: &str, budget: usize) -> Option<Raster> {
     if input.len() > 120 * 1024 || budget == 0 {
         return None;
     }
@@ -193,6 +213,7 @@ pub(super) fn draw(input: &str, budget: usize) -> Option<(usize, usize, Pixmap)>
     let viewport = Viewport::root(root, [width, height], [pw, ph])?;
     let mut canvas = Canvas {
         target: Pixmap::new(pw, ph)?,
+        labels: Vec::new(),
         sheet: Sheet::from(root),
         viewports: 64,
         paths: 192,
@@ -200,7 +221,11 @@ pub(super) fn draw(input: &str, budget: usize) -> Option<(usize, usize, Pixmap)>
         painted: false,
     };
     canvas.visit(root, Style::default(), viewport, None, 0)?;
-    canvas.painted.then_some((nw, nh, canvas.target))
+    (canvas.painted || !canvas.labels.is_empty()).then_some(Raster {
+        natural: (nw, nh),
+        pixels: canvas.target,
+        labels: canvas.labels,
+    })
 }
 
 #[cfg(test)]

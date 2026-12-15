@@ -8,6 +8,7 @@
             'line',
             'ellipse',
             'rect',
+            'text',
             'polygon',
             'polyline',
             'linearGradient',
@@ -15,12 +16,12 @@
         ].map(name => [name.toLowerCase(), name])
     );
     const vectorAttributes = new Map(
-        'id d x y x1 y1 x2 y2 width height cx cy rx ry r points viewBox preserveAspectRatio gradientUnits gradientTransform offset transform'
+        'id d x y dx dy x1 y1 x2 y2 width height cx cy rx ry r points viewBox preserveAspectRatio gradientUnits gradientTransform offset transform'
             .split(' ')
             .map(name => [name.toLowerCase(), name])
     );
     const vectorStyles =
-        'color fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-opacity opacity stop-color stop-opacity'.split(
+        'color fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-opacity opacity stop-color stop-opacity text-anchor font-size'.split(
             ' '
         );
 
@@ -74,7 +75,10 @@
                 if (value) attribute(key, style ? resolveVars(value, style.vars) : value);
             }
             push('>');
-            for (const child of el.childNodes) if (child.nodeType === 1) visit(child, depth + 1);
+            for (const child of el.childNodes) {
+                if (child.nodeType === 1) visit(child, depth + 1);
+                else if (name === 'text' && child.nodeType === 3) push(escapeHTML(child.data));
+            }
             push('</' + name + '>');
         }
 

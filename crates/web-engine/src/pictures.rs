@@ -17,6 +17,7 @@ pub struct Pictures {
 }
 
 struct Picture {
+    labels: Vec<crate::vector::Label>,
     width: u16,
     height: u16,
     rgba: Vec<u8>,
@@ -145,6 +146,7 @@ impl Bitmap {
         }
         if self.channels == 4 && pixels <= limit {
             return Some(Picture {
+                labels: Vec::new(),
                 width: self.width as u16,
                 height: self.height as u16,
                 rgba: self.samples,
@@ -189,6 +191,7 @@ impl Bitmap {
             }
         }
         Some(Picture {
+            labels: Vec::new(),
             width: width as u16,
             height: height as u16,
             rgba,
@@ -221,8 +224,11 @@ impl Pictures {
         {
             return None;
         }
-        let (width, height, mut pixels) =
-            crate::vector::draw(core::str::from_utf8(data).ok()?, self.allowance(count) / 4)?;
+        let crate::vector::Raster {
+            natural,
+            mut pixels,
+            labels,
+        } = crate::vector::rasterize(core::str::from_utf8(data).ok()?, self.allowance(count) / 4)?;
         let (w, h) = (pixels.width() as usize, pixels.height() as usize);
 
         for p in pixels.data_mut().chunks_exact_mut(4) {
@@ -239,7 +245,15 @@ impl Pictures {
             channels: 4,
             samples: pixels.take(),
         };
-        self.retain(bitmap, (width, height), count)
+        let id = self.retain(bitmap, natural, count)?;
+        self.decoded.last_mut()?.labels = labels;
+        Some(id)
+    }
+
+    pub fn labels(&self, index: u8) -> &[crate::vector::Label] {
+        self.decoded
+            .get(usize::from(index).wrapping_sub(1))
+            .map_or(&[], |p| p.labels.as_slice())
     }
 
     fn allowance(&self, count: usize) -> usize {

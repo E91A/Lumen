@@ -18,6 +18,8 @@ pub(super) struct Style<'a> {
     cap: LineCap,
     join: LineJoin,
     pub rule: FillRule,
+    pub anchor: f32,
+    pub font_size: f32,
 }
 
 impl Default for Style<'_> {
@@ -33,6 +35,8 @@ impl Default for Style<'_> {
             cap: LineCap::Butt,
             join: LineJoin::Miter,
             rule: FillRule::Winding,
+            anchor: 0.,
+            font_size: 16.,
         }
     }
 }
@@ -159,6 +163,18 @@ impl<'a> Style<'a> {
                 "fill" => self.fill = value,
                 "stroke" => self.stroke = value,
                 "color" => self.color = value,
+                "font-size" => {
+                    if let Some(size) = number(value).filter(|n| *n > 0.0 && *n <= 1024.0) {
+                        self.font_size = size;
+                    }
+                }
+                "text-anchor" => {
+                    self.anchor = match value {
+                        "middle" => 0.5,
+                        "end" => 1.0,
+                        _ => 0.0,
+                    }
+                }
                 "opacity" => opacity = fraction(value).unwrap_or(1.0),
                 "fill-opacity" => self.fill_alpha = fraction(value).unwrap_or(self.fill_alpha),
                 "stroke-opacity" => {
@@ -208,6 +224,17 @@ impl<'a> Style<'a> {
         }
         self.opacity *= opacity;
         (visible && self.opacity > 0.0).then_some(self)
+    }
+
+    pub fn text_color(&self) -> Option<u32> {
+        let fill = if self.fill.eq_ignore_ascii_case("currentColor") {
+            self.color
+        } else {
+            self.fill
+        };
+        let rgba = fill.parse::<svgtypes::Color>().ok()?;
+        let alpha = (rgba.alpha as f32 * self.fill_alpha * self.opacity + 0.5) as u8;
+        (alpha != 0).then_some(u32::from_be_bytes([alpha, rgba.red, rgba.green, rgba.blue]))
     }
 
     fn ink(&self, value: &str, alpha: f32, sheet: &Sheet, bounds: Rect) -> Option<Paint<'static>> {

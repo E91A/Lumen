@@ -571,3 +571,34 @@ fn alpha_masks_apply_color_on_the_output_only() {
     assert_eq!(painted[7], 0);
     assert_eq!(&rasters.next().unwrap()[..4], &[255, 0, 0, 255]);
 }
+
+#[test]
+fn vector_text_uses_the_rendered_viewport_and_stays_inside_the_image() {
+    let mut images = crate::pictures::Pictures::default();
+    let data = br##"<svg width="100%" height="225" text-anchor="middle" fill="#eceeef">
+        <rect width="100%" height="100%" fill="#55595c"/>
+        <text x="50%" y="50%" dy=".3em">Center label</text>
+        <text x="0%" y="90%">Overhang</text>
+        <text x="60%" y="30%" display="none">Hidden</text>
+        <script>Untrusted</script></svg>"##;
+    images.vector(data, 4).unwrap();
+    let scene = br#"{"width":400,"height":260,"nodes":[{},
+        {"parent":0,"picture":1,"css":{"size":[300,225]}}]}"#;
+    let bytes = Stream::default().finish(scene, &images).unwrap();
+    let page = Frame::parse(&bytes).unwrap();
+    let mut items = page.items();
+    assert!(
+        matches!(items.next(), Some(Item::Raster{rgba,..}) if rgba[0..4]==[0x55,0x59,0x5c,0xff])
+    );
+    let Some(Item::Text {
+        area, label, color, ..
+    }) = items.next()
+    else {
+        panic!("missing label")
+    };
+    assert_eq!(color, 0xffeceeef);
+    assert_eq!(label, "Center label");
+    assert!((149..=151).contains(&(area.x + area.w / 2)));
+    assert!((108..=116).contains(&(area.y + area.h / 2)));
+    assert!(items.next().is_none());
+}
