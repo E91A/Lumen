@@ -143,13 +143,13 @@ pub(super) struct Css {
     aspect: Option<f32>,
 }
 
-fn placement(values: &[i16]) -> Line<GridPlacement> {
+fn placement(values: &[i16], last: i16) -> Line<GridPlacement> {
     let mut placement = Line {
         start: auto(),
         end: auto(),
     };
     if let Some(&v) = values.first().filter(|v| **v != 0) {
-        placement.start = line(v.clamp(-32, 32));
+        placement.start = line(v.clamp(-32, last));
     }
     if let Some(&v) = values.get(1).filter(|v| **v > 0) {
         placement.end = span(v.min(32) as u16);
@@ -314,8 +314,8 @@ impl Css {
             justify_items: items(&self.justify_items),
             grid_template_columns: grid::template(&self.columns, math),
             grid_template_rows: grid::template(&self.rows, math),
-            grid_column: placement(&self.column),
-            grid_row: placement(&self.row),
+            grid_column: placement(&self.column, grid::LIMIT as i16),
+            grid_row: placement(&self.row, super::MAX_NODES as i16),
             ..Style::DEFAULT
         }
     }

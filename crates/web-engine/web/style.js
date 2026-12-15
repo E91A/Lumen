@@ -76,8 +76,11 @@
         ['button', { background: '#f1f3f5', 'text-align': 'center', 'font-weight': '600' }],
         ['input', { width: '200px' }],
         ['textarea', { height: '84px' }],
-        ['tr', { display: 'flex' }],
-        ['td, th', { padding: '4px 8px', flex: '1' }],
+        ['table', { display: 'table', 'text-align': 'left', 'border-spacing': '2px' }],
+        ['caption', { 'text-align': 'center' }],
+        ['tr', { display: 'table-row' }],
+        ['td, th', { display: 'table-cell', padding: '1px' }],
+        ['th', { 'text-align': 'center' }],
     ];
     const shorthand = new Set([
         'padding',
@@ -332,6 +335,7 @@
                 matched.push(entry);
         }
         const align = el.getAttribute('align')?.toLowerCase();
+        const hints = tableHints(el);
         let table, key;
         if (cache && parent && !el._inline) {
             table = cache.get(parent);
@@ -342,6 +346,8 @@
                 (el.getAttribute('dir') || '') +
                 ':' +
                 (align || '') +
+                ':' +
+                (hints ? hints.join(';') : '') +
                 (el.localName === 'input' ? ':' + el.type.toLowerCase() : '') +
                 ' ' +
                 matched.map(entry => entry.order).join(' ');
@@ -390,9 +396,11 @@
         }
 
         if (defaults[el.localName]) for (const props of defaults[el.localName]) apply(props, -2);
+        if (hints) apply(hints, -1);
         if (el.localName === 'input' && ['submit', 'button', 'reset'].includes(el.type.toLowerCase()))
             apply(buttonDefaults, -2);
         if (
+            el.localName !== 'table' &&
             align &&
             /^(?:center|left|right|justify)$/.test(align) &&
             /^(?:p|div|h[1-6]|table|tr|th|td|caption|thead|tbody|tfoot)$/.test(el.localName)

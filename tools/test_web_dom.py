@@ -73,7 +73,8 @@ async function test(page) {
     const grids = frame.nodes.filter(n => n.css?.columns).map(n => n.css.columns);
     const rows = frame.nodes.filter(n => n.runs?.length).map(n => [n.align,n.runs.map(r=>r.text).join(''),n.runs.map(r=>r.url||'')]);
     const anchored = frame.anchor == null ? null : frame.nodes[frame.anchor]?.runs?.map(r=>r.text).join('');
-    return {text, rows, anchored, waiting, draws, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const cells = frame.nodes.filter(n=>n.css?.row&&n.css.column).map(n=>[(n.runs||[]).map(r=>r.text).join('').trim(),n.css.row,n.css.column,n.css.padding,n.background]);
+    return {text, rows, cells, anchored, waiting, draws, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -466,6 +467,52 @@ class DocumentPolicy(unittest.TestCase):
         )
         self.assertIn([20, 49], sizes)
         self.assertEqual(len(sizes), 3)
+
+    def test_table_tracks_share_cell_widths_and_honor_spans(self):
+        html = """
+        <table cellpadding=0 cellspacing=0>
+          <caption>Totals</caption>
+          <tr><th rowspan=2>Rank<th colspan=2>Details
+          <tr><th>Topic<th>Votes
+          <tr bgcolor="#ccddff"><td>1<td>A story with a long title<td>24
+        </table>
+        """
+        result = evaluate([dict(mode="REMOTE", mask=0, nonce="", html=html)])[0]
+        self.assertEqual(len(result["grids"]), 1)
+        self.assertEqual(len(result["grids"][0]), 3)
+        self.assertEqual(
+            [r[:3] for r in result["cells"]],
+            [
+                ["Totals", [1, 1], [1, 3]],
+                ["Rank", [2, 2], [1, 1]],
+                ["Details", [2, 1], [2, 2]],
+                ["Topic", [3, 1], [2, 1]],
+                ["Votes", [3, 1], [3, 1]],
+                ["1", [4, 1], [1, 1]],
+                ["A story with a long title", [4, 1], [2, 1]],
+                ["24", [4, 1], [3, 1]],
+            ],
+        )
+        self.assertIsNone(result["cells"][-1][3])
+        self.assertEqual(result["cells"][-1][4], 0xFFCCDDFF)
+
+    def test_nested_tables_keep_row_groups_and_zero_rowspan_local(self):
+        html = """
+        <table><tbody><tr><td rowspan=0>A<td><table><tr><td>Inner</table>
+        <tr><td>B<tbody><tr><td>C<td>D</table>
+        """
+        result = evaluate([dict(mode="REMOTE", mask=0, nonce="", html=html)])[0]
+        places = {k: (r, c) for k, r, c, *_ in result["cells"] if k}
+        self.assertEqual(places["A"], ([1, 2], [1, 1]))
+        self.assertEqual(places["Inner"], ([1, 1], [1, 1]))
+        self.assertEqual(places["B"], ([2, 1], [2, 1]))
+        self.assertEqual(places["C"], ([3, 1], [1, 1]))
+
+    def test_table_size_limits_mark_partial_pages(self):
+        html = "<table><tr><td colspan=9999>Clamped<td>Excess</tr></table>"
+        result = evaluate([dict(mode="REMOTE", mask=0, nonce="", html=html)])[0]
+        self.assertEqual(len(result["grids"][0]), 32)
+        self.assertTrue(result["partial"])
 
     def test_grid_repeat_retains_automatic_groups(self):
         html = """

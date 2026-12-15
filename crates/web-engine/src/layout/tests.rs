@@ -536,3 +536,18 @@ fn preformatted_text_without_wrap_restricts_breaks_to_newlines() {
         .items()
         .any(|item| matches!(item, Item::Text {area, label: "four", ..} if area.y == 20)));
 }
+
+#[test]
+fn table_rows_past_thirty_two_retain_their_own_position() {
+    let source=br#"{"width":400,"height":120,"nodes":[
+        {"css":{"display":"grid","align_content":"start","columns":[{},{"fr":1}]}},
+        {"parent":0,"css":{"row":[32,1],"column":[1,1]},"runs":[{"text":"1"}],"node":1,"line":22},
+        {"parent":0,"css":{"row":[33,1],"column":[1,1]},"runs":[{"text":"2"}],"node":2,"line":22},
+        {"parent":0,"css":{"row":[33,1],"column":[2,1]},"runs":[{"text":"Next story"}],"node":3,"line":22}
+        ]}"#;
+    let frame = render(source).unwrap();
+    let page = Frame::parse(&frame).unwrap();
+    assert_eq!(page.target(2, 1), Some((1, "")));
+    assert_eq!(page.target(2, 24), Some((2, "")));
+    assert_eq!(page.target(40, 24), Some((3, "")));
+}

@@ -345,7 +345,7 @@
             };
         }
 
-        function add(el, parent, depth) {
+        function add(el, parent, depth, cell = null) {
             if (count >= LIMIT.boxes || depth > LIMIT.depth || remaining <= 0) {
                 partial = true;
                 return;
@@ -354,7 +354,16 @@
             if (!c) return;
             const graphic = el.localName === 'img' || el.localName === 'svg';
             const css = graphic ? boxCSS(c) : (c.geometry ??= boxCSS(c));
-            const box = { parent, css, ...lineProps(c), ...target(el) };
+            const table =
+                el.localName === 'table' && ['table', 'inline-table'].includes(c.raw.display)
+                    ? tableGrid(el, css)
+                    : null;
+            const box = { parent, css: table?.css ?? css, ...lineProps(c), ...target(el) };
+            if (cell) {
+                box.css = { ...box.css, column: cell.column, row: cell.row };
+                if (cell.background) box.background = cell.background;
+                if (c.raw['vertical-align'] !== 'top') box.middle = true;
+            }
             if (page.scripts || css.overflow) box.element = el._id;
             if (Number(c.raw.opacity) === 0) box.transparent = true;
             if (
@@ -386,6 +395,11 @@
             if (box.backdrop && c.raw['text-indent'] && px(c.raw['text-indent'], c.font) <= -1000)
                 return;
             if (graphic && box.picture) return;
+            if (table) {
+                partial ||= table.partial;
+                for (const item of table.items) add(item.el, index, depth + 1, item);
+                return;
+            }
             if (editable(el)) {
                 if (!page.scripts && document.activeElement === el && remaining >= 4096)
                     page.retained = el;

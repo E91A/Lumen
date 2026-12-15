@@ -30,6 +30,7 @@ SCRIPTS = (
     "geometry",
     "mutations",
     "selectors",
+    "table",
     "html",
     "calc",
     "values",

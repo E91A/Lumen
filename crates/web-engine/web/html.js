@@ -246,6 +246,7 @@
                 stack.pop();
                 here = stack.at(-1);
             }
+            here = tableParent(stack, tag, append, maxNodes + passiveLeaves);
             const e = makeElement(tag);
             if (tag === 'script' && (fragment || stack.some(n => n.localName === 'template')))
                 handledScripts.add(e);
