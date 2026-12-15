@@ -318,36 +318,6 @@
             };
         }
 
-        function controlRow(el) {
-            let replaced = false,
-                space = false;
-            for (const child of el.childNodes) {
-                if (child.nodeType === 3) {
-                    if (/\s$/.test(child.data)) space = true;
-                    continue;
-                }
-                const style = child._computed?.raw;
-                if (!style) continue;
-                if (
-                    child.localName === 'br' ||
-                    !/^inline(?:-block|-grid|-flex)?$/.test(style.display) ||
-                    style.position === 'fixed' ||
-                    style.position === 'absolute'
-                )
-                    return null;
-                if (interactive.has(child.localName) || style.display !== 'inline') replaced = true;
-            }
-            if (!replaced) return null;
-            const c = el._computed;
-            return {
-                display: 'flex',
-                wrap: c.raw['white-space'] === 'nowrap' ? 'nowrap' : 'wrap',
-                align: 'center',
-                justify: c.raw['text-align'],
-                gap: [space ? Math.round(c.font * 0.28) : 0, 0],
-            };
-        }
-
         function add(el, parent, depth, cell = null, layer = false) {
             if (!layer && topLayers.has(el)) return;
             if (count >= LIMIT.boxes || depth > LIMIT.depth || remaining <= 0) {

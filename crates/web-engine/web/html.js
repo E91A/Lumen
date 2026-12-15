@@ -171,8 +171,11 @@
                 ['head', 'html', 'ul', 'ol', 'select', 'thead', 'tbody', 'tr', 'table'].includes(
                     here.localName
                 )
-            )
+            ) {
+                if ((here.localName === 'ul' || here.localName === 'ol') && here.lastChild)
+                    here._itemSpacing = true;
                 return;
+            }
             if (
                 page.scripts ||
                 !/^\s+$/.test(s) ||

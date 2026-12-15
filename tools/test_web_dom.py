@@ -84,7 +84,8 @@ async function test(page) {
     const anchored = frame.anchor == null ? null : frame.nodes[frame.anchor]?.runs?.map(r=>r.text).join('');
     const cells = frame.nodes.filter(n=>n.css?.row&&n.css.column).map(n=>[(n.runs||[]).map(r=>r.text).join('').trim(),n.css.row,n.css.column,n.css.padding,n.background]);
     const masks=frame.nodes.filter(n=>n.texture?.mask).map(n=>[n.texture.mask,n.texture.fit,n.texture.repeat,n.background]);
-    return {text, rows, cells, masks, vectors, anchored, waiting, draws, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const groups=frame.nodes.filter(n=>n.css?.display==='flex').map(n=>[n.css.direction,n.css.wrap,n.css.gap]);
+    return {text, groups, rows, cells, masks, vectors, anchored, waiting, draws, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -378,6 +379,33 @@ class DocumentPolicy(unittest.TestCase):
         q.dispatchEvent(event);
         </script>
         """)
+
+    def test_padded_inline_items_and_single_sided_float_rows(self):
+        html = """
+        <style>
+        .links li{display:inline;padding:0 12px}
+        .left li{float:left}
+        .right li{float:right}
+        .clear li:last-child{clear:both}
+        .tab a{display:table-cell}
+        </style>
+        <ul class=links><li>About</li> <li>Contact</li></ul>
+        <ul class=left><li>One</li><li>Two</li></ul>
+        <ul class=right><li>Three</li><li>Four</li></ul>
+        <ul class="left clear"><li>Five</li><li>Six</li></ul>
+        <div class=tab><a>One</a><a>Two</a></div>
+        <p>Text <span style="padding-left:4px">inside a sentence</span></p>
+        """
+        result = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]
+        self.assertEqual(
+            result["groups"],
+            [
+                [None, "wrap", [0, 4]],
+                ["row", "wrap", None],
+                ["row-reverse", "wrap", None],
+                ["row", "nowrap", None],
+            ],
+        )
 
     def test_modal_dialog_focus_cancel_and_local_submission(self):
         self.check_script("""

@@ -53,6 +53,7 @@ SCRIPTS = (
     "forms",
     "editing",
     "summary",
+    "rows",
     "paint",
     "computed",
     "loop",
