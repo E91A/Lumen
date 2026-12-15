@@ -35,6 +35,13 @@ def choose_media(ready, live, *, interactive, prompt=input):
                 break
     return None, SYSTEM_DISK
 
+def network_options(offline=False, windows_tools=False, native_network=None):
+    if offline:
+        return False, None
+    if windows_tools:
+        return True, None
+    return False, native_network or "e1000"
+
 def main():
     parser = argparse.ArgumentParser(description="Start Lumen in its own virtual PC.")
     parser.add_argument(
@@ -62,7 +69,7 @@ def main():
     backend.add_argument(
         "--native-network",
         choices=CARDS,
-        help="Attach an Ethernet adapter for Lumen's own HTTPS reader",
+        help="Choose Lumen's native Ethernet adapter (default e1000)",
     )
     backend.add_argument(
         "--windows-tools",
@@ -109,8 +116,7 @@ def main():
     print(
         "CPU acceleration  " + ("WHPX hardware" if accel == "whpx" else "TCG software"), flush=True
     )
-    connected = args.windows_tools and not args.offline
-    native = None if args.offline else args.native_network
+    connected, native = network_options(args.offline, args.windows_tools, args.native_network)
     if args.check:
         with Guest(
             image=INSTALLER,

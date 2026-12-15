@@ -32,6 +32,13 @@ class AccelerationTests(unittest.TestCase):
         self.assertRaises(ValueError, acceleration.cpu, "unknown")
 
 class BootChoiceTests(unittest.TestCase):
+    def test_automatic_adapter_never_enables_host_tools_or_overrides_offline(self):
+        self.assertEqual(launch.network_options(), (False, "e1000"))
+        self.assertEqual(launch.network_options(native_network="rtl8139"), (False, "rtl8139"))
+        self.assertEqual(launch.network_options(windows_tools=True), (True, None))
+        self.assertEqual(launch.network_options(offline=True), (False, None))
+        self.assertEqual(launch.network_options(True, True, "rtl8139"), (False, None))
+
     def test_new_build_never_attaches_the_existing_install_to_live_setup(self):
         def boot_header(path, kind, value):
             head = bytearray(512)
