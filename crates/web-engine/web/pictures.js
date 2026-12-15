@@ -36,7 +36,7 @@
         if (page.pictureCount) return page.pictureCount;
         let count = 0;
         const seen = new Set();
-        walk(document, node => {
+        walkTree(document, node => {
             if (node.localName === 'img') {
                 const url = pictureNodes.get(node)?.url ?? pictureURL(imageChoice(node).src, node);
                 if (!url || seen.has(url)) return;

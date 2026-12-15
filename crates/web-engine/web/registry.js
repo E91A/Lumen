@@ -100,7 +100,7 @@
             if (node.nodeType === 1 && match(node)) list.push(node);
         };
         collect(root);
-        walk(root, collect);
+        walkTree(root, collect);
         for (const node of list) visit(node);
     }
 

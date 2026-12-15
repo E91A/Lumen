@@ -107,7 +107,7 @@
         if (!picker) return false;
         const p = picker;
         const el = p.owner;
-        if (el.isConnected && document.activeElement === el && !el.disabled) {
+        if (el.isConnected && focusTarget === el && !el.disabled) {
             if (id && (id === p.back || id === p.next)) {
                 const list = visibleChoices(el);
                 const reverse = id === p.back;

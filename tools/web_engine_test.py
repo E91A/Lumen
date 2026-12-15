@@ -70,6 +70,11 @@ document.addEventListener('DOMContentLoaded', async function () {
     const ready = customElements.whenDefined('status-check');
     class Check extends HTMLElement {
         #state = 0;
+        constructor() {
+            super();
+            const root = this.attachShadow({mode:'open'});
+            root.innerHTML='<style>p{width:107px}</style><p id="component"><slot></slot></p>';
+        }
         static get observedAttributes() { return ['value']; }
         attributeChangedCallback(_, old, value) { this.#state = Number(value); }
         connectedCallback() { this.result = this.#state; }
@@ -79,6 +84,13 @@ document.addEventListener('DOMContentLoaded', async function () {
         before.firstChild.data !== 'Test' || !before.matches(':defined') ||
         stage.defaultView !== null || stage.title !== 'Detached' ||
         document.importNode(stage.body.firstChild,true).textContent !== 'Ready') return;
+    const inner = before.shadowRoot.getElementById('component');
+    let target = null;
+    before.addEventListener('probe',e=>target=e.target);
+    inner.dispatchEvent(new CustomEvent('probe',{bubbles:true,composed:true}));
+    if (target!==before || document.getElementById('component')!==null ||
+        inner.firstChild.assignedNodes()[0]!==before.firstChild ||
+        getComputedStyle(inner).width!=='107px') return;
     const n = await Promise.resolve(data.get('numbers').map(n => n ** 2).reduce((a,b) => a+b));
     sessionStorage.setItem('sample', n);
     localStorage.sample='local';

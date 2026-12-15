@@ -5,7 +5,7 @@
             floating = '',
             cells = 0,
             visible = 0;
-        for (const child of el.childNodes) {
+        for (const child of flatChildren(el)) {
             if (child.nodeType === 3) {
                 if (/\S/.test(child.data)) text = true;
                 if (/\s$/.test(child.data)) space = true;

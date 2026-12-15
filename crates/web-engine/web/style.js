@@ -399,7 +399,7 @@
             .replace(/\/\*[\s\S]*?\*\//g, '')
             .replace(/@(charset|import|namespace)\b[^;]*;/gi, '');
         page.stylesDirty = true;
-        if (depth === 0 && (!page.scripts || page.reduceStyles) && s.length > 4096) {
+        if (depth === 0 && !group?.scope && (!page.scripts || page.reduceStyles) && s.length > 4096) {
             const keys = pageKeys();
             if (keys) s = port.filterStyles(s, keys) ?? s;
         }
@@ -444,6 +444,10 @@
                 const declarations = [];
                 declarations.source = value;
                 if (base) declarations.base = base;
+                if (group?.scope) {
+                    scopedRules(group, selector, declarations, outer, parts);
+                    continue;
+                }
                 if (/^[.#][\w-]+$/.test(selector)) {
                     indexStyle(
                         { index: selector, weight: selector[0] === '#' ? 10000 : 100 },
@@ -473,7 +477,7 @@
     function compute(el, parent, cache = null) {
         const matched = [];
         let previous;
-        for (const entry of applicable(el)) {
+        for (const entry of shadowCount ? componentStyles(el) : applicable(el)) {
             if (entry === previous) continue;
             previous = entry;
             if (entry.rule.dynamic && !page.scripts)
@@ -514,7 +518,12 @@
         for (const key of inherited) if (base[key] != null) raw[key] = base[key];
         const dir = el.getAttribute('dir');
         if (dir === 'rtl' || dir === 'ltr') raw.direction = dir;
-        raw.display = inlineTags.has(el.localName) ? 'inline' : 'block';
+        raw.display =
+            inlineTags.has(el.localName) ||
+            (shadowCount && shadowByHost.has(el) && customName(el.localName))
+                ? 'inline'
+                : 'block';
+        if (el.localName === 'slot' && slotContents.has(el)) raw.display = 'contents';
 
         const inline =
             page.inlineStyle && !page.noStyle && el._inline ? Object.entries(el._inline) : null;

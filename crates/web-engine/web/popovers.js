@@ -99,7 +99,7 @@
                 const button = openPopovers.get(e)?.source;
                 openPopovers.delete(e);
                 topLayers.delete(e);
-                if (e.contains(document.activeElement)) focus(button?.isConnected ? button : null);
+                if (e.contains(focusTarget)) focus(button?.isConnected ? button : null);
             }
             invalidateStyle();
             if (page.scripts) scheduleToggle(e, options);

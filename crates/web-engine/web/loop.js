@@ -45,7 +45,12 @@
         if (trusted && openPopovers.size) dismissPopovers(e, 'outside');
         focus(e, byKey);
         if (at !== undefined && editable(e)) selectRange(e, at, at);
-        if (!e.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))) return;
+        if (
+            !e.dispatchEvent(
+                new MouseEvent('click', { composed: true, bubbles: true, cancelable: true })
+            )
+        )
+            return;
         if (trusted && e.localName === 'a') revealFragment(localFragment(e.href));
         if (trusted && e.localName === 'button' && e.id === 'search') submitHome();
         if (e.localName === 'input' && ['checkbox', 'radio'].includes(e.type)) {
@@ -62,7 +67,7 @@
             e.isConnected &&
             !e.disabled &&
             e.options.length &&
-            e === document.activeElement
+            e === focusTarget
         )
             beginPicker(e);
         const details = e.parentElement;

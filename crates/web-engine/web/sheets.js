@@ -257,6 +257,7 @@
         }
         if (page.inlineStyle)
             for (const sheet of adopted) if (!sheet.disabled) addStyle(sheet._source());
+        if (shadowCount) refreshComponents();
     }
 
     let adopted = [];
@@ -277,10 +278,7 @@
             return adopted;
         },
         set(list) {
-            const entries = Array.from(list);
-            if (entries.length > 24 || entries.some(s => !(s instanceof CSSStyleSheet) || s.ownerNode))
-                throw new TypeError('Expected constructed stylesheets');
-            adopted = entries;
+            adopted = sheetList(list);
             invalidateSheets();
         },
     });

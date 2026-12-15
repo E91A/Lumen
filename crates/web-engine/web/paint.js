@@ -26,7 +26,7 @@
 
     function fieldNode(el, box) {
         const c = el._computed;
-        const current = document.activeElement === el;
+        const current = focusTarget === el;
         const text = el.value;
         const multiline = el.localName === 'textarea';
         const r = current ? range(el) : {};
@@ -159,7 +159,7 @@
             const collapsed = closedDetails(e);
             let summary = false;
             if (e.localName !== 'select')
-                for (const child of e.childNodes) {
+                for (const child of flatChildren(e)) {
                     if (child.nodeType === 1) {
                         if (collapsed) {
                             if (summary || child.localName !== 'summary') {
@@ -200,12 +200,7 @@
             nodes.clear();
             return summaryScene();
         }
-        if (
-            move &&
-            move === document.activeElement &&
-            rendered(move) &&
-            port.draw(stringify({ jump: move._id }))
-        )
+        if (move && move === focusTarget && rendered(move) && port.draw(stringify({ jump: move._id })))
             return null;
         nodes.clear();
         scrollable.clear();
@@ -214,7 +209,7 @@
             !page.scripts &&
             !destination &&
             lastId >= 64 &&
-            (document.activeElement === document.body || document.activeElement?.localName === 'a');
+            (focusTarget === document.body || focusTarget?.localName === 'a');
         drawn = page.scripts ? null : new Uint8Array(lastId + 1);
 
         function truncate(runs) {
@@ -257,7 +252,7 @@
                     !px(c.raw['border-left-width'], c.font) &&
                     (!c.raw.width || c.raw.width === 'auto') &&
                     (!c.raw.height || c.raw.height === 'auto') &&
-                    e.children.every(inline))
+                    flatChildren(e).every(child => child.nodeType !== 1 || inline(child)))
             );
         }
 
@@ -329,7 +324,7 @@
             if (css.border) box.stroke = c.stroke;
             if (css.edges) box.strokes = c.strokes;
             if (c.radius) box.radius = c.radius;
-            if (page.keyboard && !page.keepLinks && el === document.activeElement && !editable(el))
+            if (page.keyboard && !page.keepLinks && el === focusTarget && !editable(el))
                 box.ring = true;
             const grid = /^(?:inline-)?grid$/.test(c.raw.display) ? gridTemplate(c, box.css) : null;
             if (grid?.areas) box.css = { ...box.css, rows: grid.rows, columns: grid.columns };
@@ -350,8 +345,7 @@
                 return;
             }
             if (editable(el)) {
-                if (!page.scripts && document.activeElement === el && remaining >= 4096)
-                    page.retained = el;
+                if (!page.scripts && focusTarget === el && remaining >= 4096) page.retained = el;
                 fieldNode(el, box);
                 box.runs = truncate(box.runs);
                 return;
@@ -359,7 +353,7 @@
             let container = /flex|grid/.test(c.raw.display);
             if (
                 interactive.has(el.localName) ||
-                (!container && !closedDetails(el) && el.childNodes.every(inline))
+                (!container && !closedDetails(el) && flatChildren(el).every(inline))
             ) {
                 if (interactive.has(el.localName)) box.middle = true;
                 box.runs = truncate(runsFor(el, c));
@@ -401,7 +395,7 @@
                     }
                 }
                 if (child.nodeType === 3 && !closedDetails(el))
-                    pending.push(...runsFor(child, child.parentElement?._computed || c));
+                    pending.push(...runsFor(child, flatParent(child)?._computed || c));
                 else if (child._computed) {
                     if (!container && inline(child))
                         pending.push(...runsFor(child, child._computed, target(child), true));
@@ -465,13 +459,9 @@
             anchor,
             retain: !!page.retained,
             links: !!page.keepLinks,
-            focus:
-                rendered(document.activeElement) && document.activeElement !== document.body
-                    ? document.activeElement._id
-                    : 0,
+            focus: rendered(focusTarget) && focusTarget !== document.body ? focusTarget._id : 0,
             editing:
-                (editable(document.activeElement) || document.activeElement?.localName === 'select') &&
-                rendered(document.activeElement),
+                (editable(focusTarget) || focusTarget?.localName === 'select') && rendered(focusTarget),
             nodes: batch,
         };
     }
@@ -484,11 +474,11 @@
         refreshSheets();
         if (page.scripts && page.stylesDirty) {
             nodes.clear();
-            if (!document.activeElement?.isConnected) document.activeElement = document.body;
+            if (!focusTarget?.isConnected) focusTarget = document.body;
             if (!page.hovered?.isConnected) page.hovered = null;
             page.modal = null;
-            if (lastId > 512)
-                walk(document, e => {
+            if (lastId > 512 || shadowCount)
+                walkTree(document, e => {
                     if (e.nodeType === 1 && e._computed) e._computed = undefined;
                 });
         }
@@ -498,7 +488,7 @@
         page.edit = null;
         if (
             el &&
-            el === document.activeElement &&
+            el === focusTarget &&
             !page.scripts &&
             !page.stylesDirty &&
             !page.statesDirty &&

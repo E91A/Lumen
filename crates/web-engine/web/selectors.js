@@ -227,10 +227,10 @@
                         break;
                     case 'focus':
                     case 'focus-visible':
-                        tests.push(e => e === document.activeElement);
+                        tests.push(e => e === focusInside(treeRoot(e)));
                         break;
                     case 'focus-within':
-                        tests.push(e => e.contains(document.activeElement));
+                        tests.push(e => includesHost(e, focusTarget));
                         break;
                     case 'nth-child':
                         tests.push(e => {

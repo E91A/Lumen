@@ -61,7 +61,9 @@
         before = null,
         after = null
     ) {
-        if (!page.parsed || nodeDocument(target) !== document) return;
+        if (!page.parsed) return;
+        if (shadowCount) shadowChanged(target, type, name);
+        if (nodeDocument(target) !== document) return;
         ++page.version;
         if (modalStack.length && (removed.length || name === 'open')) checkDialogs();
         if (openPopovers.size && (removed.length || name === 'popover'))
@@ -169,7 +171,7 @@
             for (const child of added)
                 if (child.nodeType === 1 && child.isConnected) {
                     inserted(child);
-                    if (child.childNodes.length) walk(child, inserted);
+                    if (shadowCount || child.childNodes.length) walkTree(child, inserted);
                 }
         }
     }

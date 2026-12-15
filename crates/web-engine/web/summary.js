@@ -128,7 +128,7 @@
             body._computed.raw['background-image']?.includes('url(')
         )
             return false;
-        for (const n of body.childNodes) {
+        for (const n of flatChildren(body)) {
             if (
                 (n.nodeType === 3 && n.data.trim()) ||
                 (n.nodeType === 1 && n._computed && !needsSummary(n, level + 1))

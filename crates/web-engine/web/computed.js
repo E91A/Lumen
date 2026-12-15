@@ -4,7 +4,7 @@
         const cache = el.isConnected ? (styleReads ??= new WeakMap()) : null;
         let current = null;
         const chain = [];
-        for (let item = el; item && chain.length <= LIMIT.depth; item = item.parentElement) {
+        for (let item = el; item && chain.length <= LIMIT.depth; item = flatParent(item)) {
             current = cache?.get(item) ?? null;
             if (current) break;
             chain.push(item);

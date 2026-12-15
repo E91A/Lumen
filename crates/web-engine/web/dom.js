@@ -93,7 +93,7 @@
         }
 
         get isConnected() {
-            return document.contains(this);
+            return shadowCount ? treeRoot(this, true) === document : document.contains(this);
         }
 
         get children() {
@@ -225,7 +225,11 @@
         }
 
         insertBefore(item, ref) {
-            if (!(item instanceof Node) || item.nodeType === 9 || item.contains(this))
+            if (
+                !(item instanceof Node) ||
+                item.nodeType === 9 ||
+                (shadowCount ? shadowByRoot.has(item) || includesHost(item, this) : item.contains(this))
+            )
                 throw new TypeError('Invalid node');
             if (item === ref) return item;
             if (item.nodeType === 11) {
@@ -300,10 +304,8 @@
             this.remove();
         }
 
-        getRootNode() {
-            let item = this;
-            for (let i = 0; i < LIMIT.depth + 2 && item.parentNode; i++) item = item.parentNode;
-            return item;
+        getRootNode(options = {}) {
+            return treeRoot(this, !!options?.composed);
         }
 
         cloneNode(deep = false) {
@@ -762,7 +764,7 @@
         }
 
         blur() {
-            if (document.activeElement === this) focus(null);
+            if (focusTarget === this) focus(null);
         }
 
         click() {
@@ -778,6 +780,7 @@
         'title',
         'src',
         'srcset',
+        'slot',
         'sizes',
         'alt',
         'htmlFor',
@@ -831,9 +834,13 @@
             this.head = this.documentElement.appendChild(new Element('head'));
             this.body = this.documentElement.appendChild(new Element('body'));
             this.readyState = 'loading';
-            this.activeElement = this.body;
+            if (!document) focusTarget = this.body;
             this.defaultView = document ? null : globalThis;
             this.doctype = null;
+        }
+
+        get activeElement() {
+            return this === document ? focusInside(this) : null;
         }
 
         createEvent(name) {

@@ -6,7 +6,7 @@
             !el.isConnected ||
             el.disabled ||
             !rendered(el) ||
-            el !== document.activeElement ||
+            el !== focusTarget ||
             (page.modal && !page.modal.contains(el)) ||
             available < 4
         ) {

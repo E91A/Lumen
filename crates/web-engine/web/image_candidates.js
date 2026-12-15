@@ -105,7 +105,7 @@
     function responsiveImages() {
         if (!page.hasImageChoices) return;
         page.pictureCount = 0;
-        walk(document, node => {
+        walkTree(document, node => {
             if (
                 node.localName === 'img' &&
                 (node.hasAttribute('srcset') || node.parentElement?.localName === 'picture')

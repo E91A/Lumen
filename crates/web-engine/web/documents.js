@@ -17,6 +17,8 @@
             if (owner === document) detachedOwners.delete(node);
             else detachedOwners.set(node, owner);
             if (node.localName === 'template' && node.content) stack.push(node.content);
+            const shadow = shadowCount && shadowByHost.get(node);
+            if (shadow) stack.push(shadow);
             for (const child of node.childNodes) stack.push(child);
         }
         if (adopted)
@@ -26,7 +28,8 @@
     }
 
     function copySubtree(source, owner, deep) {
-        if (source.nodeType === 9) throw new TypeError('Cannot clone a document');
+        if (source.nodeType === 9 || shadowByRoot.has(source))
+            throw new TypeError('Cannot clone a document or shadow root');
         if (source.nodeType === 10) return adoptTree(new DocumentType(), owner);
         if (source.nodeType === 3) return adoptTree(new Text(source.data), owner);
         if (source.nodeType === 8) return adoptTree(new Comment(source.data), owner);
@@ -61,7 +64,6 @@
     function inactiveDocument(doctype) {
         const doc = new Document();
         doc.readyState = 'complete';
-        doc.activeElement = null;
         if (doctype) doc.doctype = doc.insertBefore(new DocumentType(), doc.documentElement);
         return doc;
     }
@@ -96,7 +98,8 @@
 
     Object.defineProperty(Document.prototype, 'adoptNode', {
         value(node) {
-            if (!(node instanceof Node) || node.nodeType === 9) throw new TypeError('Invalid adoption');
+            if (!(node instanceof Node) || node.nodeType === 9 || shadowByRoot.has(node))
+                throw new TypeError('Invalid adoption');
             node.remove();
             return adoptTree(node, this);
         },

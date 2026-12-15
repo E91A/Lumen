@@ -47,7 +47,11 @@
         }
 
         composedPath() {
-            return dispatching.get(this)?.slice() || [];
+            const path = dispatching.get(this);
+            if (!path) return [];
+            if (!path.hidden) return path.slice();
+            const access = path.hidden.get(path.listener) || [];
+            return path.filter(node => path.hidden.get(node).every(root => access.includes(root)));
         }
 
         preventDefault() {
@@ -130,6 +134,12 @@
 
     function invoke(source, event, capture, phase) {
         event.currentTarget = source;
+        const route = dispatching.get(event);
+        if (route?.targets) {
+            route.listener = source;
+            event.target = route.targets.get(source);
+            if (source === event.target) phase = 2;
+        }
         event.eventPhase = phase;
         const entries = handlers.get(source)?.get(event.type);
         if (entries)
@@ -197,9 +207,9 @@
             if (dispatching.has(event) || !event.type) throw new Error('Invalid event state');
             event.target = this;
 
-            const path = [this];
+            const path = shadowCount && this instanceof Node ? componentPath(this, event) : [this];
             let source = this;
-            for (let i = 0; i < LIMIT.depth + 3; ++i) {
+            for (let i = 0; !path.targets && i < LIMIT.depth + 3; ++i) {
                 source =
                     source === document ? globalThis : source === globalThis ? null : source.parentNode;
                 if (!source) break;
@@ -213,11 +223,13 @@
                     invoke(this, event, true, 2);
                     if (!event.immediate) invoke(this, event, false, 2);
                 }
-                if (event.bubbles)
+                if (event.bubbles || path.targets)
                     for (let i = 1; i < path.length && !event.stopped; ++i)
-                        invoke(path[i], event, false, 3);
+                        if (event.bubbles || path.targets.get(path[i]) === path[i])
+                            invoke(path[i], event, false, 3);
                 return !event.defaultPrevented;
             } finally {
+                if (path.targets) event.target = path.targets.get(path.at(-1));
                 dispatching.delete(event);
                 event.eventPhase = 0;
                 event.currentTarget = null;

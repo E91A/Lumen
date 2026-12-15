@@ -50,12 +50,14 @@
 
     function rendered(e) {
         if (!e?.isConnected || !e._computed) return false;
-        for (let at = e.parentElement; at; at = at.parentElement) if (!at._computed) return false;
+        let depth = 0;
+        for (let at = flatParent(e); at; at = flatParent(at))
+            if (!at._computed || ++depth > LIMIT.depth) return false;
         return true;
     }
 
     function focus(element, byKey = false) {
-        const previous = document.activeElement;
+        const previous = focusTarget;
         element = element || activeDialog() || document.body;
         if (activeDialog() && !activeDialog().contains(element)) return;
         const jump =
@@ -67,15 +69,15 @@
         if (previous === element) return;
         closePicker();
         typeAhead = null;
-        document.activeElement = element;
+        focusTarget = element;
         if (interactions.focus) restyle(previous, element);
         if (previous) {
-            previous.dispatchEvent(new Event('blur'));
+            previous.dispatchEvent(new Event('blur', { composed: true }));
             if (editable(previous) && previous._entryValue !== previous.value)
                 previous.dispatchEvent(new Event('change', { bubbles: true }));
         }
         if (editable(element)) element._entryValue = element.value;
-        if (element === document.activeElement) element.dispatchEvent(new Event('focus'));
+        if (element === focusTarget) element.dispatchEvent(new Event('focus', { composed: true }));
         dirty();
         if (jump) page.moveLink = element;
     }
@@ -86,29 +88,33 @@
         if (!items) {
             items = [];
             let sort = false;
-            walk(page.modal || document, n => {
-                if (
-                    n.nodeType !== 1 ||
-                    !n._computed ||
-                    n.disabled ||
-                    (page.drawn && !page.drawn[n._id])
-                )
-                    return;
-                if (
-                    !interactive.has(n.localName) &&
-                    !(
-                        n.localName === 'a' &&
-                        (n.hasAttribute('href') || (page.scripts && listens(n)))
-                    ) &&
-                    !n.hasAttribute('tabindex')
-                )
-                    return;
-                if (n.localName === 'input' && n.type.toLowerCase() === 'password') return;
-                const index = order(n);
-                if (index < 0 || !rendered(n)) return;
-                if (index > 0) sort = true;
-                items.push(n);
-            });
+            walkTree(
+                page.modal || document,
+                n => {
+                    if (
+                        n.nodeType !== 1 ||
+                        !n._computed ||
+                        n.disabled ||
+                        (page.drawn && !page.drawn[n._id])
+                    )
+                        return;
+                    if (
+                        !interactive.has(n.localName) &&
+                        !(
+                            n.localName === 'a' &&
+                            (n.hasAttribute('href') || (page.scripts && listens(n)))
+                        ) &&
+                        !n.hasAttribute('tabindex')
+                    )
+                        return;
+                    if (n.localName === 'input' && n.type.toLowerCase() === 'password') return;
+                    const index = order(n);
+                    if (index < 0 || !rendered(n)) return;
+                    if (index > 0) sort = true;
+                    items.push(n);
+                },
+                flatChildren
+            );
             if (sort) items.sort((a, b) => (order(a) || Infinity) - (order(b) || Infinity));
             if (!page.scripts) page.tabStops = items;
         }
@@ -191,12 +197,12 @@
         const max = e.getAttribute('maxlength');
         const limit = max !== null && /^\d+$/.test(max) ? Math.min(4096, Number(max)) : 4096;
         if ((insert && s.length - (b - a) + insert.length > limit) || (!insert && a === b)) return;
-        const options = { bubbles: true, data: insert || null, inputType };
+        const options = { composed: true, bubbles: true, data: insert || null, inputType };
         if (
             !e.dispatchEvent(new InputEvent('beforeinput', { ...options, cancelable: true })) ||
             e.value !== s ||
             !editable(e) ||
-            e !== document.activeElement
+            e !== focusTarget
         )
             return;
         e.value = s.slice(0, a) + insert + s.slice(b);
@@ -205,12 +211,19 @@
     }
 
     function keyInput(key, mods) {
-        let e = document.activeElement || document.body;
+        let e = focusTarget || document.body;
         if (page.modal && !page.modal.contains(e)) e = page.modal;
         if (['Left', 'Right', 'Up', 'Down'].includes(key)) key = 'Arrow' + key;
         const shift = !!(mods & 1),
             ctrl = !!(mods & 2);
-        const options = { key, bubbles: true, cancelable: true, shiftKey: shift, ctrlKey: ctrl };
+        const options = {
+            key,
+            composed: true,
+            bubbles: true,
+            cancelable: true,
+            shiftKey: shift,
+            ctrlKey: ctrl,
+        };
         if (e.dispatchEvent(new KeyboardEvent('keydown', options))) {
             if (pickerKey(e, key, ctrl)) {
                 e.dispatchEvent(new KeyboardEvent('keyup', options));

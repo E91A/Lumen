@@ -105,12 +105,12 @@
     }
 
     function layoutChildren(el) {
-        if (!el.childNodes.some(child => child._computed?.raw.display === 'contents'))
-            return el.childNodes;
+        const children = flatChildren(el);
+        if (!children.some(child => child._computed?.raw.display === 'contents')) return children;
         const items = [];
 
         function gather(parent, depth) {
-            for (const child of parent.childNodes) {
+            for (const child of flatChildren(parent)) {
                 if (
                     child._computed?.raw.display === 'contents' &&
                     !interactive.has(child.localName) &&

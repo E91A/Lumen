@@ -1096,6 +1096,160 @@ class DocumentPolicy(unittest.TestCase):
         result = evaluate([dict(html=html, mode="ACTIVE", mask=66, nonce="")])[0]
         self.assertIn([None, 29], result["boxes"], result)
 
+    def test_closed_shadow_hosts_keep_internal_paths_private_across_nested_slots(self):
+        self.check_script("""
+        <title>Waiting</title><article><span>Light</span></article>
+        <script>
+        const outer=document.querySelector('article'),label=outer.firstChild;
+        const closed=outer.attachShadow({mode:'closed'});
+        closed.innerHTML='<div></div><slot></slot>';
+        const middle=closed.firstChild, slot=closed.lastChild;
+        const open=middle.attachShadow({mode:'open'});
+        open.innerHTML='<button>Private</button>';
+        const origin=open.firstChild;
+        let outside,inside,light;
+        closed.addEventListener('trace',event=>{
+            inside=event.target===middle && event.composedPath().includes(origin);
+        });
+        document.addEventListener('trace',event=>{
+            const path=event.composedPath();
+            outside=event.target===outer&&path[0]===outer&&
+                    ![origin,open,closed,middle].some(node=>path.includes(node));
+        });
+        document.addEventListener('light',event=>{
+            const path=event.composedPath();
+            light=event.target===label&&path[0]===label&&path[1]===outer&&!path.includes(slot);
+        });
+        const e=new CustomEvent('trace',{bubbles:true,composed:true});
+        origin.dispatchEvent(e);
+        label.dispatchEvent(new CustomEvent('light',{bubbles:true}));
+        origin.focus();
+        if(inside&&outside&&light&&closed.mode==='closed'&&outer.shadowRoot===null&&
+           e.composedPath().length===0&&e.target===outer&&label.assignedSlot===null&&
+           slot.assignedNodes()[0]===label&&closed.activeElement===middle&&
+           document.activeElement===outer&&open.activeElement===origin)document.title='Passed';
+        </script>""")
+
+    def test_shadow_hosts_render_named_and_default_slots_with_encapsulated_styles(self):
+        html = r"""
+        <title>Waiting</title><style>.name{width:93px} p{width:201px}</style>
+        <template id="template"><style>:host{display:block;width:380px}
+        p{width:167px} ::slotted(.name){height:27px}</style>
+        <p id="inside">Internal</p><slot name="heading">Fallback</slot><slot>Empty</slot>
+        <slot name="missing">Missing</slot></template>
+        <p id="outside">Outer</p><test-card><div class="name" slot="heading">Assigned</div>Other<span slot="unused">Not assigned</span></test-card>
+        <script>
+        class Card extends HTMLElement {
+            constructor(){
+                super();
+                const root=this.attachShadow({mode:'open'});
+                root.append(document.getElementById('template').content.cloneNode(true));
+            }
+        }
+        customElements.define('test-card',Card);
+        const host=document.querySelector('test-card'),root=host.shadowRoot;
+        const el=root.getElementById('inside'),item=host.firstElementChild;
+        const [heading,body,missing]=root.querySelectorAll('slot');
+        const validStyles=getComputedStyle(el).width==='167px'&&getComputedStyle(host).width==='380px'&&
+            getComputedStyle(document.getElementById('outside')).width==='201px'&&
+            getComputedStyle(item).height==='27px'&&getComputedStyle(item).width==='93px';
+        if(validStyles&&root instanceof ShadowRoot&&root instanceof DocumentFragment&&root.mode==='open'&&
+           root.host===host&&root.parentNode===null&&el.isConnected&&root.isConnected&&
+           el.getRootNode()===root&&el.getRootNode({composed:true})===document&&
+           document.querySelector('#inside')===null&&host.querySelector('p')===null&&
+           item.assignedSlot===heading&&heading instanceof HTMLSlotElement&&heading.name==='heading'&&
+           heading.assignedElements()[0]===item&&body.assignedNodes()[0].data==='Other'&&
+           missing.assignedNodes().length===0&&missing.assignedNodes({flatten:true})[0].data==='Missing'&&
+           item.getRootNode()===document&&root.styleSheets.length===1&&document.styleSheets.length===1)
+            document.title='Passed';
+        </script>"""
+        result = evaluate([dict(html=html, mode="ACTIVE", mask=127, nonce="", serve={})])[0]
+        self.assertEqual(result["title"], "Passed", result)
+        self.assertIn([167, None], result["boxes"])
+        self.assertIn([201, None], result["boxes"])
+        self.assertIn([93, 27], result["boxes"])
+        for word in ("Internal", "Outer", "Assigned", "Other", "Missing"):
+            self.assertIn(word, result["text"])
+        for word in ("Fallback", "Empty", "Not assigned"):
+            self.assertNotIn(word, result["text"])
+        self.assertEqual(result["requests"], [])
+
+    def test_slot_redistribution_is_live_and_notifications_are_coalesced(self):
+        self.check_script("""
+        <title>Waiting</title><div id="box"><span>Light</span></div><script>
+        const box=document.getElementById('box'), el=box.firstChild;
+        const shadow=box.attachShadow({mode:'open'});
+        shadow.innerHTML='<slot>Default</slot><slot name="one"></slot><slot name="one"></slot>';
+        const [a,b,c]=shadow.querySelectorAll('slot');
+        const initial=a.assignedElements().length===1 && el.assignedSlot===a;
+        let changes=0,escaped=0;
+        shadow.addEventListener('slotchange',()=>changes++);
+        document.addEventListener('slotchange',()=>escaped++);
+        el.slot='one';el.slot='';el.slot='one';
+        const immediate=el.assignedSlot===b&&b.assignedElements()[0]===el&&!c.assignedElements().length;
+        Promise.resolve().then(()=>{
+            const before=changes;
+            b.remove();
+            const redistributed=el.assignedSlot===c&&!b.assignedNodes().length&&c.assignedNodes()[0]===el;
+            el.remove();
+            if(initial&&immediate&&before===2&&redistributed&&el.assignedSlot===null&&escaped===0&&
+               a.assignedNodes({flatten:true})[0].data==='Default')document.title='Passed';
+        });
+        </script>""")
+
+    def test_open_shadow_event_retargeting_focus_and_reconnection(self):
+        self.check_script("""
+        <title>Waiting</title><div id="container"></div><script>
+        const host=document.getElementById('container'),root=host.attachShadow({mode:'open'});
+        root.innerHTML='<sample-button>Press</sample-button>';
+        const b=root.firstChild;
+        const log=[];
+        class Button extends HTMLElement{
+            connectedCallback(){log.push('on')}
+            disconnectedCallback(){log.push('off')}
+        }
+        customElements.define('sample-button', Button);
+        const action=e=>log.push(e.target===host?'host':'inside');
+        root.addEventListener('example',action);
+        document.addEventListener('example',action);
+        let path;
+        host.addEventListener('example',e=>path=e.composedPath());
+        b.dispatchEvent(new CustomEvent('example',{bubbles:true}));
+        b.dispatchEvent(new CustomEvent('example',{bubbles:true,composed:true}));
+        b.focus();
+        const focus=document.activeElement===host&&root.activeElement===b;
+        host.remove();
+        const detached=!host.isConnected&&!b.isConnected;
+        document.body.appendChild(host);
+        if(detached&&focus&&path[0]===b&&path[1]===root&&path[2]===host&&
+           b instanceof Button&&log.join(' ')==='on inside inside host off on')
+            document.title='Passed';
+        </script>""")
+
+    def test_shadow_styles_are_local_and_must_follow_page_policy(self):
+        html = r"""
+        <title>Waiting</title><p>Visible</p><div id="host"></div><script>
+        const host=document.getElementById('host'),root=host.attachShadow({mode:'open'});
+        root.innerHTML='<p id="inner">Shadow</p><script>window.denied=true<\/script>';
+        const css=new CSSStyleSheet();
+        css.replaceSync('p{width:159px}');
+        root.adoptedStyleSheets=[css];
+        let errors=0;
+        for(const invalid of [()=>host.attachShadow({mode:'open'}),()=>root.append(host),
+           ()=>root.cloneNode(true),()=>host.append(root),()=>document.adoptNode(root),
+           ()=>document.createElement('img').attachShadow({mode:'open'})]){
+            try{invalid()}catch{errors++}
+        }
+        if(!window.denied&&errors===6&&root.adoptedStyleSheets[0]===css&&!document.adoptedStyleSheets.length&&
+           root.innerHTML.includes('Shadow'))document.title='Passed';
+        </script>"""
+        for mask in [127, 64]:
+            result = evaluate([dict(html=html, mode="ACTIVE", mask=mask, nonce="", serve={})])[0]
+            self.assertEqual(result["title"], "Passed", result)
+            self.assertEqual(result["requests"], [])
+            self.assertIn("Shadow", result["text"])
+            self.assertEqual(result["boxes"].count([159, None]), int(mask == 127))
+
     def test_custom_elements_upgrade_in_place_and_receive_lifecycle_callbacks(self):
         self.check_script("""
         <title>Waiting</title><article><test-counter count="1"><span>Original</span></test-counter></article>

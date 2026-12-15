@@ -37,7 +37,7 @@
             if (modal && (!el.isConnected || openPopovers.has(el))) return;
             dismissPopovers(el, 'auto');
             if (el.open || (modal && (!el.isConnected || openPopovers.has(el)))) return;
-            priorFocus.set(el, document.activeElement);
+            priorFocus.set(el, focusTarget);
             el.open = true;
             if (modal) {
                 modalStack.push(el);
@@ -73,7 +73,7 @@
         try {
             el.dispatchEvent(new ToggleEvent('beforetoggle', options));
             if (!el.open) return;
-            const restore = el === activeDialog() || el.contains(document.activeElement);
+            const restore = el === activeDialog() || el.contains(focusTarget);
             const previous = priorFocus.get(el);
             priorFocus.delete(el);
             removeDialog(el);

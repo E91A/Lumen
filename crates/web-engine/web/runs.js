@@ -35,7 +35,7 @@
                 font: c.fontIndex,
                 underline:
                     c.raw['text-decoration']?.includes('underline') ||
-                    (!page.keepLinks && page.keyboard && action.node === document.activeElement?._id) ||
+                    (!page.keepLinks && page.keyboard && action.node === focusTarget?._id) ||
                     undefined,
                 ...action,
             });
@@ -83,7 +83,7 @@
                     push(el.checked ? '[✓]' : '[  ]', c);
                     return;
                 }
-                const current = document.activeElement === el && editable(el);
+                const current = focusTarget === el && editable(el);
                 if (el.value || current) push(el.value, c, action);
                 else push(el.placeholder, { ...c, ink: 0xff79838d }, action);
                 return;
@@ -93,7 +93,7 @@
                 return;
             }
             const start = runs.length;
-            for (const child of el.childNodes) {
+            for (const child of flatChildren(el)) {
                 if (child.nodeType === 3) push(child.data, c, action);
                 if (!child._computed || topLayers.has(child)) continue;
                 const hit = target(child);
