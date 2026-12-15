@@ -1,18 +1,30 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <intrin.h>
-#pragma intrinsic(__movsb, __stosb)
+#pragma intrinsic(__movsb, __movsq, __stosb, __stosq)
 
-void *memcpy(void *restrict dst, const void *restrict src, size_t count) {
+static void copy_forward(unsigned char *dst, const unsigned char *src, size_t count) {
+    if (count >= 64) {
+        const size_t body = count & ~(size_t)7;
+        __movsq((uint64_t *)dst, (const uint64_t *)src, body / 8);
+        dst += body;
+        src += body;
+        count -= body;
+    }
     if (count)
         __movsb(dst, src, count);
+}
+
+void *memcpy(void *restrict dst, const void *restrict src, size_t count) {
+    copy_forward(dst, src, count);
     return dst;
 }
 
 void *memmove(void *dst, const void *src, size_t count) {
-    if ((uintptr_t)dst <= (uintptr_t)src || (uintptr_t)dst - (uintptr_t)src >= count) {
-        if (count)
-            __movsb(dst, src, count);
+    if (dst == src)
+        return dst;
+    if ((uintptr_t)dst < (uintptr_t)src || (uintptr_t)dst - (uintptr_t)src >= count) {
+        copy_forward(dst, src, count);
     } else {
         unsigned char *out = dst;
         const unsigned char *in = src;
@@ -25,8 +37,16 @@ void *memmove(void *dst, const void *src, size_t count) {
 }
 
 void *memset(void *dst, int value, size_t count) {
+    unsigned char *out = dst;
+    if (count >= 64) {
+        const size_t body = count & ~(size_t)7;
+        const uint64_t word = (unsigned char)value * UINT64_C(0x0101010101010101);
+        __stosq((uint64_t *)out, word, body / 8);
+        out += body;
+        count -= body;
+    }
     if (count)
-        __stosb(dst, (unsigned char)value, count);
+        __stosb(out, (unsigned char)value, count);
     return dst;
 }
 
