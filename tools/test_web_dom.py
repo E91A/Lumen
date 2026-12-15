@@ -276,6 +276,21 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual([track["min"] for track in mixed], [40, 30, 60])
         self.assertEqual(mixed[1]["repeat"], {"fit": True, "count": 2})
 
+    def test_alternate_or_non_css_links_do_not_replace_the_active_sheet(self):
+        html = """
+        <link rel=stylesheet href=/main.css>
+        <link rel="ALTERNATE stylesheet" href=/other.css title=Alternate>
+        <link rel=stylesheet href=/wrong.css type=text/plain>
+        <link rel=stylesheet href=/disabled.css disabled>
+        <p>Visible</p>
+        """
+        for mode in ("READ", "ACTIVE"):
+            result = evaluate(
+                [dict(mode=mode, mask=67, nonce="", html=html, stub="p{width:128px}")]
+            )[0]
+            self.assertEqual(result["requests"], ["CSS https://example.org/main.css"])
+            self.assertIn([128, None], result["boxes"])
+
     def test_inserted_script_nonce(self):
         cases = [
             ("ACTIVE", "abc123xy", "ABCD", 5),

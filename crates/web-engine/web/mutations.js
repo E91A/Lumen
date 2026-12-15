@@ -117,7 +117,7 @@
             if (target.localName === 'script' && name === 'src') connectedScript(target);
             if (
                 ['link', 'style'].includes(target.localName) &&
-                ['href', 'rel', 'media', 'disabled', 'integrity', 'crossorigin'].includes(name)
+                ['href', 'rel', 'media', 'type', 'disabled', 'integrity', 'crossorigin'].includes(name)
             )
                 sheetChanged(target);
         } else {
@@ -126,12 +126,13 @@
             if (el?.localName === 'script') connectedScript(el);
             for (const child of removed)
                 if (child.nodeType === 1) {
-                    if (
-                        child.localName === 'style' ||
-                        child.localName === 'link' ||
-                        child.querySelector('style,link')
-                    )
+                    if (child.localName === 'link') releaseSheet(child);
+                    if (child.localName === 'style' || child.localName === 'link')
                         page.sheetsChanged = true;
+                    if (child.childNodes.length && child.querySelector('style,link')) {
+                        page.sheetsChanged = true;
+                        for (const link of child.querySelectorAll('link')) releaseSheet(link);
+                    }
                 }
             for (const child of added)
                 if (child.nodeType === 1 && child.isConnected) {

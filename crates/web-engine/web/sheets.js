@@ -4,11 +4,16 @@
     let retainedCSS = 0,
         selectedNames = '';
 
+    function releaseSheet(el) {
+        const previous = packedSheets.get(el);
+        if (!previous) return;
+        retainedCSS -= previous.byteLength;
+        packedSheets.delete(el);
+    }
+
     function sheetText(el, source) {
-        if (typeof source === 'string') {
-            packedSheets.delete(el);
-            return source;
-        }
+        releaseSheet(el);
+        if (typeof source === 'string') return source;
         const keys = pageKeys();
         const text = port.unpackStyles(source, keys);
         if (text === undefined) return null;
@@ -131,12 +136,10 @@
     }
 
     function linkedSheet(el) {
-        if (
-            el.localName !== 'link' ||
-            !el.rel.toLowerCase().split(/\s+/).includes('stylesheet') ||
-            invalidAssets.has(el) ||
-            el.disabled
-        )
+        if (el.localName !== 'link' || invalidAssets.has(el) || el.disabled) return null;
+        const rel = el.rel.toLowerCase().split(/\s+/);
+        const type = (el.getAttribute('type') || '').trim().toLowerCase();
+        if (!rel.includes('stylesheet') || rel.includes('alternate') || (type && type !== 'text/css'))
             return null;
         const href = (el.getAttribute('href') || '').trim();
         if (dataCSS.test(href)) return { base: 'data:', url: href };
@@ -152,13 +155,14 @@
         }
         const next = linkedSheet(el);
         if (!next) {
+            releaseSheet(el);
             sheets.delete(el);
             return;
         }
         const old = sheets.get(el);
         const integrity = el.getAttribute('integrity') || '';
         if (old?._url === next.url && old._integrity === integrity) return;
-        packedSheets.delete(el);
+        releaseSheet(el);
         const sheet = installSheet(el, '', next.base);
         sheet._url = next.url;
         sheet._integrity = integrity;
