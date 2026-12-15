@@ -79,6 +79,10 @@ NAMES = {
     "js": "JS",
     "mdn": "MDN",
     "css": "CSS",
+    "domparser": "DOMParser",
+    "cnrs": "CNRS",
+    "unesco": "UNESCO",
+    "curl": "curl",
     "iana": "IANA",
     "tls": "TLS",
     "mit": "MIT",
@@ -157,9 +161,11 @@ def card(row, number, note, rating=None):
     if last.get("scripts_stopped"):
         metrics.append("Scripts stopped · Static retry")
     if last.get("trackers_blocked"):
-        metrics.append(f"{int(last['trackers_blocked'])} tracker requests blocked")
+        count = int(last["trackers_blocked"])
+        metrics.append(f"{count} tracker request{'s' if count != 1 else ''} blocked")
     if last.get("resource_rejections"):
-        metrics.append(f"{int(last['resource_rejections'])} requests failed")
+        count = int(last["resource_rejections"])
+        metrics.append(f"{count} request{'s' if count != 1 else ''} failed")
     links = [anchor(s["capture"], STAGES[s["stage"]]) for s in stages]
     if "input_before" in last:
         links.extend(
@@ -268,7 +274,7 @@ def render(report, notes=None, ratings=None):
 <div class="filters" role="radiogroup" aria-label="Filter visits">{"".join(filters)}</div>
 <main>{content}</main>
 <footer>Timings start at the last navigation or permission change. Peak memory covers the page process.
-An input test compares the visible browser content before and after a key press. Changes can also come from page updates.
+An input test compares the visible browser content before and after a key press or click. Changes can also come from page updates or the pointer itself.
 <br>Image SHA-256 &nbsp; {version}</footer>
 </body></html>
 """
