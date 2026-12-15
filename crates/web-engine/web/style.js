@@ -48,6 +48,7 @@
     });
     const ua = [
         ['body', { margin: '8px' }],
+        ['li', { display: 'list-item' }],
         ['center', { 'text-align': 'center' }],
         ['p, blockquote, pre, ul, ol, dl', { margin: '1em 0' }],
         ['blockquote, ul, ol', { 'padding-left': '2em' }],

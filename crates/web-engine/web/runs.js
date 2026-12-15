@@ -59,7 +59,8 @@
                 c.raw.display !== 'none'
             )
                 push(el.parentElement.open ? '▾ ' : '▸ ', c);
-            if (tag === 'li' && c.raw['list-style-type'] !== 'none') push('•  ', c);
+            if (tag === 'li' && c.raw.display === 'list-item' && c.raw['list-style-type'] !== 'none')
+                push('•  ', c);
             if (tag === 'input' || tag === 'textarea') {
                 const type = el.type.toLowerCase();
                 if (type === 'submit' || type === 'button' || type === 'reset') {

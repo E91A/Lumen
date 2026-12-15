@@ -359,12 +359,10 @@
                 box.runs = truncate(runsFor(el, c));
                 return;
             }
-            if (!container) {
-                const row = controlRow(el);
-                if (row) {
-                    box.css = { ...box.css, ...row };
-                    container = true;
-                }
+            const row = container ? null : controlRow(el);
+            if (row) {
+                box.css = { ...box.css, ...row.css };
+                container = true;
             }
             let pending = [];
 
@@ -377,9 +375,14 @@
                 pending = [];
             }
 
-            const children = layoutChildren(el);
+            const children = row?.items ?? layoutChildren(el);
             for (let at = 0; at < children.length; at++) {
                 const child = children[at];
+                if (child === null) {
+                    if (count < boxBudget) enqueue({ parent: index, css: { grow: 1, size: [0, 0] } });
+                    else partial = true;
+                    continue;
+                }
                 if (topLayers.has(child)) continue;
                 if (!container && lineControl(child) && !pending.some(run => run.text.trim())) {
                     const row = controlSequence(children, at, c, !!el._itemSpacing);
