@@ -9,17 +9,17 @@ A small, experimental x86-64 operating system with its own UEFI startup, kernel,
 The Git repository contains source code. If you have just cloned it, follow [Build on Windows](docs/development.md#build-on-windows) to create the boot images and install the local test tools. A prepared copy with QEMU can start a disposable session from PowerShell with this command.
 
 ```powershell
-python tools/launch.py --live --native-network e1000
+python tools/launch.py --live
 ```
 
-Lumen starts with 128 MiB of guest RAM and uses hardware acceleration where available. To work offline, leave off `--native-network e1000`. No physical drives or saved profile are attached by `--live`.
+Lumen starts with 128 MiB of guest RAM and uses hardware acceleration where available. The VM has a virtual Ethernet card by default. Lumen connects when you visit a site or submit a search. Add `--offline` to leave the card out. No physical drives or saved profile are attached by `--live`.
 
 ## Start with the ISO
 
 1. Attach `out/Lumen.iso` to an isolated x86-64 UEFI virtual machine. Use 128 MiB of RAM, one modern CPU with NX and RDRAND, a standard VGA framebuffer, and a PS/2 keyboard and mouse. The test suite uses QEMU and EDK II. The image is unsigned. Use a disposable VM whose firmware allows unsigned development images.
 2. Boot the virtual optical drive. In Setup, select **Try without installing** with the arrow keys and press Enter. Press F2 in Setup or at sign-in to switch between US and French keyboard layouts.
 3. Press **Ctrl + E** for Files, open **Programs**, and double-click `stopwatch.exe`. Press **Ctrl + T**, type `greet.exe` and press Enter. Both applications run on Lumen. Press **Ctrl + Shift + Esc** to see running programs and memory use.
-4. Press **Ctrl + B** for Browser. Try the offline converter. With a supported network card, select **Enable web**, press **Ctrl + L**, and enter search terms or a domain name. Scripts and third-party assets start off on web pages. Read [browser capabilities and limits](docs/browser.md) before going online.
+4. Press **Ctrl + B** for Browser, then **Ctrl + L**. Type a domain or search terms and press Enter. Eligible sites run scripts and load permitted resources automatically. The browser blocks known trackers. Choose **Work offline** to disconnect, or try the local unit converter. Read [browser capabilities and limits](docs/browser.md) before going online.
 
 `out/Lumen.img` is the same setup environment on an 80 MiB raw GPT disk. Attach it as a separate read-only virtual hard drive in place of the ISO. Both formats start independently of the tools in this directory.
 
@@ -48,9 +48,9 @@ For command-line arguments, select the directory in Files, open Terminal and typ
 
 With Python 3.13 and Pillow installed, run `python tools/setup.py` once to prepare a private QEMU installation. Then run `python tools/launch.py --live` to try the desktop or `python tools/launch.py` to use the 128 MiB file `out/Lumen-PC.img`. The latter starts Setup on first use and boots the installed system on later runs. **Start Lumen.cmd** is a shortcut for that command. Press [Ctrl + Alt + G](https://www.qemu.org/docs/master/system/keys.html) to release QEMU's mouse.
 
-To create **Lumen - QEMU.cmd** on your own Windows desktop, run `python tools/desktop.py`. That shortcut starts a virtual PC with Intel Ethernet attached for testing the native browser. Lumen still requires **Enable web** before browsing. When the installed kernel differs from the current build, press Enter to try the latest live build or choose **2** to start your saved installation. The existing disk is never updated automatically.
+To create **Lumen - QEMU.cmd** on your own Windows desktop, run `python tools/desktop.py`. If the installed kernel differs from the current build, press Enter to try the latest live build or choose **2** to start your saved installation. The existing disk is never updated automatically.
 
-The default command-line virtual PC is disconnected. `python tools/launch.py --native-network e1000` attaches a virtual Ethernet controller for Lumen's TCP/IP and TLS stack. **Open apps in Lumen.cmd** offers an optional Windows file picker and antivirus check. **Start with Windows tools.cmd** enables a separate text reader and an opt-in handoff to installed game clients on Windows. The ISO and installed system require none of those helpers.
+The virtual PC uses Lumen’s own TCP/IP and TLS stack. `--native-network rtl8139` selects the Realtek adapter in place of the default Intel adapter. **Open apps in Lumen.cmd** offers an optional Windows file picker and antivirus check. **Start with Windows tools.cmd** enables a separate text reader and an opt-in handoff to installed game clients on Windows. The ISO and installed system require none of those helpers.
 
 ## More information
 
