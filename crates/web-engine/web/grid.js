@@ -36,21 +36,31 @@
         return { names, columns, rows };
     }
 
-    function gridAxis(value, axis, grid) {
-        const [start, end] = value.split('/').map(s => s.trim());
+    function namedLine(key, axis, grid) {
+        const explicit = grid[axis + 's']?.lines?.get(key);
+        if (!grid.areas) return explicit || 0;
+        const edge = /^(.+)-(start|end)$/.exec(key);
+        const area = edge && grid.areas.names.get(edge[1])?.[axis];
+        if (!area) return explicit || 0;
+        const implicit = area[0] + (edge[2] === 'end' ? area[1] : 0);
+        return explicit ? Math.min(implicit, explicit) : implicit;
+    }
+
+    function gridAxis(start, end, axis, grid) {
+        if (!start && !end) return null;
         const tracks = grid[axis + 's'];
         const count = Math.max(tracks?.length || 0, grid.areas?.[axis + 's'] || 0);
         const line = (key, after) => {
-            if (!key) return 0;
+            if (!key || key === 'auto') return 0;
             if (/^-?\d+$/.test(key)) {
                 const n = Number(key);
                 if (!n || Math.abs(n) > 33) return 0;
                 return n < 0 && count ? count + n + 2 : n;
             }
-            const explicit = tracks?.lines?.get(key);
-            if (explicit) return explicit;
-            const named = grid.areas?.names.get(key)?.[axis];
-            return named ? named[0] + (after ? named[1] : 0) : 0;
+            if (key.length > 128 || /\s/.test(key)) return 0;
+            return (
+                namedLine(key + (after ? '-end' : '-start'), axis, grid) || namedLine(key, axis, grid)
+            );
         };
         const span = key => {
             const count = /^span\s+(\d+)$/.exec(key)?.[1];
@@ -65,28 +75,34 @@
         if (first && last && first !== last)
             return [Math.min(first, last), Math.min(32, Math.abs(last - first))];
         if (last > 1 && !first) return [last - 1, 1];
-        if (first) return [first, (!end && grid.areas?.names.get(start)?.[axis]?.[1]) || 0];
-        return null;
+        return first ? [first, 0] : null;
     }
 
-    function areaValues(value) {
+    function areaValues(key, value) {
         const parts = value.split('/').map(s => s.trim());
-        if (parts.length > 4 || parts.some(s => !s)) return [];
+        if (parts.length > (key === 'grid-area' ? 4 : 2) || parts.some(s => !s)) return [];
         const name = s => (/^[-_a-zA-Z\u0080-\uFFFF][\w\u0080-\uFFFF-]*$/.test(s) ? s : 'auto');
+        if (key !== 'grid-area') {
+            const [start, end = name(start)] = parts;
+            return [
+                [key + '-start', start],
+                [key + '-end', end],
+            ];
+        }
         const [r, c = name(r), re = name(r), ce = name(c)] = parts;
         return [
-            ['grid-row', r + '/' + re],
-            ['grid-column', c + '/' + ce],
+            ['grid-row-start', r],
+            ['grid-row-end', re],
+            ['grid-column-start', c],
+            ['grid-column-end', ce],
         ];
     }
 
     function gridPosition(raw, grid, css) {
-        const column = raw['grid-column'],
-            row = raw['grid-row'];
+        const column = gridAxis(raw['grid-column-start'], raw['grid-column-end'], 'column', grid);
+        const row = gridAxis(raw['grid-row-start'], raw['grid-row-end'], 'row', grid);
         if (!column && !row) return css;
-        const horizontal = column && gridAxis(column, 'column', grid);
-        const vertical = row && gridAxis(row, 'row', grid);
-        return { ...css, column: horizontal || undefined, row: vertical || undefined };
+        return { ...css, column: column || undefined, row: row || undefined };
     }
 
     function gridTemplate(style, css) {

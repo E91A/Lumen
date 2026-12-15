@@ -97,7 +97,8 @@
     ]);
 
     function expand(key, value, rtl = false) {
-        if (key === 'grid-area') return areaValues(value);
+        if (key === 'grid-area' || key === 'grid-column' || key === 'grid-row')
+            return areaValues(key, value);
         if (key.startsWith('-webkit-mask')) key = key.slice(8);
         if (key === 'mask')
             return background(value)
