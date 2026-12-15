@@ -1,6 +1,7 @@
 import argparse
 import time
 from vm import Guest
+from web_expect import HOME_FOCUS, pixel
 from web.bridge import Gateway
 from web.link import CARDS, DRIVERS
 from web.reader import Reader
@@ -39,14 +40,14 @@ def check(live=False, transport="serial"):
                 raise AssertionError("The gateway was enabled before address submission")
             g.key("esc")
 
-            mark = len(g.log())
             g.move(1044 - 1153, 151 - 655)
             time.sleep(0.55)
             if not live and transport == "serial":
                 g.move(830 - 1044, 238 - 151)
                 time.sleep(0.45)
                 g.click()
-                g.wait("editing=true", after=mark, timeout=16)
+                _, point, ring = HOME_FOCUS[0]
+                pixel(g, "browser-search-focus", point, ring, timeout=16)
                 g.type_text("lumen browser")
                 time.sleep(0.9)
                 g.capture("browser-query")
