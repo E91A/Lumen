@@ -298,7 +298,7 @@ impl BrowserService {
                     self.worker.reply(0);
                 }
                 Trap::Request(addr, len, ticket) => {
-                    let mut request = [0u8; 512];
+                    let mut request = [0u8; lumen_internet::MAX_REQUEST];
                     let bytes = request.get_mut(..len).ok_or(Failure::Protocol)?;
                     self.worker.read_into(addr, bytes)?;
                     let message = core::str::from_utf8(bytes).map_err(|_| Failure::Protocol)?;

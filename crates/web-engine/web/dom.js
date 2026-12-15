@@ -506,7 +506,7 @@
             if (href === null) return '';
             const known = resolvedLinks.get(this);
             if (known?.href === href) return known.value;
-            const value = resolve(href) || '';
+            const value = resolve(href, this.localName === 'link' ? LIMIT.sheetURL : 480) || '';
             resolvedLinks.set(this, { href, value });
             return value;
         }

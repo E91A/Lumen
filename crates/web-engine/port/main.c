@@ -198,7 +198,8 @@ static JSValue page_request(JSContext *ctx, JSValueConst self, int argc, JSValue
     const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
     if (!text)
         return JS_EXCEPTION;
-    int accepted = length <= 512 && web_resource(text, length, ticket);
+    size_t max_length = length >= 4 && !memcmp(text, "CSS ", 4) ? 1540 : 512;
+    int accepted = length <= max_length && web_resource(text, length, ticket);
     JS_FreeCString(ctx, text);
     return JS_NewBool(ctx, accepted);
 }

@@ -123,7 +123,7 @@
                 return;
             }
             const m = /^(https|lumen):\/\/([A-Za-z0-9.-]+)(\/[^?#]*)?(\?[^#]*)?(#.*)?$/i.exec(url);
-            if (!m || url.length > 480 || /[^\x21-\x7e]|\\/.test(url))
+            if (!m || url.length > LIMIT.sheetURL || /[^\x21-\x7e]|\\/.test(url))
                 throw new TypeError('Invalid URL');
             this.protocol = m[1].toLowerCase() + ':';
             this.host = this.hostname = m[2].toLowerCase();
@@ -162,11 +162,11 @@
         }
     }
 
-    function resolve(value) {
+    function resolve(value, limit = 480) {
         const u = attempt(() => new URL(value, page.location.href));
         if (
             !u ||
-            u.href.length > 480 ||
+            u.href.length > limit ||
             !(u.protocol === 'https:' || (page.local && u.protocol === 'lumen:'))
         )
             return '';
@@ -219,7 +219,7 @@
                 !permitted ||
                 page.local ||
                 url.protocol !== 'https:' ||
-                url.href.length > 480 ||
+                url.href.length > (kind === 'CSS' && !external ? LIMIT.sheetURL : 480) ||
                 nextResource >= LIMIT.resources ||
                 (kind !== 'CSS' && !(kind === 'IMAGE' && page.images) && !page.scripts)
             )

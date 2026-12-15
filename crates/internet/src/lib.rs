@@ -18,6 +18,7 @@ pub use linked_list_allocator::{Heap, LockedHeap};
 pub use policy::Protection;
 
 use address::Url;
+pub const MAX_REQUEST: usize = address::STYLE_URL + 4;
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 use http::Response;
 use resource::Kind;

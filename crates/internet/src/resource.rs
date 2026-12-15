@@ -13,7 +13,7 @@ pub(super) enum Kind {
 
 impl Kind {
     pub fn resource(document: &str, message: &str, scripts: bool) -> Option<(Self, Url)> {
-        if message.len() > 512 {
+        if message.len() > crate::MAX_REQUEST {
             return None;
         }
         let (op, value) = message.split_once(' ')?;
@@ -25,7 +25,11 @@ impl Kind {
             _ => return None,
         };
         let page = Url::parse(document)?;
-        let url = Url::parse(value)?;
+        let url = if kind == Self::Style {
+            Url::stylesheet(value)?
+        } else {
+            Url::parse(value)?
+        };
         kind.allows(&page, &url).then_some((kind, url))
     }
 
@@ -153,6 +157,25 @@ mod tests {
         }
         assert!(!Kind::Script.allows(&current, &cdn));
         assert!(Kind::Document.allows(&current, &cdn));
+    }
+
+    #[test]
+    fn large_stylesheet_queries_remain_same_origin_and_cannot_be_navigated() {
+        let start = "https://example.org/theme?modules=";
+        let long = format!(
+            "{start}{}",
+            "a".repeat(crate::address::STYLE_URL - start.len())
+        );
+        let style = format!("CSS {long}");
+        assert_eq!(style.len(), crate::MAX_REQUEST);
+        assert!(Kind::resource(BASE, &style, false).is_some());
+        assert!(Kind::resource(BASE, &format!("{style}a"), false).is_none());
+        assert!(Kind::resource(BASE, &style.replace("example.org", "cdn.org"), true).is_none());
+        assert!(Kind::resource(BASE, &format!("CSS {}\n", &long[..700]), true).is_none());
+        assert!(Url::parse(&long).is_none());
+        for command in ["FETCH", "IMAGE", "SCRIPT"] {
+            assert!(Kind::resource(BASE, &format!("{command} {}", &long[..600]), true).is_none());
+        }
     }
 
     #[test]

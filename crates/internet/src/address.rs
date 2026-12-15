@@ -9,10 +9,19 @@ pub struct Url {
     pub path: String,
 }
 pub const MAX_URL: usize = 480;
+pub(super) const STYLE_URL: usize = 1536;
 
 impl Url {
     pub fn parse(raw: &str) -> Option<Self> {
-        if raw.len() > MAX_URL
+        Self::bounded(raw, MAX_URL)
+    }
+
+    pub(super) fn stylesheet(raw: &str) -> Option<Self> {
+        Self::bounded(raw, STYLE_URL)
+    }
+
+    fn bounded(raw: &str, limit: usize) -> Option<Self> {
+        if raw.len() > limit
             || !raw
                 .bytes()
                 .all(|b| b.is_ascii_graphic() && !matches!(b, b'\\' | b'<' | b'>' | b'"'))
@@ -69,7 +78,7 @@ impl Url {
         } else {
             format!("/{value}")
         };
-        if 8 + host.len() + path.len() > MAX_URL {
+        if 8 + host.len() + path.len() > limit {
             return None;
         }
         Some(Self { host, path })
