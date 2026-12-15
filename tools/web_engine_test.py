@@ -81,6 +81,17 @@ document.addEventListener('DOMContentLoaded', async function () {
     const marker = document.createElement('span');
     marker.innerHTML = referencesSource;
     if (marker.textContent !== referencesValue) return;
+    for (const size of [0,1,7,8,9,15,16,17,31,32,63,64,127,255,256,257]) {
+        const bytes = Uint8Array.from({ length: size + 12 }, (_, i) => (i * 13 + 19) & 255);
+        const copy = new Uint8Array(bytes.length).fill(0xa5);
+        copy.set(bytes.subarray(5, 5 + size), 3);
+        if (copy[2] !== 0xa5 || copy[size + 3] !== 0xa5) return;
+        copy.copyWithin(6, 3, 3 + size);
+        for (let i = 0; i < size; i++) if (copy[i + 6] !== bytes[i + 5]) return;
+        copy.copyWithin(1, 6, 6 + size);
+        for (let i = 0; i < size; i++) if (copy[i + 1] !== bytes[i + 5]) return;
+        if (copy[0] !== 0xa5 || copy[size + 6] !== 0xa5) return;
+    }
     const before = document.querySelector('status-check');
     const original = before.shadowRoot;
     if (!original || original.querySelector('slot').assignedNodes()[0] !== before.firstChild) return;
@@ -352,6 +363,9 @@ window.addEventListener('scroll',paint);
 LOOP = b"""<!doctype html><title>Time limit</title><p>Script disabled.</p>
 <script>let i=0; for (;;) { i = (i + 1) & 255; }</script>"""
 
+TIMER_LOOP = b"""<!doctype html><title>Timer limit</title><p>Script disabled.</p>
+<script>setTimeout(() => { let n = 0; for (;;) { n = (n + 1) & 255; } }, 1);</script>"""
+
 class Pointer:
     def __init__(self, guest):
         self.guest = guest
@@ -561,6 +575,10 @@ def local(g, p, total):
         "PASS  measured content and border boxes, nested intersections, Page Down and script scroll",
         flush=True,
     )
+    check_watchdog(g, p, background_app=False)
+    check_watchdog(g, p, background_app=True)
+
+def check_watchdog(g, p, *, background_app):
     mark = len(g.log())
     g.key("alt", "f4")
     g.wait("focus=Some(Files)", after=mark)
@@ -572,19 +590,22 @@ def local(g, p, total):
     mark = len(g.log())
     p.click(895, 649)
     g.wait("WEB start isolated=true", after=mark)
-    g.key("ctrl", "t")
-    g.wait("focus=Some(Terminal)", after=mark, timeout=8)
-    g.type_text("hello.exe\n")
-    g.wait("APP exit=hello.exe code=0", after=mark, timeout=20)
+    if background_app:
+        g.key("ctrl", "t")
+        g.wait("focus=Some(Terminal)", after=mark, timeout=8)
+        g.type_text("hello.exe\n")
+        g.wait("APP exit=hello.exe code=0", after=mark, timeout=20)
     g.wait("WEB page stopped", after=mark, timeout=35)
     time.sleep(0.4)
-    if (
-        "KERNEL PANIC" in g.log()
-        or "WEB renderer fault" in g.log()
-        or "WEB subresource=" in g.log()
-    ):
-        raise AssertionError(g.log()[-1200:])
-    print("PASS  another process ran during a runaway script and the page was stopped", flush=True)
+    log = g.log()
+    if any(marker in log for marker in ("KERNEL PANIC", "WEB renderer fault", "WEB subresource=")):
+        raise AssertionError(log[-1200:])
+    if background_app:
+        print(
+            "PASS  another process ran during a runaway script and the page was stopped", flush=True
+        )
+    else:
+        print("PASS  the page watchdog interrupted an endless timer callback", flush=True)
 
 def preview_page():
     from base64 import b64encode
@@ -621,6 +642,7 @@ def run():
             (b"LAYOUT  HTM", "Layout test.html", STYLESHEET),
             (b"MUTATE  HTM", "Live styles.html", MUTATION),
             (b"OBSERVE HTM", "Measured elements.html", OBSERVE),
+            (b"DELAY   HTM", None, TIMER_LOOP),
             (b"LOOP    HTM", None, LOOP),
         ]
         prepare(disk, files=files)

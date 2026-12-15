@@ -17,10 +17,12 @@ const vm = require('node:vm');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 async function test(page) {
     const requests = [], vectors=[];
-    let frame, report, clock = 10, pending = [], draws = 0;
+    let frame, report, clock = 10, pending = [], draws = 0, alarm = 0;
+    const timeline = [];
     let compilationBlocked=false;
     const context = vm.createContext({Intl:undefined},{codeGeneration:{strings:!page.restricted,wasm:false}});
     const evaluate = source => vm.runInContext(source, context, {timeout: 2000});
+    if (page.timing) context.elapse = ms => { clock += ms; };
     context.__lumen = {
         execute: evaluate,
         character(name) {
@@ -41,7 +43,12 @@ async function test(page) {
         },
         blockCompilation(){compilationBlocked=true;},
         filterStyles: value=>value,
-        stage() {},
+        stage(id) {
+            if (id === 20 && page.styleCost) {
+                clock += page.styleCost;
+                page.styleCost = 0;
+            }
+        },
         collect() {},
         now: () => clock,
         imageRoom: () => 0,
@@ -50,7 +57,7 @@ async function test(page) {
             return page.image ? (1<<22)|(15<<11)|15:0;
         },
         bounds: id => page.rects?.[id] || page.rect || null,
-        schedule() {},
+        schedule(ms) { alarm = ms; },
         draw(text, batch) {
             const data = JSON.parse(text);
             if (batch) {
@@ -76,6 +83,7 @@ async function test(page) {
     await new Promise(resolve => setImmediate(resolve));
     handler();
     const waiting = !frame;
+    if (page.timing) timeline.push([draws, alarm]);
     if (page.timeout) {
         clock += page.timeout;
         handler('TIMER');
@@ -98,6 +106,7 @@ async function test(page) {
         handler(step.event||'TIMER');
         await new Promise(resolve=>setImmediate(resolve));
         handler();
+        if (page.timing) timeline.push([draws, alarm]);
     }
     const first=frame?.title;
     const frames=[];
@@ -149,7 +158,7 @@ async function test(page) {
     const placements=frame.nodes.filter(n=>n.placement).map(n=>n.placement);
     const ranks=frame.nodes.filter(n=>n.stack!==undefined).map(n=>n.stack);
     const rings=frame.nodes.filter(n=>n.ring).length;
-    return {rings, compilationBlocked, text, groups, rows, decorated, cells, masks, textures, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, implicit, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    return {rings, compilationBlocked, text, groups, rows, decorated, cells, masks, textures, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, timeline, partial: !!frame.partial, before, first, report, requests, boxes, grids, implicit, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -3611,6 +3620,150 @@ document.querySelector('main').appendChild(icon);
         self.assertGreater(slow["draws"], 2)
         for result in (quick, tick, slow):
             self.assertIn([124, None], result["boxes"])
+
+    def test_slow_callback_paints_before_a_second_timer(self):
+        html = """
+        <p>Start</p><script>
+        const line = document.querySelector("p");
+        setTimeout(() => { line.textContent = "First"; elapse(900); }, 1);
+        setTimeout(() => { line.textContent += " Second"; }, 1);
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, timing=True)
+        ticks = [dict(advance=40)] * 3
+        first, final = evaluate([dict(case, steps=ticks[:2]), dict(case, steps=ticks)])
+        self.assertEqual(first["text"], "First")
+        self.assertEqual(final["text"], "First Second")
+        self.assertEqual(final["timeline"], [[1, 1], [1, 1], [2, 1], [3, 0]])
+
+    def test_expensive_interval_yields_to_older_timers_and_respects_cancellation(self):
+        html = """
+        <p>Start</p><script>
+        const line = document.querySelector("p");
+        const interval = setInterval(() => { line.textContent += " A"; elapse(120); }, 1);
+        setTimeout(() => {
+            line.textContent += " B";
+            clearInterval(interval);
+            clearTimeout(cancelled);
+            setTimeout(() => { line.textContent += " C"; }, 1);
+        }, 1);
+        const cancelled = setTimeout(() => { line.textContent += " Cancelled"; }, 1);
+        </script>"""
+        page = dict(
+            mode="ACTIVE", mask=66, nonce="", html=html, timing=True, steps=[dict(advance=40)] * 3
+        )
+        result = evaluate([page])[0]
+        self.assertEqual(result["text"], "Start A B C")
+        self.assertEqual(result["timeline"], [[1, 1], [2, 1], [3, 1], [4, 0]])
+
+    def test_interrupted_style_pass_discards_old_nodes_and_viewport_rules(self):
+        filler = "".join(f"<p>Line {index}</p>" for index in range(52))
+        html = (
+            """
+        <style>.lead {width:121px} @media(max-width:730px){.lead{width:93px}}</style>
+        <div><p class=lead>Old</p>"""
+            + filler
+            + """</div>
+        <script>
+        addEventListener("resize", () => {
+            document.querySelector("div").innerHTML = "<p class='lead'>New</p><p>Last</p>";
+        });
+        </script>"""
+        )
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, timing=True)
+        slow = dict(case, styleCost=1300)
+        resize = [dict(event="RESIZE\t720\t405\t0")]
+        normal, resumed, replaced = evaluate(
+            [case, dict(slow, steps=[dict(advance=40)]), dict(slow, steps=resize)]
+        )
+        self.assertEqual(resumed["timeline"], [[0, 1], [1, 0]])
+        for key in ("text", "rows", "boxes", "paints", "partial"):
+            self.assertEqual(resumed[key], normal[key])
+        self.assertIn([121, None], normal["boxes"])
+        self.assertIn([93, None], replaced["boxes"])
+        self.assertNotIn([121, None], replaced["boxes"])
+        self.assertEqual(replaced["text"], "New Last")
+        self.assertEqual(replaced["timeline"], [[0, 1], [1, 0]])
+
+    def test_large_scripts_resume_in_order_before_pending_page_timers(self):
+        html = (
+            """
+        <p>A</p><script>
+        const line = document.querySelector("p");
+        document.addEventListener("DOMContentLoaded", () => line.textContent += "D");
+        setTimeout(() => { line.textContent += "T"; },1);
+        for(let i=1;i<64;i++) setTimeout(()=>{},1);
+        elapse(650);
+        </script>
+        <script id="B">void '"""
+            + "x" * 66000
+            + """';
+        line.textContent += document.currentScript.id;
+        </script>
+        <script>line.textContent += "C";</script>"""
+        )
+        page = dict(mode="ACTIVE", mask=66, nonce="", html=html, timing=True)
+        ticks = [dict(advance=40)] * 2
+        loaded, final = evaluate([dict(page, steps=ticks[:1]), dict(page, steps=ticks)])
+        self.assertEqual(loaded["before"], "A")
+        self.assertEqual(loaded["text"], "ABCD")
+        self.assertEqual(final["text"], "ABCDT")
+        self.assertEqual(final["report"][:5], [3, 0, 0, 0, 0])
+        self.assertEqual(final["timeline"], [[1, 1], [2, 1], [3, 0]])
+
+    def test_repeated_slow_resizes_cannot_postpone_a_frame_indefinitely(self):
+        html = """
+        <p>Start</p><script>
+        let count = 0;
+        addEventListener("resize", () => {
+            document.querySelector("p").textContent = String(++count);
+            elapse(920);
+        });
+        </script>"""
+        steps = [dict(event=f"RESIZE\t{720 + i}\t405\t0") for i in range(9)]
+        page = dict(mode="ACTIVE", mask=66, nonce="", html=html, timing=True, steps=steps)
+        result = evaluate([page])[0]
+        self.assertEqual(result["text"], "9")
+        self.assertEqual(result["timeline"], [[1, 0]] + [[1, 1]] * 8 + [[2, 0]])
+
+    def test_style_work_can_resume_without_a_new_input_or_duplicate_timers(self):
+        html = """
+        <style>.box{width:93px;height:7px}</style>
+        <p class="box">Here</p><script>
+        setTimeout(() => { document.querySelector("p").textContent += " now"; }, 1);
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, timing=True, styleCost=1300)
+        ticks = [dict(advance=40)] * 2
+        first, final = evaluate([dict(case, steps=ticks[:1]), dict(case, steps=ticks)])
+        self.assertTrue(first["waiting"])
+        self.assertIn([93, 7], first["boxes"])
+        self.assertEqual(first["text"], "Here")
+        self.assertEqual(final["text"], "Here now")
+        self.assertEqual(final["timeline"], [[0, 1], [1, 1], [2, 0]])
+
+    def test_active_image_bursts_coalesce_and_resize_flushes_pending_pictures(self):
+        html = "<p>Text</p>" + "".join(f"<img src=/i{i}.png>" for i in range(5))
+        page = dict(html=html, mode="ACTIVE", mask=75, nonce="", serve={}, image=True)
+        quick, tick, resized = evaluate([page, dict(page, tickAfter=2), dict(page, resizeAfter=1)])
+        self.assertEqual(quick["frames"], [1, 1, 1, 1, 2])
+        self.assertEqual(tick["frames"], [1, 1, 2, 2, 3])
+        self.assertEqual(resized["frames"], [1, 2, 2, 2, 3])
+
+    def test_literal_css_delimiters_preserve_escaped_and_quoted_braces(self):
+        html = r"""
+        <style>
+        .first { --punctuation: "x;y}z"; --size: 39px !IMPORTANT; --size: 75px;
+          width: var(--size); height: 8px !imporTant; height: 15px; color: teal }
+        .second { --closing: \}; --other: url("s;t,u"); width: 23px; height: 5px }
+        .last { width: 42px; height: 13px }
+        </style>
+        <p class="first">A</p><p class="second">B</p><p class="last">C</p>"""
+        for page in evaluate(
+            [dict(mode=mode, mask=67, nonce="", html=html) for mode in ("READ", "ACTIVE")]
+        ):
+            self.assertIn([39, 8], page["boxes"])
+            self.assertIn([23, 5], page["boxes"])
+            self.assertIn([42, 13], page["boxes"])
+            self.assertEqual(page["paints"][0][0], 0xFF008080)
 
     def test_images_share_paints_and_pending_input_still_updates(self):
         html = "<p>Text</p>" + "".join(f"<img src=/i{i}.png>" for i in range(5))
