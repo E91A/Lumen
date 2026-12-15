@@ -57,6 +57,8 @@ The guest uses DHCP, DNS, IPv4, TCP and Rustls. It prefers TLS 1.3. For sites of
 
 Same-origin requests stay on the document’s [origin](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy) across redirects. Eligible third-party scripts and stylesheets use exact URLs found in the initial document. The policy requires a named HTTPS host in a supported [Content Security Policy](https://www.w3.org/TR/CSP3/) directive and a compatible [CORS response](https://fetch.spec.whatwg.org/#cors-check). URLs with credentials, query strings, fragments and redirects are excluded. The browser implements only a subset of CSP. It declines active content for policies it cannot enforce.
 
+Where supported, the browser checks permission to run a script separately from permission to [compile strings as JavaScript](https://www.w3.org/TR/CSP3/#can-compile-strings). A policy that permits a script but omits `'unsafe-eval'` can still run the permitted source. For that page the interpreter rejects string arguments to `eval` and dynamic function construction with `EvalError`. HTML string event handlers are also disabled in this mode. A [build check](../crates/web-engine/compiler/policy.h) exercises both forms of `eval` and the ordinary, generator, async and async generator function constructors in the same interpreter used by the guest.
+
 Response headers are capped at 16 KiB. One document may make up to 48 resource attempts, with at most 24 network requests. A denial before transmission leaves that network slot available for another resource. The following limits apply separately to wire data, decompressed output and retained page content.
 
 | Resource | Wire limit | Further limits |

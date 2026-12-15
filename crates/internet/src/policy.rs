@@ -10,7 +10,8 @@ const SCRIPT: u16 = 32;
 const INLINE_SCRIPT: u16 = 64;
 const DATA_SCRIPT: u16 = 128;
 const FETCH: u16 = 256;
-const VALID: u16 = 511;
+const EVALUATE: u16 = 512;
+const VALID: u16 = 1023;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Protection {
@@ -142,7 +143,10 @@ impl Protection {
         }
 
         let mut nonce = Nonce::default();
-        if inline && !override_script && scripts.eval && !scripts.complex {
+        if inline && !override_script && !scripts.complex {
+            if scripts.eval {
+                flags |= EVALUATE;
+            }
             if scripts.same {
                 flags |= SCRIPT;
             }
@@ -192,20 +196,40 @@ mod tests {
     fn exact_nonce_does_not_grant_inline_handlers_or_network_access() {
         let p=policy("default-src 'none'; style-src *.example.org data: 'unsafe-inline'; script-src 'unsafe-inline' 'nonce-abc+/def==' 'unsafe-eval'; img-src https://*.example.org");
         assert_eq!(p.nonce(), "abc+/def==");
-        assert_eq!(p.flags(), CSS | INLINE_CSS | DATA_CSS | IMAGE);
+        assert_eq!(p.flags(), CSS | INLINE_CSS | DATA_CSS | IMAGE | EVALUATE);
         assert!(p.scripts());
         assert!(!p.permits("SCRIPT https://www.example.org/app.js", true));
         assert!(!p.permits("FETCH https://www.example.org/api", true));
-        assert_eq!(Protection::decode("15\tabc+/def=="), Some(p));
-        for value in ["512\t", "bad\tabc", "1\tabc\tj", "0\t=\n", "1\tA==Z", "1"] {
+        assert_eq!(Protection::decode("527\tabc+/def=="), Some(p));
+        for value in ["1024\t", "bad\tabc", "1\tabc\tj", "0\t=\n", "1\tA==Z", "1"] {
             assert!(Protection::decode(value).is_none());
         }
     }
 
     #[test]
+    fn content_scripts_can_run_without_dynamic_compilation() {
+        let p = policy("script-src 'nonce-abc' 'self'; connect-src 'none'");
+        assert!(p.scripts());
+        assert_eq!(p.nonce(), "abc");
+        assert_eq!(p.flags() & (EVALUATE | INLINE_SCRIPT | FETCH), 0);
+        assert!(p.permits("SCRIPT https://www.example.org/page.js", true));
+        assert!(!p.permits("FETCH https://www.example.org/data", true));
+        assert_eq!(
+            Protection::decode(&alloc::format!("{}\tabc", p.flags())),
+            Some(p)
+        );
+        let p = policy("script-src 'self' 'wasm-unsafe-eval'");
+        assert!(p.scripts());
+        assert_eq!(p.flags() & EVALUATE, 0);
+        let allowed = policy("script-src 'self' 'unsafe-eval'");
+        assert_ne!(allowed.flags() & EVALUATE, 0);
+        assert_eq!(allowed.without_scripts().flags() & EVALUATE, 0);
+        assert!(!policy("script-src 'unsafe-eval'").scripts());
+    }
+
+    #[test]
     fn no_implicit_script_or_connect_privilege() {
         for value in [
-            "script-src 'nonce-abc' 'self'",
             "script-src 'unsafe-eval' 'strict-dynamic' 'nonce-abc'",
             "script-src 'unsafe-inline' 'unsafe-eval' 'sha256-abc'",
             "script-src 'unsafe-eval' 'self'; script-src-attr 'none'",

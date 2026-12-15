@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "quickjs.h"
+#include "policy.h"
 
 static uint8_t input[512 * 1024 + 1];
 
@@ -49,6 +50,11 @@ int main(void) {
     JSRuntime *runtime = JS_NewRuntime();
     if (!runtime)
         return 1;
+    if (!verify_compilation_policy(runtime)) {
+        fprintf(stderr, "Browser string compilation check failed\n");
+        JS_FreeRuntime(runtime);
+        return 1;
+    }
     JSContext *ctx = JS_NewContext(runtime);
     int status = 1;
     if (ctx) {

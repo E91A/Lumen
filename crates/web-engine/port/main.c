@@ -26,6 +26,17 @@ extern int web_script_slice(const uint8_t *, size_t, size_t, uint8_t *, size_t);
 extern JSValue eval_packed(JSContext *, const char *, size_t, const uint8_t *, size_t,
                            ScriptReader);
 
+extern void web_block_compilation(JSContext *);
+
+static JSValue page_block_compilation(JSContext *ctx, JSValueConst self, int argc,
+                                      JSValueConst *argv) {
+    (void)self;
+    (void)argc;
+    (void)argv;
+    web_block_compilation(ctx);
+    return JS_UNDEFINED;
+}
+
 static JSValue page_stage(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     (void)self;
     uint32_t value = 0;
@@ -398,6 +409,7 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     JS_SetContextOpaque(ctx, images);
     JSValue port = JS_NewObject(ctx);
     JSValue global = JS_GetGlobalObject(ctx);
+    bind(ctx, port, "blockCompilation", page_block_compilation, 0);
     bind(ctx, port, "stage", page_stage, 1);
     bind(ctx, port, "collect", page_collect, 0);
     bind(ctx, port, "draw", page_draw, 2);

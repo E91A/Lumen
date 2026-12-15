@@ -202,7 +202,7 @@
             if (e.localName === 'link') queueSheet(rules, linked, e);
             if (!page.scripts) continue;
             if (e.localName === 'script') queueScript(e, scripts);
-            if (!page.handlers) continue;
+            if (!page.handlers || !(allowed & rights.evaluate)) continue;
             for (const attr of [
                 'onclick',
                 'onbeforeinput',

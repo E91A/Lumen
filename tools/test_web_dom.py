@@ -14,10 +14,12 @@ const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 async function test(page) {
     const requests = [], vectors=[];
     let frame, report, clock = 10, pending = [], draws = 0;
-    const context = vm.createContext({Intl:undefined});
+    let compilationBlocked=false;
+    const context = vm.createContext({Intl:undefined},{codeGeneration:{strings:!page.restricted,wasm:false}});
     const evaluate = source => vm.runInContext(source, context, {timeout: 2000});
     context.__lumen = {
         execute: evaluate,
+        blockCompilation(){compilationBlocked=true;},
         filterStyles: value=>value,
         stage() {},
         collect() {},
@@ -124,7 +126,7 @@ async function test(page) {
     const gradients=frame.nodes.filter(n=>n.gradients).map(n=>n.gradients);
     const placements=frame.nodes.filter(n=>n.placement).map(n=>n.placement);
     const ranks=frame.nodes.filter(n=>n.stack!==undefined).map(n=>n.stack);
-    return {text, groups, rows, decorated, cells, masks, textures, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, implicit, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    return {compilationBlocked, text, groups, rows, decorated, cells, masks, textures, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, implicit, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -627,6 +629,31 @@ class DocumentPolicy(unittest.TestCase):
         )
         page = evaluate([case])[0]
         self.assertEqual(len(page["requests"]), 48)
+
+    def test_dynamic_compilation_uses_its_own_policy_bit(self):
+        html = """<title>Missing script</title><p>Visible</p>
+        <script nonce="allowed">
+        try {
+            if(eval('7*6')===42)document.title='Allowed';
+        } catch(error) {
+            if(error instanceof EvalError)document.title='Restricted';
+        }
+        </script>"""
+        case = dict(mode="ACTIVE", mask=2, nonce="allowed", html=html)
+        locked, permitted, ordinary, no_script = evaluate(
+            [
+                dict(case, restricted=True),
+                dict(case, mask=514),
+                dict(case, unprotected=True),
+                dict(case, nonce="", mask=514),
+            ]
+        )
+        self.assertTrue(locked["compilationBlocked"])
+        self.assertEqual(locked["title"], "Restricted")
+        for page in [permitted, ordinary]:
+            self.assertFalse(page["compilationBlocked"])
+            self.assertEqual(page["title"], "Allowed")
+        self.assertEqual(no_script["title"], "Missing script")
 
     def test_computational_urls_and_live_search_parameters(self):
         self.check_script("""

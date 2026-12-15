@@ -11,6 +11,7 @@ from paths import OUT, ROOT, TOOLS
 from compiler import path_flags, check_paths
 from samples import WindowsTools
 from script_text import share_sources
+from script_policy import add_compilation_policy
 
 ENGINE = ROOT / "crates/web-engine"
 BUILD = ROOT / "target/page"
@@ -223,6 +224,7 @@ def build(*, fetch=False):
                 if body.count(option) != 1:
                     raise ValueError("Check QuickJS atomic support after an engine update")
                 body = share_sources(body.replace(option, b"\n"))
+                body = add_compilation_policy(body)
             (work / name).write_bytes(body)
         compiler = [
             toolchain / "cl.exe",

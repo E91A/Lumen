@@ -8,6 +8,7 @@
         inlineScript: 64,
         dataScript: 128,
         fetch: 256,
+        evaluate: 512,
     };
     let allowed = 0,
         nonce = '';
@@ -18,7 +19,7 @@
     function permissions(mode, fields) {
         const protectedPage = fields[6] === '1';
         page.protected = protectedPage;
-        allowed = protectedPage ? Number(fields[7]) & 511 : 511;
+        allowed = protectedPage ? Number(fields[7]) & 1023 : 1023;
         nonce = protectedPage ? fields[8] || '' : '';
         page.canRun = mode === 'READ' || mode === 'ACTIVE';
         page.canLoadExternal = fields[10] === '1';
@@ -31,6 +32,7 @@
         page.scripts =
             (mode === 'ACTIVE' || mode === 'LOCAL') &&
             (!!nonce || !!(allowed & (rights.script | rights.inlineScript | rights.dataScript)));
+        if (page.scripts && !(allowed & rights.evaluate)) port.blockCompilation();
         page.dataScripts = !!(allowed & rights.dataScript);
         page.handlers = !!(allowed & rights.inlineScript);
     }
