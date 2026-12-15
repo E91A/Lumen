@@ -207,6 +207,7 @@ CASES = (
         "mdn-verses",
         "mdn.github.io/learning-area/javascript/apis/fetching-data/fetch-finish.html",
         True,
+        activity="choice",
     ),
     Visit(
         "mdn-radius",
@@ -214,7 +215,10 @@ CASES = (
         True,
     ),
     Visit(
-        "mdn-products", "mdn.github.io/learning-area/javascript/apis/fetching-data/can-store/", True
+        "mdn-products",
+        "mdn.github.io/learning-area/javascript/apis/fetching-data/can-store/",
+        True,
+        activity="choice",
     ),
     Visit("wikipedia-de", "de.wikipedia.org/wiki/Berlin"),
     Visit("europarl", "www.europarl.europa.eu/portal/fr"),

@@ -75,6 +75,8 @@ class Browser:
             g.key("tab")
             if case.activity == "missing":
                 g.key("tab")
+        elif case.activity == "choice":
+            g.wait("editing=true", after=mark, timeout=4)
         elif case.activity not in ("button", "switch"):
             raise ValueError("Unknown input scenario")
         time.sleep(0.25)
@@ -82,6 +84,12 @@ class Browser:
         after = f"survey-{case.name}-after"
         g.capture(before)
         start = len(g.log())
+        if case.activity == "choice":
+            for key in ("ret", "down"):
+                step = len(g.log())
+                g.key(key)
+                g.wait("WEB frame=", after=step, timeout=4)
+            start = len(g.log())
         g.key("spc" if case.activity == "switch" else "ret")
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
@@ -89,7 +97,7 @@ class Browser:
             if "WEB frame=" in events or "WEB page stopped" in events:
                 break
             time.sleep(0.05)
-        time.sleep(0.42)
+        time.sleep(0.95 if case.activity == "choice" else 0.42)
         g.capture(after)
         events = g.log()[start:]
         pixels = changed_pixels(OUT / (before + ".png"), OUT / (after + ".png"))
