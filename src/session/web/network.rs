@@ -156,9 +156,7 @@ impl BrowserService {
                 let body = core::str::from_utf8(delivery.payload).map_err(|_| Failure::Protocol)?;
                 let passive = policy.is_some_and(|p| !p.scripts());
                 let images = policy.is_none_or(lumen_internet::Protection::images);
-                let assets = delivery
-                    .assets
-                    .filter(|p| policy.is_some() && p.offered(body));
+                let assets = delivery.assets.filter(|p| p.offered(body));
                 let Some(view) = desktop.web_document(field, passive, images, assets.is_some())
                 else {
                     return Err(Failure::Protocol);

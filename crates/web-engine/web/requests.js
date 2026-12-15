@@ -64,8 +64,8 @@
             const external = url.origin !== page.location.origin;
             const permitted = external
                 ? page.external &&
-                  (kind === 'CSS' || (kind === 'SCRIPT' && page.scripts)) &&
-                  !url.search &&
+                  (kind === 'CSS' ||
+                      (kind === 'SCRIPT' && page.protected && page.scripts && !url.search)) &&
                   !url.hash &&
                   String(element?.crossOrigin).toLowerCase() !== 'use-credentials'
                 : permitNetwork(kind);

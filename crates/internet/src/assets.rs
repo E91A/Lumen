@@ -1,3 +1,5 @@
+mod links;
+
 use crate::{address::Url, resource::Kind};
 use alloc::{format, string::String};
 
@@ -60,6 +62,8 @@ impl Host {
 #[derive(Clone, Copy)]
 pub struct AssetPolicy {
     hosts: [Host; 16],
+    open_style: bool,
+    sheets: links::Stylesheets,
     count: u8,
 }
 
@@ -67,6 +71,8 @@ impl Default for AssetPolicy {
     fn default() -> Self {
         Self {
             hosts: [Host::EMPTY; 16],
+            open_style: false,
+            sheets: links::Stylesheets::default(),
             count: 0,
         }
     }
@@ -74,7 +80,10 @@ impl Default for AssetPolicy {
 
 impl AssetPolicy {
     pub(crate) fn compile(header: &str) -> Self {
-        let mut out = Self::default();
+        let mut out = Self {
+            open_style: links::unrestricted(header),
+            ..Self::default()
+        };
         for part in header.split(';') {
             let mut list = part.split_ascii_whitespace();
             let Some(name) = list.next() else {
@@ -85,7 +94,10 @@ impl AssetPolicy {
             if name.eq_ignore_ascii_case("style-src-elem")
                 || name.eq_ignore_ascii_case("script-src-elem")
             {
-                return Self::default();
+                return Self {
+                    open_style: out.open_style,
+                    ..Self::default()
+                };
             }
             if !(style || script) {
                 continue;
@@ -118,10 +130,27 @@ impl AssetPolicy {
         })
     }
 
+    pub(super) fn unprotected() -> Self {
+        Self {
+            open_style: true,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn bind(&mut self, host: &str, html: &str) {
+        self.sheets = links::Stylesheets::collect(html, host, |name| {
+            self.open_style
+                || self.hosts[..usize::from(self.count)]
+                    .iter()
+                    .any(|h| h.style && h.matches(name))
+        });
+    }
+
     pub fn offered(&self, html: &str) -> bool {
-        self.count > 0
-            && (html.contains("https://") || html.contains("https:\\/\\/"))
-            && (html.contains(".css") || html.contains(".js"))
+        self.sheets.present()
+            || self.count > 0
+                && (html.contains("https://") || html.contains("https:\\/\\/"))
+                && (html.contains(".css") || html.contains(".js"))
     }
 }
 
@@ -139,7 +168,7 @@ impl Page<'_> {
         }
         let (op, value) = message.split_once(' ')?;
         let kind = match op {
-            "XCSS" if value.ends_with(".css") => Kind::Style,
+            "XCSS" if value.split('?').next()?.ends_with(".css") => Kind::Style,
             "XSCRIPT" if self.scripts && (value.ends_with(".js") || value.ends_with(".mjs")) => {
                 Kind::Script
             }
@@ -147,14 +176,13 @@ impl Page<'_> {
         };
         let page = Url::parse(self.address)?;
         let url = Url::parse(value)?;
-        if page.host == url.host
-            || url.full() != value
-            || !policy.matches(&url, kind)
-            || !url.path.bytes().all(|c| {
-                c.is_ascii_alphanumeric() || matches!(c, b'-' | b'/' | b'.' | b'_' | b'~' | b',')
-            })
-            || url.path.split('/').any(|s| s == "." || s == "..")
-        {
+        if page.host == url.host || url.full() != value {
+            return None;
+        }
+        if kind == Kind::Style && links::path(&url.path) && policy.sheets.matches(html, value) {
+            return Some((kind, url, format!("https://{}", page.host)));
+        }
+        if !policy.matches(&url, kind) || !links::safe_path(&url.path) {
             return None;
         }
         let source = core::str::from_utf8(html).ok()?;
@@ -234,6 +262,74 @@ mod tests {
             assert!(page
                 .external_request("XCSS https://a.cdn.example.org/css/base,common.css")
                 .is_none());
+        }
+    }
+
+    #[test]
+    fn only_a_matching_static_stylesheet_can_use_a_permitted_origin() {
+        let html = r#"<link rel='stylesheet' href='//static.example.org/v/main.css?v=1.2&amp;l=fr'>
+        <link rel=stylesheet href="https://other.example.net/layout.css">
+        <a href="https://cdn.example.net/not-a-sheet.css">other</a>"#;
+        let command = "XCSS https://static.example.org/v/main.css?v=1.2&l=fr";
+        for mut policy in [
+            AssetPolicy::unprotected(),
+            AssetPolicy::compile("default-src 'none'; style-src https:"),
+            AssetPolicy::compile("img-src 'none'; script-src 'none'"),
+            AssetPolicy::compile("style-src *.example.org"),
+        ] {
+            policy.bind("news.example.org", html);
+            assert!(policy.offered(html));
+            let page = Page {
+                address: ADDRESS,
+                scripts: true,
+                external: Some((&policy, html.as_bytes())),
+            };
+            assert!(page.external_request(command).is_some());
+            for other in [
+                "XCSS https://cdn.example.net/not-a-sheet.css",
+                "XCSS https://static.example.org/v/main.css?v=2.2&l=fr",
+                "XCSS https://static.example.org/v/main.css?v=1.2",
+                "XCSS https://static.example.org/v/main.css",
+                "XSCRIPT https://static.example.org/v/main.js",
+                "XIMAGE https://static.example.org/v/main.css?v=1.2&l=fr",
+            ] {
+                assert!(page.external_request(other).is_none(), "{other}");
+            }
+        }
+        for policy in [
+            "default-src 'self'",
+            "default-src *; style-src 'self'",
+            "style-src *; style-src-elem 'none'",
+            "style-src https://other.example.net",
+        ] {
+            let mut answer = AssetPolicy::compile(policy);
+            answer.bind("news.example.org", html);
+            let page = Page {
+                address: ADDRESS,
+                scripts: true,
+                external: Some((&answer, html.as_bytes())),
+            };
+            assert!(page.external_request(command).is_none(), "{policy}");
+        }
+    }
+
+    #[test]
+    fn linked_styles_never_turn_arbitrary_markup_into_network_permission() {
+        for tag in [
+            r#"<link rel=stylesheet href="https://cdn.example.net/theme.css?v=abc&fbclid=id">"#,
+            r#"<link rel=stylesheet href="https://cdn.example.net/theme.css?query=a">"#,
+            r#"<link rel=stylesheet href="https://cdn.example.net/theme.css?v=a&v=b">"#,
+            r#"<link rel=stylesheet href="https://cdn.example.net/theme.css#id">"#,
+            r#"<link rel=stylesheet href="https://cdn.example.net/../theme.css">"#,
+            r#"<link rel=stylesheet href="https://cdn.example.net/theme.css" crossorigin="use-credentials">"#,
+            r#"<link rel=stylesheet href="https://cdn.example.net/theme.css" href="https://other.example/theme.css">"#,
+            r#"<link rel=preload href="https://cdn.example.net/theme.css">"#,
+            r#"<script>"<link rel=stylesheet href='https://cdn.example.net/theme.css'>"</script>"#,
+            r#"<template><link rel=stylesheet href="https://cdn.example.net/theme.css"></template>"#,
+        ] {
+            let mut policy = AssetPolicy::unprotected();
+            policy.bind("news.example.org", tag);
+            assert!(!policy.offered(tag), "{tag}");
         }
     }
 }

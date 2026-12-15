@@ -1,4 +1,4 @@
-mod markup;
+pub(super) mod markup;
 mod search;
 use super::address::{Url, MAX_URL};
 use alloc::{format, string::String};

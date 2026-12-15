@@ -51,7 +51,7 @@ async function test(page) {
         },
     };
     const handler = evaluate(input.engine);
-    const header = ['LOAD', 800, 450, 0, page.mode, 'https://example.org/', page.unprotected?0:1, page.mask, page.nonce, 0, page.external?1:0];
+    const header = ['LOAD', 800, 450, 0, page.mode, 'https://example.org/', page.unprotected?0:1, page.mask, page.nonce, page.allowExternal?1:0, page.external?1:0];
     handler(header.join('\t') + '\n' + page.html);
     await new Promise(resolve => setImmediate(resolve));
     handler();
@@ -2202,6 +2202,26 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(page["report"][5], 6)
         self.assertIn("Menu", page["before"])
         self.assertNotIn("Menu", page["text"])
+
+    def test_external_styles_do_not_grant_script_or_fetch_access(self):
+        html = """
+        <link rel=stylesheet href="//cdn.example.org/style.css?v=2">
+        <link rel=stylesheet crossorigin=use-credentials href="https://cdn.example.org/private.css">
+        <script src="https://cdn.example.org/external.js"></script>
+        <p>Text</p>"""
+        serve = {"XCSS https://cdn.example.org/style.css?v=2": "p{width:93px}"}
+        params = dict(mode="ACTIVE", mask=0, nonce="", serve=serve, html=html, unprotected=True)
+        allowed, disabled, unavailable = evaluate(
+            [
+                dict(**params, allowExternal=True, external=True),
+                dict(**params, external=True),
+                dict(**params, allowExternal=True),
+            ]
+        )
+        self.assertEqual(allowed["requests"], list(serve))
+        self.assertIn([93, None], allowed["boxes"])
+        self.assertEqual(disabled["requests"], [])
+        self.assertEqual(unavailable["requests"], [])
 
     def test_stylesheet_integrity_cross_origin_and_media_keep_their_own_rules(self):
         html = """

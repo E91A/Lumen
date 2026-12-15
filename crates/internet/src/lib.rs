@@ -123,9 +123,17 @@ impl Visit {
                         return Ok(Some(header.into()));
                     }
                     Some(Response::Text(data, mime)) => {
-                        if self.kind == Kind::Document && matches!(mime, http::Media::Protected(_))
+                        if self.kind == Kind::Document
+                            && matches!(mime, http::Media::Html | http::Media::Protected(_))
                         {
-                            *assets = exchange.sources();
+                            *assets = if mime == http::Media::Html {
+                                AssetPolicy::unprotected()
+                            } else {
+                                exchange.sources()
+                            };
+                            if let Ok(html) = core::str::from_utf8(&data) {
+                                assets.bind(&self.url.host, html);
+                            }
                         }
                         return match self.kind.render(&self.url, data, mime, payload) {
                             Ok(packet) => Ok(Some(packet)),

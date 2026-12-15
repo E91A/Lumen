@@ -343,8 +343,8 @@ impl BrowserService {
                         let permitted =
                             if message.starts_with("XCSS ") || message.starts_with("XSCRIPT ") {
                                 view.external
-                                    && self.source.policy.is_some()
-                                    && (scripts || message.starts_with("XCSS "))
+                                    && (message.starts_with("XCSS ")
+                                        || scripts && self.source.policy.is_some())
                             } else {
                                 self.source
                                     .policy
