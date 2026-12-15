@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from samples import WindowsTools
 
 def compile_standard(
-    compiler: "WindowsTools", arch="x64", inspect=False, gui=False, *, program=None
+    compiler: "WindowsTools", arch="x64", inspect=False, gui=False, *, program=None, image_base=None
 ):
     program = program or ("counter" if gui else "standard")
     if program not in {
@@ -26,6 +26,10 @@ def compile_standard(
     }:
         raise ValueError("Invalid sample name or architecture")
     libraries = ["user32.lib", "gdi32.lib", "/subsystem:windows"] if gui else []
+    if image_base is not None:
+        if arch != "x86" or not 0x10000 <= image_base < 0x80000000 or image_base % 0x10000:
+            raise ValueError("Invalid x86 test image base")
+        libraries.append(f"/base:0x{image_base:x}")
     includes = compiler.sdk / "Include" / compiler.version
     sdk = compiler.sdk / "Lib" / compiler.version
     tools = compiler.msvc / "bin/Hostx64" / arch

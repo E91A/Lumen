@@ -24,7 +24,7 @@ The loader freezes the selected EXE and up to four directly or transitively impo
 | --- | --- |
 | Frozen selection | 4 MiB including the dependency container |
 | Mapped EXE and DLL area | 4 MiB total |
-| Virtual application range | 12 MiB, 64 KiB-aligned base, must fit in the low 64 MiB or for x64 between 4 GiB and 512 GiB |
+| Virtual application range | 12 MiB, 64 KiB-aligned base, must fit in the low 2 GiB or for x64 between 4 GiB and 512 GiB |
 | Heap and thread stack | Up to 5 MiB and 1 MiB respectively, on demand |
 | Threads and dynamic TLS | One thread, 64 TLS slots per process |
 | Window | One top-level window, up to 16 child controls and 8 message timers |
@@ -40,7 +40,7 @@ Actual capacity depends on free contiguous pages. Opening a program does not gra
 | External MSVC x86 / x64 programs | Loading from FAT32, exFAT and NTFS, standard C startup, console input and formatted output |
 | [Image dimensions](../samples/form.c) on x86 and x64 | Editable numbers, focus, selection, text limits, live calculations and commands from the keyboard and pointer |
 | Counter windows and Stopwatch | Independent message dispatch, button clicks, painting, timers, closure and slot reuse |
-| Compiler-generated thread data and stack samples | TLS initialization, callbacks, stack growth beyond 600 KiB with live heap data in both CPU modes |
+| Compiler-generated thread data and stack samples | TLS initialization, callbacks, stack growth beyond 600 KiB with live heap data in both CPU modes. Tested x86 image bases also include 256 MiB and the last 12 MiB before 2 GiB |
 | [TinyCC 0.9.27](https://bellard.org/tcc/) for Windows | Original cross-target executables and original `tcc.exe` with `libtcc.dll`, x86 and x64, help and version only |
 
 ![Windows stopwatch with a message timer](screens/stopwatch.png)

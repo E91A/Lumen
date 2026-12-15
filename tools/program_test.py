@@ -41,12 +41,20 @@ def run():
             stem = program.upper()[:6] + suffix
             names.append(stem + ".EXE")
             listing = (stem.ljust(8) + "EXE").encode("ascii")
-            files.append((listing, None, compile_standard(compiler, arch, program=program)))
+            preferred = (
+                {"thread": 0x10000000, "stack": 0x7F400000}.get(program) if arch == "x86" else None
+            )
+            binary = compile_standard(compiler, arch, program=program, image_base=preferred)
+            if preferred is not None:
+                offset = int.from_bytes(binary[60:64], "little") + 24 + 28
+                if int.from_bytes(binary[offset : offset + 4], "little") != preferred:
+                    raise AssertionError("The linker did not use the requested x86 image base")
+            files.append((listing, None, binary))
     with tempfile.TemporaryDirectory(dir=OUT) as directory:
         disk = Path(directory) / "projects.img"
         prepare(disk, exfat=True, files=files)
         digest = image_digest(disk)
-        with Guest(image=ISO, system=disk, sound="off") as guest:
+        with Guest(image=ISO, system=disk, sound="off", ram=128) as guest:
             try:
                 check(guest, names)
             except Exception:

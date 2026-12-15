@@ -497,11 +497,7 @@ impl ProcessMap {
     ) -> bool {
         use lumen::compat::memory::{Access, Backing, SIZE};
         let is_low = base < 1 << 32;
-        if base < 0x10000
-            || !base.is_multiple_of(0x10000)
-            || (is_low && base > (1 << 26) - SIZE)
-            || base > (1 << 39) - SIZE
-        {
+        if !lumen::compat::abi::Abi::X64.allowed(base as u64) {
             return false;
         }
         self.pool.used = 0;

@@ -59,7 +59,7 @@ def run():
         disk = Path(directory) / "window.img"
         prepare(disk, gui=True)
         before = image_digest(disk)
-        with Guest(image=ISO, system=disk, sound="off") as guest:
+        with Guest(image=ISO, system=disk, sound="off", ram=128) as guest:
             try:
                 check(guest)
             except Exception:

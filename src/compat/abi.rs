@@ -15,8 +15,8 @@ impl Abi {
         }
     }
 
-    pub(super) fn allowed(self, base: u64) -> bool {
-        let low = (0x10000..=0x0400_0000 - SIZE as u64).contains(&base);
+    pub fn allowed(self, base: u64) -> bool {
+        let low = (0x10000..=0x8000_0000 - SIZE as u64).contains(&base);
         let high = self == Self::X64 && (1 << 32..=(1 << 39) - SIZE as u64).contains(&base);
         (low || high) && base & 0xffff == 0
     }
@@ -47,5 +47,37 @@ impl Abi {
             return None;
         }
         mem.initialize(offset, &value.to_le_bytes()[..self.width()])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_an_entire_aligned_process_below_the_32_bit_boundary() {
+        let last = 0x8000_0000 - SIZE as u64;
+        for abi in [Abi::X86, Abi::X64] {
+            for base in [0x10000, 0x400000, 0x1000_0000, 0x3fff_0000, last] {
+                assert!(abi.allowed(base));
+                assert!(abi.allowed(base + abi.slide(base, 5123)));
+            }
+            assert_eq!(abi.slide(last, 4), 0);
+            for base in [
+                0,
+                0xffff,
+                0x10001,
+                last + 65536,
+                0x8000_0000,
+                0xffff_0000,
+                u64::MAX,
+            ] {
+                assert!(!abi.allowed(base));
+            }
+        }
+        assert!(!Abi::X86.allowed(1 << 32));
+        assert!(Abi::X64.allowed(1 << 32));
+        assert!(Abi::X64.allowed((1 << 39) - SIZE as u64));
+        assert!(!Abi::X64.allowed(1 << 39));
     }
 }
