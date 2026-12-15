@@ -23,8 +23,26 @@ async function test(page) {
     const context = vm.createContext({Intl:undefined},{codeGeneration:{strings:!page.restricted,wasm:false}});
     const evaluate = source => vm.runInContext(source, context, {timeout: 2000});
     if (page.timing) context.elapse = ms => { clock += ms; };
+    const dynamicResults = [], moduleNames=[];
+    function invokeImports(parent) {
+        for(const target of page.dynamic||[]){
+            const index=dynamicResults.push('pending')-1;
+            handler.importModule(parent,target).then(
+                namespace=>dynamicResults[index]=namespace.url,
+                ()=>dynamicResults[index]='rejected'
+            );
+        }
+    }
     context.__lumen = {
-        execute: evaluate,
+        execute(source,name){
+            const result=evaluate(source);
+            invokeImports(page.fakeParent || name);
+            return result;
+        },
+        namespace(url){
+            if(!moduleNames.includes(url))throw new Error('Unverified namespace');
+            return {url};
+        },
         character(name) {
             return Object.hasOwn(input.references, name) ? input.references[name] : undefined;
         },
@@ -39,6 +57,7 @@ async function test(page) {
         module(name,url,sources,links){
             if(page.expectedImport && (!Object.hasOwn(sources,page.expectedImport)||!Object.values(links[name]).includes(page.expectedImport)))throw new Error('Dependency missing');
             if(!page.expectedModule || sources[name]!==page.expectedModule)throw new Error('Unverified module');
+            moduleNames.push(name);
             return evaluate(sources[name]);
         },
         blockCompilation(){compilationBlocked=true;},
@@ -166,7 +185,7 @@ async function test(page) {
     const placements=frame.nodes.filter(n=>n.placement).map(n=>n.placement);
     const ranks=frame.nodes.filter(n=>n.stack!==undefined).map(n=>n.stack);
     const rings=frame.nodes.filter(n=>n.ring).length;
-    return {rings, compilationBlocked, text, groups, rows, decorated, cells, masks, textures, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, timeline, partial: !!frame.partial, before, first, report, requests, boxes, grids, implicit, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    return {dynamicResults, moduleNames, rings, compilationBlocked, text, groups, rows, decorated, cells, masks, textures, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, timeline, partial: !!frame.partial, before, first, report, requests, boxes, grids, implicit, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -3386,6 +3405,107 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(result["title"], "Signed", result)
         self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
         self.assertEqual(result["requests"], [])
+
+    def test_dynamic_imports_share_one_request_and_resolve_from_the_calling_script(self):
+        module = "document.title='Loaded';"
+        request = "https://example.org/lib/next.js"
+        classic = "SCRIPT https://example.org/lib/app.js"
+        source = "<script src='/lib/app.js'></script>"
+        page = dict(
+            html="<title>Waiting</title><p>Demo</p>" + source,
+            mode="ACTIVE",
+            mask=32,
+            nonce="",
+            serve={classic: "void 0", "SCRIPT " + request: module},
+            expectedModule=module,
+            dynamic=["./next.js", "./nested/../next.js", request],
+        )
+        result = evaluate([page])[0]
+        self.assertEqual(result["title"], "Loaded")
+        self.assertEqual(result["requests"], [classic, "SCRIPT " + request])
+        self.assertEqual(result["moduleNames"], [request])
+        self.assertEqual(result["dynamicResults"], [request] * 3)
+
+    def test_dynamic_imports_share_the_document_policy_and_resource_broker(self):
+        module = "document.title='Loaded';"
+        url = "https://example.org/assets/next.js"
+        request = "SCRIPT " + url
+        markup = """<title>Waiting</title><p>Demo</p>
+        <script type=importmap>{"imports":{"next":"./assets/next.js"}}</script>
+        <script>void 0</script>"""
+        page = dict(
+            html=markup,
+            mode="ACTIVE",
+            mask=96,
+            nonce="",
+            serve={request: module},
+            expectedModule=module,
+            dynamic=["next"],
+            external=True,
+            allowExternal=True,
+        )
+        valid, inline_only, denied, inactive, bad, parent, local, foreign = evaluate(
+            [
+                page,
+                dict(page, mask=64),
+                dict(page, denied=[request]),
+                dict(page, mode="READ"),
+                dict(
+                    page,
+                    dynamic=[
+                        "https://other.example.net/lib.js",
+                        "//other.example.net/lib.js",
+                        "http://example.org/app.js",
+                        "x",
+                        "next\0test",
+                        "data:text/javascript,void%200",
+                        "file:///test",
+                        "./bad\\path",
+                        "https://example.org/" + ("a" * 4096),
+                    ],
+                ),
+                dict(page, fakeParent="lumen:script-99"),
+                dict(page, mode="LOCAL"),
+                dict(
+                    page,
+                    html='<p>Demo</p><script src="https://cdn.example.org/file.js"></script>',
+                    serve={"XSCRIPT https://cdn.example.org/file.js": "void 0"},
+                    dynamic=[url],
+                ),
+            ]
+        )
+        self.assertEqual(valid["requests"], [request])
+        self.assertEqual(valid["dynamicResults"], [url])
+        for item in (inline_only, parent, local):
+            self.assertEqual(item["requests"], [])
+            self.assertEqual(item["dynamicResults"], ["rejected"])
+        self.assertEqual(denied["requests"], [request])
+        self.assertEqual(denied["dynamicResults"], ["rejected"])
+        self.assertEqual(bad["requests"], [])
+        self.assertEqual(bad["dynamicResults"], ["rejected"] * 9)
+        self.assertEqual(inactive["dynamicResults"], [])
+        self.assertEqual(foreign["requests"], ["XSCRIPT https://cdn.example.org/file.js"])
+        self.assertEqual(foreign["dynamicResults"], ["rejected"])
+        for item in (inline_only, denied, inactive, bad, parent, local, foreign):
+            self.assertEqual(item["moduleNames"], [])
+
+    def test_dynamic_imports_cannot_refill_the_module_budget(self):
+        module = "void 0"
+        names = [f"https://example.org/p{n}.js" for n in range(18)]
+        requests = ["SCRIPT " + name for name in names]
+        page = dict(
+            html="<title>Waiting</title><p>Demo</p><script>void 0</script>",
+            mode="ACTIVE",
+            mask=96,
+            nonce="",
+            expectedModule=module,
+            dynamic=names,
+            serve=dict.fromkeys(requests, module),
+        )
+        result = evaluate([page])[0]
+        self.assertEqual(result["requests"], requests[:16])
+        self.assertEqual(result["moduleNames"], names[:16])
+        self.assertEqual(result["dynamicResults"], names[:16] + ["rejected"] * 2)
 
     def test_external_module_uses_the_script_broker_and_validates_integrity(self):
         src = "https://cdn.example.org/module.js"

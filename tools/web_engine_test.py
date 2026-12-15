@@ -385,6 +385,46 @@ box.addEventListener('change',()=>{
 });
 </script>"""
 
+IMPORTS = rb"""<!doctype html><meta charset="utf-8"><title>Import checks</title>
+<style>body{margin:0}div{width:450px;height:71px;background:#a92124}</style>
+<div id=shared>Shared namespace</div>
+<div id=bindings>Live exports</div>
+<div id=policy>Blocked imports</div>
+<div id=valid>Valid import after errors</div>
+<script type="importmap">
+{"imports":{
+    "counter":"data:text/javascript,globalThis.runs%2B%2B%3Bexport%20let%20n%3D0%3Bexport%20const%20add%3D()%3D%3En%2B%2B%3Bexport%20const%20url%3Dimport.meta.url",
+    "nested":"data:application/javascript,export%20default%20(await%20import(%27counter%27))",
+    "bad":"data:text/javascript,throw%20new%20TypeError(%27broken%27)"
+}}
+</script>
+<script>
+globalThis.runs=0;
+globalThis.first=Promise.all([import('counter'),import('counter')]);
+</script>
+<script type="module">
+const mark=id=>document.getElementById(id).style.backgroundColor='#208760';
+const [a,b]=await first;
+const next=await import('nested');
+if(a===b && next.default===a && a.url.startsWith('data:text/javascript,') && runs===1)
+    mark('shared');
+a.add();
+const c=await import('counter');
+if(b.n===1 && c.n===1 && runs===1) mark('bindings');
+const denied=await Promise.allSettled([
+    import('file:///blocked.js'),
+    import('https://example.org/blocked.js'),
+    import('counter\u0000suffix'),
+    import('x'.repeat(4097)),
+    import('bad'),
+    import('counter',{with:{type:'json'}})
+]);
+if(denied.every(r=>r.status==='rejected')) mark('policy');
+const retry=await import('data:text/javascript,export%20default%2042');
+if(retry.default===42) mark('valid');
+</script>
+<script type="module">import 'counter\u0000suffix';document.getElementById('policy').remove()</script>"""
+
 LOOP = b"""<!doctype html><title>Time limit</title><p>Script disabled.</p>
 <script>let i=0; for (;;) { i = (i + 1) & 255; }</script>"""
 
@@ -570,6 +610,7 @@ def local(g, p, total):
         flush=True,
     )
     check_labels(g, p)
+    check_imports(g, p)
     check_watchdog(g, p, background_app=False)
     check_watchdog(g, p, background_app=True)
 
@@ -597,6 +638,21 @@ def check_labels(g, p):
         pixel(g, step + "-closed", (298, 282), (169, 33, 36))
     pixel(g, "web-label-events", (419, 221), (36, 100, 190))
     print("PASS  CSS and scripted label toggles, click, input and change event order", flush=True)
+
+def check_imports(g, p):
+    next_document(g)
+    pixel(g, "web-import-disabled", (618, 238), (169, 33, 36))
+    mark = len(g.log())
+    p.click(895, 649)
+    g.wait("WEB frame=1 ", after=mark, timeout=30)
+    for index, name in enumerate(("shared", "bindings", "policy", "valid")):
+        pixel(g, "web-import-" + name, (618, 238 + 71 * index), (32, 135, 96))
+    if "WEB subresource=" in g.log()[mark:]:
+        raise AssertionError("A local dynamic import reached the network")
+    print(
+        "PASS  shared dynamic modules, live exports, nested imports and rejection handling",
+        flush=True,
+    )
 
 def check_watchdog(g, p, *, background_app):
     next_document(g)
@@ -657,6 +713,7 @@ def run():
             (b"MUTATE  HTM", "Live styles.html", MUTATION),
             (b"OBSERVE HTM", "Measured elements.html", OBSERVE),
             (b"LABELS  HTM", None, LABELS),
+            (b"IMPORTS HTM", None, IMPORTS),
             (b"DELAY   HTM", None, TIMER_LOOP),
             (b"LOOP    HTM", None, LOOP),
         ]
