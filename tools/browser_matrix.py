@@ -2,6 +2,7 @@ import argparse
 import json
 import re
 import time
+from collections import Counter
 from datetime import datetime, timezone
 
 import acceleration
@@ -71,7 +72,8 @@ class Browser:
         g.wait("WEB frame=", after=before, timeout=5)
         time.sleep(0.4)
         g.capture(f"survey-{case.name}-after")
-        return "WEB page stopped" not in g.log()[mark:]
+        events = g.log()[before:]
+        return "WEB page stopped" not in g.log()[mark:] and "WEB surface=content " in events
 
     def visit(self, case):
         self.address(case.address)
@@ -83,10 +85,16 @@ class Browser:
             and permission
             and permission[1] == "true"
             and initial["state"] != "stopped"
+            and not initial["timed_out"]
         ):
             active, _ = self.measure(case, "active", lambda: self.click(895, 649))
             stages.append(active)
-            if case.external and permission[2] == "true" and active["state"] != "stopped":
+            if (
+                case.external
+                and permission[2] == "true"
+                and active["state"] != "stopped"
+                and not active["timed_out"]
+            ):
                 external, _ = self.measure(case, "external", lambda: self.click(766, 649))
                 stages.append(external)
             if case.activity and stages[-1]["state"] == "content":
@@ -125,6 +133,7 @@ def run(iso, accel, names, ram=128):
                 end.get("input_changed_frame", ""),
                 flush=True,
             )
+    print(dict(Counter(row["stages"][-1]["state"] for row in report["pages"])))
     print(
         target.name,
         len(report["pages"]),

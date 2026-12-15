@@ -30,7 +30,8 @@ pub(super) fn surface(frame: Frame<'_>) {
 }
 
 pub(super) fn failure(reason: &str) {
-    let kind = if reason.contains("verification") {
+    let kind = if reason.contains("Browser verification") || reason.contains("browser verification")
+    {
         "challenge"
     } else if reason.contains("reader limit") {
         "limit"

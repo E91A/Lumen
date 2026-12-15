@@ -24,6 +24,20 @@ class Measurements(unittest.TestCase):
         )
         self.assertEqual(describe("READER response=page")["state"], "text")
 
+    def test_reports_rejected_resources_and_render_stops(self):
+        report = describe(
+            "WEB request failure=mime\nWEB subresource=false\n"
+            "WEB request failure=type-or-size\nWEB subresource=false\n"
+            "WEB request failure=mime\nWEB subresource=false\n"
+            "WEB page stopped worker_kib=4016\nWEB engine stopped code=20\n"
+        )
+        self.assertEqual(report["state"], "stopped")
+        self.assertEqual(report["stop_code"], 20)
+        self.assertEqual(report["resource_failures"], {"mime": 2, "type-or-size": 1})
+        self.assertEqual(
+            describe("READER response=error\nWEB response_failure=tls")["state"], "tls"
+        )
+
     def test_interaction_is_only_for_demonstration_pages(self):
         self.assertEqual(len({case.name for case in CASES}), len(CASES))
         for case in CASES:

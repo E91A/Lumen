@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 import time
 
 def last(pattern, text, default=None):
@@ -26,9 +27,12 @@ def describe(events):
         state = "text"
     else:
         state = "timeout"
+    code = last(r"WEB engine stopped code=(\d+)", events)
     sizes = re.findall(r"(?:worker|heap)_kib=(\d+)", events)
     return dict(
         state=state,
+        stop_code=None if code is None else int(code),
+        resource_failures=dict(Counter(re.findall(r"WEB request failure=([a-z-]+)", events))),
         surface=fields(visual[1]) if visual else {},
         assets=counts,
         frames=len(re.findall(r"WEB frame=\d+", events)),
@@ -39,6 +43,7 @@ def describe(events):
 
 def observe(guest, mark, start, timeout=70):
     first = None
+    content = None
     changed = start
     count = 0
     while True:
@@ -52,6 +57,8 @@ def observe(guest, mark, start, timeout=70):
             or ("READER response=page" in events and "WEB start" not in events)
         ):
             first = now
+        if content is None and "WEB surface=content " in events:
+            content = now
         if "WEB page stopped" in events or "READER response=error" in events:
             break
         updates = (
@@ -72,6 +79,7 @@ def observe(guest, mark, start, timeout=70):
     result = describe(events)
     result.update(
         first_ms=None if first is None else round((first - start) * 1000),
+        content_ms=None if content is None else round((content - start) * 1000),
         elapsed_ms=round((now - start) * 1000),
         timed_out=now - start >= timeout,
     )
