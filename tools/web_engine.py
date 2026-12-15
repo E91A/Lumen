@@ -10,6 +10,7 @@ import zipfile
 from paths import OUT, ROOT, TOOLS
 from compiler import path_flags, check_paths
 from samples import WindowsTools
+from character_references import build_references
 from script_text import share_sources
 from script_policy import add_compilation_policy
 
@@ -254,6 +255,7 @@ def build(*, fetch=False):
         print(f"JavaScript compiler  {interpreter[0].name}", flush=True)
         subprocess.run([*interpreter, "quickjs-amalgam.c"], cwd=work, check=True)
         compile_bootstrap(work, sdk, compiler, script)
+        build_references(work)
         subprocess.run(
             compiler
             + [
@@ -264,6 +266,7 @@ def build(*, fetch=False):
                 port / "format.c",
                 port / "platform.c",
                 port / "modules.c",
+                port / "characters.c",
             ],
             cwd=work,
             check=True,
@@ -294,6 +297,7 @@ def build(*, fetch=False):
                 "quickjs-amalgam.obj",
                 "main.obj",
                 "modules.obj",
+                "characters.obj",
                 "platform.obj",
                 "memory.obj",
                 "format.obj",

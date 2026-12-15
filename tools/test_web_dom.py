@@ -1,5 +1,6 @@
 import base64
 import hashlib
+from html.entities import html5
 import json
 import shutil
 import subprocess
@@ -22,6 +23,9 @@ async function test(page) {
     const evaluate = source => vm.runInContext(source, context, {timeout: 2000});
     context.__lumen = {
         execute: evaluate,
+        character(name) {
+            return Object.hasOwn(input.references, name) ? input.references[name] : undefined;
+        },
         integrity(text, token) {
             const match=/^(sha256|sha384|sha512)-([\w+/_-]+=*)$/.exec(token);
             return !!match && typeof text==='string' && createHash(match[1]).update(text,'utf8').digest('base64')===match[2].replace(/-/g,'+').replace(/_/g,'/');
@@ -197,7 +201,7 @@ def evaluate(pages):
     )
     response = subprocess.run(
         [NODE, "-e", DRIVER],
-        input=json.dumps({"engine": engine, "pages": pages}).encode(),
+        input=json.dumps({"engine": engine, "pages": pages, "references": html5}).encode(),
         capture_output=True,
         timeout=15,
     )
@@ -213,6 +217,32 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(result["requests"], [])
         self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
         self.assertEqual(result["title"], "Passed", result)
+
+    def test_character_references_decode_by_context_and_preserve_unknown_names(self):
+        self.check_script(
+            r"""
+            <p id="letters" data-ref="&notit; &amp=b &amp+c &eacute;&Eacute; &Afr;">
+              &oplus;&ominus; &NotEqualTilde; &unknown; &constructor; &notit; &notin; &amp&amp;
+            </p>
+            <script>
+            const sample = document.getElementById('letters');
+            if (sample.textContent.trim() === '⊕⊖ ≂\u0338 &unknown; &constructor; ¬it; ∉ &&' &&
+                sample.getAttribute('data-ref') === '&notit; &amp=b &+c éÉ 𝔄')
+                document.title = 'Passed';
+            </script>
+            """
+        )
+
+    def test_numeric_character_references_follow_html_replacement_rules(self):
+        self.check_script(
+            """
+            <p id="sample">&#0;&#xD800;&#1114112; &#x80;&#159; &#X1F642 &#66 &#xzz; &amp;copy;</p>
+            <script>
+            if (document.getElementById('sample').textContent === '��� €Ÿ 🙂 B &#xzz; &copy;')
+                document.title = 'Passed';
+            </script>
+            """
+        )
 
     def test_keyboard_activates_click_links_with_no_navigation_target(self):
         html = """

@@ -1,38 +1,35 @@
-    const entities = {
-        amp: '&',
-        lt: '<',
-        gt: '>',
-        quot: '"',
-        apos: "'",
-        nbsp: '\u00a0',
-        hellip: '…',
-        copy: '©',
-        reg: '®',
-        trade: '™',
-        middot: '·',
-        mdash: '—',
-        ndash: '–',
-        rsquo: '’',
-        lsquo: '‘',
-        rdquo: '”',
-        ldquo: '“',
-        rarr: '→',
-        larr: '←',
-        times: '×',
-        eacute: 'é',
-        agrave: 'à',
-        bull: '•',
-    };
+    const numericControls = '€\x81‚ƒ„…†‡ˆ‰Š‹Œ\x8dŽ\x8f\x90‘’“”•–—˜™š›œ\x9džŸ';
 
-    function unescapeHTML(s) {
+    function numericReference(key) {
+        const decimal = key[1] !== 'x' && key[1] !== 'X';
+        const n = parseInt(key.slice(decimal ? 1 : 2), decimal ? 10 : 16);
+        if (!n || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff)) return '�';
+        if (n >= 0x80 && n <= 0x9f) return numericControls[n - 0x80];
+        return String.fromCodePoint(n);
+    }
+
+    function unescapeHTML(s, attribute = false) {
         if (!s.includes('&')) return s;
-        return s.replace(/&(#x[a-f0-9]+|#\d+|[a-z]\w+);/gi, (all, key) => {
-            if (key[0] !== '#') return entities[key] ?? all;
-            const n = key[1].toLowerCase() === 'x' ? parseInt(key.slice(2), 16) : Number(key.slice(1));
-            return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff)
-                ? String.fromCodePoint(n)
-                : '�';
-        });
+        return s.replace(
+            /&(#(?:[xX][a-fA-F0-9]+|\d+)|[a-zA-Z][a-zA-Z0-9]{0,30});?/g,
+            (all, key, index) => {
+                if (key[0] === '#') return numericReference(key);
+                if (all.endsWith(';')) {
+                    const exact = port.character(key + ';');
+                    if (exact !== undefined) return exact;
+                }
+                for (let length = Math.min(6, key.length); length >= 2; --length) {
+                    if (
+                        attribute &&
+                        (length < key.length || /[=a-zA-Z0-9]/.test(s[index + length + 1] || ''))
+                    )
+                        break;
+                    const legacy = port.character(key.slice(0, length));
+                    if (legacy !== undefined) return legacy + all.slice(length + 1);
+                }
+                return all;
+            }
+        );
     }
 
     const voidTags = new Set(
@@ -100,7 +97,7 @@
                 invalid = true;
                 continue;
             }
-            const value = unescapeHTML(match[2] ?? match[3] ?? match[4] ?? '');
+            const value = unescapeHTML(match[2] ?? match[3] ?? match[4] ?? '', true);
             const limit =
                 (['img', 'script'].includes(el.localName) && key === 'src') ||
                 (el.localName === 'link' && key === 'href')

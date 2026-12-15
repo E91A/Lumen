@@ -45,6 +45,7 @@ DOCS = (
     "docs/security.md",
     "docs/third-party.md",
     "docs/NOTICES.txt",
+    "docs/upstream/Python-3.13-LICENSE.txt",
     "docs/design/prompts.md",
     "docs/design/studio.png",
 )

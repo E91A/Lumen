@@ -3,6 +3,7 @@
 #include <string.h>
 #include "quickjs.h"
 #include "modules.h"
+#include "characters.h"
 #include "bootstrap.h"
 
 #define MAX_INPUT (3584u * 1024u + 640u)
@@ -410,6 +411,7 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     JSValue port = JS_NewObject(ctx);
     JSValue global = JS_GetGlobalObject(ctx);
     bind(ctx, port, "blockCompilation", page_block_compilation, 0);
+    bind(ctx, port, "character", page_character, 1);
     bind(ctx, port, "stage", page_stage, 1);
     bind(ctx, port, "collect", page_collect, 0);
     bind(ctx, port, "draw", page_draw, 2);

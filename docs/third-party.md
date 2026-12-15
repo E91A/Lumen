@@ -1,12 +1,16 @@
 # Third-party notices
 
-The [complete notices](NOTICES.txt) come from the pinned dependencies of the two shipping binaries, their font sources, the 1Hosts Lite domain list and the QuickJS-NG source headers. `python tools/notices.py` regenerates the list offline after preparing the build. The Cargo lockfiles identify the packages. License files omitted by [Taffy's published crate](https://github.com/DioxusLabs/taffy/blob/d0ab9cf7344d702d2d24774d31e5237bde989c14/LICENSE), [defmt's compatibility package](https://github.com/knurling-rs/defmt/tree/719491ca3529abd07205165b9b10e4d988552bc2) and [rlsf's published crate](https://github.com/yvt/rlsf/tree/1eda84da633972157e65cb7956bd3f3e43a32528) are included under `docs/upstream` from the repository revisions in their Cargo metadata.
+The [complete notices](NOTICES.txt) come from the pinned dependencies of the two shipping binaries, their font sources, HTML character data, the 1Hosts Lite domain list and the QuickJS-NG source headers. `python tools/notices.py` regenerates the list offline after preparing the build. The Cargo lockfiles identify the packages. License files omitted by [Taffy's published crate](https://github.com/DioxusLabs/taffy/blob/d0ab9cf7344d702d2d24774d31e5237bde989c14/LICENSE), [defmt's compatibility package](https://github.com/knurling-rs/defmt/tree/719491ca3529abd07205165b9b10e4d988552bc2) and [rlsf's published crate](https://github.com/yvt/rlsf/tree/1eda84da633972157e65cb7956bd3f3e43a32528) are included under `docs/upstream` from the repository revisions in their Cargo metadata.
 
 [QuickJS-NG](https://github.com/quickjs-ng/quickjs/releases/tag/v0.18.0) is compiled with ECMAScript Atomics disabled. Lumen supplies a freestanding C support layer, syscall interface, DOM and browser bindings. [Taffy](https://docs.rs/taffy/0.16.1/taffy/) computes page geometry. [rlsf](https://docs.rs/rlsf/0.2.3/rlsf/struct.Tlsf.html) manages the process-local memory blocks. [webpkit](https://docs.rs/webpkit/0.1.0/webpkit/) decodes WebP pixels. The GIF reader uses [weezl](https://docs.rs/weezl/0.2.1/weezl/decode/struct.Decoder.html) for LZW decompression. The network stack uses [smoltcp](https://github.com/smoltcp-rs/smoltcp), [Rustls](https://github.com/rustls/rustls) and the public root set from [webpki-roots](https://github.com/rustls/webpki-roots). See [the security model](security.md) for storage cryptography and the origin of the file hashes.
 
 The type sources are [Inter](../assets/fonts/Inter-OFL.txt), [JetBrains Mono](../assets/fonts/JetBrainsMono-OFL.txt) and [GNU Unifont](../assets/fonts/Unifont-OFL.txt). The project includes its own SVG icons, desktop code and program artwork. Wallpaper creation and design studies are described in [design notes](design/prompts.md).
 
 Developer tools such as QEMU, EDK II, 7-Zip, Microsoft toolchains, .NET, DiscUtils and original TinyCC test programs are obtained separately. They are excluded from the release archive. The image contains the project's own sample Windows programs compiled from [source](../samples).
+
+## Character references
+
+The page process uses a packed table of 2,231 [HTML names and values](https://html.spec.whatwg.org/multipage/named-characters.html) including legacy spellings. The build obtains them from `html.entities.html5` and checks them against the digest of the [Python 3.13.0 table](https://github.com/python/cpython/blob/v3.13.0/Lib/html/entities.py). The [Python license](upstream/Python-3.13-LICENSE.txt) and conversion notice are included in [NOTICES.txt](NOTICES.txt).
 
 ## Tracking protection
 

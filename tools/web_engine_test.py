@@ -1,3 +1,5 @@
+from html.entities import html5
+import json
 from pathlib import Path
 import re
 import tempfile
@@ -66,6 +68,9 @@ const info = document.getElementById('info');
 const input = document.getElementById('value');
 document.addEventListener('DOMContentLoaded', async function () {
     const stage = new DOMParser().parseFromString('<title>Detached</title><p>Ready</p>','text/html');
+    const marker = document.createElement('span');
+    marker.innerHTML = referencesSource;
+    if (marker.textContent !== referencesValue) return;
     const before = document.querySelector('status-check');
     const ready = customElements.whenDefined('status-check');
     class Check extends HTMLElement {
@@ -577,7 +582,12 @@ def preview_page():
         (b"JPEG", "JPEG", (864, 624), (202, 57, 79)),
         (b"Lossy", "WEBP", (800, 432), (33, 144, 225, 160)),
     )
-    page = PAGE
+    source = "|".join("&" + key for key in html5)
+    value = "|".join(html5.values())
+    references = f"const referencesSource={json.dumps(source)},referencesValue={json.dumps(value)};"
+    page = PAGE.replace(
+        b"window.classicRan = true;", references.encode("ascii") + b"window.classicRan = true;"
+    )
     for label, kind, size, color in samples:
         data = BytesIO()
         mode = "RGB" if kind == "JPEG" else "RGBA"
