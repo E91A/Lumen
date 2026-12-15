@@ -13,6 +13,10 @@ def _domains():
 def _rules(name):
     return frozenset((DATA / (name + ".txt")).read_bytes().splitlines())
 
+@cache
+def _routes():
+    return frozenset(line.split(b" ", 1)[0] for line in _rules("routes"))
+
 @lru_cache(maxsize=256)
 def blocked(host):
     data = _domains()
@@ -36,15 +40,9 @@ def beacon(host, path):
     if parts[-1] in _rules("endpoints"):
         return True
     route = b"/".join(parts)
-    return route in {
-        b"cdn-cgi/rum",
-        b"cdn-cgi/rum.js",
-        b"gtag/js",
-        b"g/collect",
-        b"analytics/collect",
-        b"api/analytics/collect",
-        b"api/telemetry",
-    } or (route == b"tr" and (host == "facebook.com" or host.endswith(".facebook.com")))
+    return route in _routes() or (
+        route == b"tr" and (host == "facebook.com" or host.endswith(".facebook.com"))
+    )
 
 def clean_query(query):
     if not query:

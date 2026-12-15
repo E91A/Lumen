@@ -10,6 +10,8 @@ fb_action_ids
 fb_action_types
 fb_source
 fbclid
+gad_campaignid
+gad_source
 gbraid
 gclid
 gclsrc

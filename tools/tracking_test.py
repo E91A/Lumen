@@ -14,6 +14,8 @@ CASES = (
     "site.example/pixel.gif",
     "site.example/t/analytics.js",
     "site.example/cdn-cgi/rum",
+    "site.example/mp/collect",
+    "site.example/_vercel/insights/script.js",
 )
 
 def isolated_link(card):
@@ -91,6 +93,8 @@ def check():
                 "google-analytics.com",
                 "Facebook pixel",
                 "pixel.gif",
+                "Google Analytics",
+                "Vercel Analytics",
             )
         ):
             raise AssertionError("An address reached the system log")

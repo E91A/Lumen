@@ -167,6 +167,11 @@ class ReaderTests(unittest.TestCase):
         for addr in [
             "https://sub.doubleclick.net/start",
             "https://foo.org/a/../g/collect",
+            "https://example.org/mp/collect",
+            "https://example.org/%5fvercel/insights/script.js",
+            "https://example.org/_vercel/insights/view",
+            "https://example.org/_vercel/speed-insights/vitals",
+            "https://scripts.clarity.ms/tag",
             "https://facebook.com/tr/?id=123",
             "https://example.org/pixel%2egif",
             "https://www.googletagmanager.com/a",
@@ -181,7 +186,18 @@ class ReaderTests(unittest.TestCase):
             load.assert_not_called()
         allowed = parse(
             "https://example.org/docs?utm_campaign=news&x=a%26b&FBCLID=z&id=1&%67clid=a"
+            "&gad_source=1&gad_campaignid=x"
         )
+        for route in [
+            "tr",
+            "mp/collect/new",
+            "docs/g/collect",
+            "script.js",
+            "_vercel/other/script.js",
+            "_vercel/insights/view.js",
+        ]:
+            url = "https://example.org/" + route
+            self.assertEqual(parse(url).url, url)
         self.assertEqual(allowed.url, "https://example.org/docs?x=a%26b&id=1")
         self.assertEqual(allowed.path, "/docs?x=a%26b&id=1")
         self.assertEqual(

@@ -9,6 +9,7 @@ use alloc::string::String;
 pub const BLOCKED: &str = "Tracking protection blocked this address.";
 const PARAMETERS: &str = include_str!("../../../../assets/privacy/parameters.txt");
 const ENDPOINTS: &str = include_str!("../../../../assets/privacy/endpoints.txt");
+const ROUTES: &str = include_str!("../../../../assets/privacy/routes.txt");
 
 fn hex(byte: u8) -> Option<u8> {
     match byte.to_ascii_lowercase() {
@@ -86,17 +87,13 @@ fn tracker_path(host: &str, path: &str) -> Option<&'static str> {
     if let Some(rule) = ENDPOINTS.lines().find(|id| id.as_bytes() == name) {
         return Some(rule);
     }
-    match route {
-        b"cdn-cgi/rum" | b"cdn-cgi/rum.js" => Some("Cloudflare analytics"),
-        b"gtag/js" => Some("Google tag"),
-        b"g/collect" => Some("Google Analytics"),
-        b"analytics/collect" | b"api/analytics/collect" => Some("Analytics endpoint"),
-        b"api/telemetry" => Some("Telemetry endpoint"),
-        b"tr" if host == "facebook.com" || host.ends_with(".facebook.com") => {
-            Some("Facebook pixel")
-        }
-        _ => None,
+    if route == b"tr" && (host == "facebook.com" || host.ends_with(".facebook.com")) {
+        return Some("Facebook pixel");
     }
+    ROUTES
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .find_map(|(path, label)| (path.as_bytes() == route).then_some(label))
 }
 
 pub(super) fn guard_host(host: &str) -> Result<()> {
@@ -146,7 +143,11 @@ mod tests {
 
     #[test]
     fn keeps_functional_parameters_byte_for_byte() {
-        let mut address=Url::parse("https://www.example.org/shop?utm_source=abc&q=Tea%26Cafe+Shop&sort=1&FBCLID=a&sort=2&data=utm_content%3D5&%67clid=n").unwrap();
+        let mut address = Url::parse(concat!(
+            "https://www.example.org/shop?utm_source=abc&q=Tea%26Cafe+Shop&sort=1",
+            "&FBCLID=a&sort=2&data=utm_content%3D5&%67clid=n&gad_source=1&GAD_CampaignID=2"
+        ))
+        .unwrap();
         guard(&mut address, Kind::Document).unwrap();
         assert_eq!(
             address.path,
@@ -169,6 +170,11 @@ mod tests {
             "https://example.org/abc/..//%67/collect?v=2",
             "https://example.org/a/%2e%2e/cdn-cgi/rum/",
             "https://example.org/api/telemetry",
+            "https://example.org/mp/collect?name=demo",
+            "https://example.org/_vercel/insights/Script.js",
+            "https://example.org/%5Fvercel/insights/view/",
+            "https://example.org/_vercel/speed-insights/vitals",
+            "https://scripts.clarity.ms/tag",
             "https://example.org/path/track%69ng.gif",
             "https://www.facebook.com/tr/?id=123&ev=PageView",
             "https://connect.facebook.net/en_US/fbevents.js",
@@ -189,6 +195,12 @@ mod tests {
         for value in [
             "https://example.org/tr/",
             "https://example.org/docs/analytics",
+            "https://example.org/script.js",
+            "https://example.org/docs/g/collect",
+            "https://example.org/mp/collect/other",
+            "https://example.org/_vercel/other/script.js",
+            "https://example.org/_vercel/insights/",
+            "https://example.org/_vercel/insights/view.js",
             "https://example.org/docs/analytics.js.html",
             "https://example.org/sprite.png?key=gtm.js",
             "https://www.facebook.com/",
@@ -196,6 +208,18 @@ mod tests {
         ] {
             let mut u = Url::parse(value).unwrap();
             assert!(guard(&mut u, Kind::Script).is_ok(), "{value}");
+        }
+    }
+
+    #[test]
+    fn exact_routes_are_ordered_and_explain_every_match() {
+        let mut last = "";
+        for line in ROUTES.lines() {
+            let (path, label) = line.split_once(' ').unwrap();
+            assert!(path > last && !path.starts_with('/') && !path.ends_with('/'));
+            assert!(!label.is_empty() && label.len() <= 56 && label.is_ascii());
+            assert_eq!(tracker_path("example.org", path), Some(label), "{line}");
+            last = path;
         }
     }
 

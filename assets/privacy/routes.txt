@@ -1,0 +1,13 @@
+_vercel/insights/event Vercel Analytics
+_vercel/insights/script.js Vercel Analytics
+_vercel/insights/view Vercel Analytics
+_vercel/speed-insights/script.js Vercel Speed Insights
+_vercel/speed-insights/vitals Vercel Speed Insights
+analytics/collect Analytics endpoint
+api/analytics/collect Analytics endpoint
+api/telemetry Telemetry endpoint
+cdn-cgi/rum Cloudflare analytics
+cdn-cgi/rum.js Cloudflare analytics
+g/collect Google Analytics
+gtag/js Google tag
+mp/collect Google Analytics
