@@ -8,6 +8,7 @@ const MIB: usize = 1024 * 1024;
 const BLOCK: usize = 256 * 1024;
 const INITIAL: usize = 2 * BLOCK;
 const PASSIVE: usize = 13 * MIB;
+const LARGE_DOCUMENT: usize = 10 * MIB;
 const ACTIVE: usize = 48 * MIB;
 const HEADROOM: usize = 2 * MIB;
 
@@ -60,7 +61,8 @@ impl Heap {
                 .saturating_sub(384 * 1024)
                 .next_multiple_of(BLOCK);
             let assets = if view.external { 4 * MIB } else { 0 };
-            (PASSIVE + assets + 3 * extra).min(ACTIVE)
+            let layout = if extra > 0 { LARGE_DOCUMENT } else { 0 };
+            (PASSIVE + layout + assets + 3 * extra).min(ACTIVE)
         };
         let available = arena.available().saturating_sub(HEADROOM);
         self.limit = (available / BLOCK * BLOCK).min(max);
