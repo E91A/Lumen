@@ -112,7 +112,8 @@ async function test(page) {
     const masks=frame.nodes.filter(n=>n.texture?.mask).map(n=>[n.texture.mask,n.texture.fit,n.texture.repeat,n.background]);
     const groups=frame.nodes.filter(n=>n.css?.display==='flex').map(n=>[n.css.direction,n.css.wrap,n.css.gap]);
     const decorated=frame.nodes.flatMap(n=>n.runs||[]).filter(s=>s.background||s.left||s.right).map(s=>[s.text,s.left,s.right,s.background,s.radius]);
-    return {text, groups, rows, decorated, cells, masks, vectors, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const tints=frame.nodes.filter(n=>n.picture).map(n=>n.tint??null);
+    return {text, groups, rows, decorated, cells, masks, vectors, tints, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -1180,6 +1181,15 @@ class DocumentPolicy(unittest.TestCase):
         )
         self.assertIn([20, 49], sizes)
         self.assertEqual(len(sizes), 3)
+
+    def test_single_color_vectors_share_geometry_without_sharing_color(self):
+        image = '<svg fill="currentColor" style="vertical-align:middle" width="12" height="12"><path d="M0 0 L10 0 L10 10 Z"/></svg>'
+        two = image.replace("/>", ' stroke="#004400"/>')
+        html = f'<p>Icons</p><div style="color:#aabbcc">{image}</div><div style="color:#332211">{image}</div><div>{two}</div>'
+        page = evaluate([dict(mode="READ", mask=18, nonce="", html=html, image=True)])[0]
+        self.assertEqual(len(page["vectors"]), 2)
+        self.assertEqual(page["tints"], [0xFFAABBCC, 0xFF332211, None])
+        self.assertIn('stroke="#004400"', page["vectors"][1])
 
     def test_vector_paints_resolve_only_color_tokens(self):
         html = """

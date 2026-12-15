@@ -65,6 +65,7 @@ struct Node {
     parent: usize,
     element: u16,
     picture: u8,
+    tint: Option<u32>,
     natural: u16,
     invert: u8,
     backdrop: u8,
@@ -170,7 +171,16 @@ impl Node {
                 url: &self.url,
             })?;
         }
-        if self.picture != 0 && images.paint(self.picture, layout.inner, self.invert, out)? {
+        if self.picture != 0
+            && images.crop(
+                self.picture,
+                layout.inner,
+                layout.inner,
+                self.invert,
+                self.tint,
+                out,
+            )?
+        {
             return labels::paint(out, layout.inner, images.labels(self.picture), self.invert);
         }
         if let Some(field) = &self.field {

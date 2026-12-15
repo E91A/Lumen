@@ -101,6 +101,19 @@
         return picture;
     }
 
+    function singleColorVector(raw) {
+        if (raw.length > 8192 || !/^<svg\b[^>]*\sfill\s*=\s*['"](?:none|currentcolor)['"]/i.test(raw))
+            return false;
+        if (
+            !/currentcolor/i.test(raw) ||
+            /(?:<\s*(?:text|style|lineargradient|radialgradient|filter|mask|pattern|use|image)\b|\scolor\s*=|\b(?:fill|stroke|color|filter|mask)\s*:|\bvar\s*\()/i.test(
+                raw
+            )
+        )
+            return false;
+        return !/\s(?:fill|stroke)\s*=\s*(?!\s*['"](?:none|currentcolor|inherit)['"])/i.test(raw);
+    }
+
     function updateVector(element) {
         if (page.noStyle) return;
         const previous = pictureNodes.get(element);
@@ -111,6 +124,11 @@
             raw = attempt(() => vectorMarkup(element));
         }
         if (!raw) return;
+        if (source && singleColorVector(raw)) {
+            vectorSources.delete(element);
+            pictureNodes.set(element, { complete: true, monochrome: true, picture: inlineVector(raw) });
+            return;
+        }
         const markup = vectorColors(element, raw);
         if (markup === previous?.markup) return;
         const dynamic =
@@ -158,8 +176,10 @@
     }
 
     function imageMetrics(element, box) {
-        const picture = pictureNodes.get(element)?.picture;
+        const state = pictureNodes.get(element);
+        const picture = state?.picture;
         if (!picture) return;
+        if (state.monochrome) box.tint = element._computed.ink;
         const css = box.css;
         const size = css.size || [null, null];
         const dimension = name => {

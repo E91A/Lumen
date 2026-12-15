@@ -708,3 +708,26 @@ fn inline_sides_only_occupy_the_outer_fragments() {
         assert_eq!(label.w + left + right, hit.w);
     }
 }
+
+#[test]
+fn separate_icon_instances_can_use_the_same_alpha_channel() {
+    let mut images = crate::pictures::Pictures::default();
+    let data = br#"<svg fill="currentColor" viewBox="0 0 2 1"><rect width="1" height="1"/></svg>"#;
+    images.vector(data, 1).unwrap();
+    let scene = br#"{"width":120,"height":120,"nodes":[{},
+        {"parent":0,"picture":1,"tint":2148676694,"css":{"size":[2,1]}},
+        {"parent":0,"picture":1,"tint":4294901760,"css":{"size":[2,1]}}]}"#;
+    let bytes = Stream::default().finish(scene, &images).unwrap();
+    let page = Frame::parse(&bytes).unwrap();
+    let instances = page
+        .items()
+        .filter_map(|item| match item {
+            Item::Raster { rgba, .. } => Some(rgba),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(instances.len(), 2);
+    assert_eq!(&instances[0][..4], &[0x12, 0x34, 0x56, 0x80]);
+    assert_eq!(&instances[1][..4], &[0xff, 0, 0, 0xff]);
+    assert!(instances.iter().all(|rgba| rgba[7] == 0));
+}
