@@ -1,6 +1,7 @@
 import io
 import hashlib
 import socket
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,10 +12,40 @@ import acceleration
 import machine
 import launch
 from guard import ScanError, image_digest, require_accepted, verify_image
+from tracking_test import check_frames
 from web import link
 from web.bridge import Gateway, HEADER, MAGIC, read_exact, write_exact
 from web.policy import Blocked, MAX_PAGE, parse, resolve
 from web.reader import Reader
+
+class GuestNetworkTests(unittest.TestCase):
+    def setUp(self):
+        self.header = struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 64, 1)
+        self.record = struct.pack("<IIII", 0, 0, 64, 342)
+        self.frame = bytearray(64)
+        self.frame[:6] = b"\xff" * 6
+        self.frame[12:15] = b"\x08\x00\x45"
+        self.frame[23] = 17
+        self.frame[30:34] = b"\xff" * 4
+        struct.pack_into("!HH", self.frame, 34, 68, 67)
+        self.frame[42] = 1
+
+    def test_idle_and_address_assignment_are_distinct(self):
+        self.assertEqual(check_frames(self.header), 0)
+        self.assertEqual(check_frames(self.header + 2 * (self.record + self.frame)), 2)
+
+    def test_dns_or_tcp_is_not_a_dhcp_broadcast(self):
+        for index, value in ((37, 53), (23, 6), (0, 0), (42, 2)):
+            with self.subTest(index=index):
+                frame = self.frame.copy()
+                frame[index] = value
+                self.assertRaises(AssertionError, check_frames, self.header + self.record + frame)
+
+    def test_missing_data_cannot_pass_as_silence(self):
+        data = self.header + self.record + self.frame
+        for position in (0, 23, 25, 39, len(data) - 1):
+            with self.subTest(position=position):
+                self.assertRaises(AssertionError, check_frames, data[:position])
 
 class AccelerationTests(unittest.TestCase):
     def test_auto_stays_on_tcg_without_a_hypervisor(self):

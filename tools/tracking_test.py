@@ -1,12 +1,18 @@
+import struct
+import tempfile
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image, ImageChops
 
 from optical import ISO
-from paths import OUT
+from paths import OUT, ROOT
 from vm import Guest
 
+CAPTURE_HEADER = struct.Struct("<IHHIIII")
+FRAME_HEADER = struct.Struct("<IIII")
+CAPTURE_SIZE = 64
 CASES = (
     "www.facebook.com/tr",
     "logs.doubleclick.net/img",
@@ -18,10 +24,63 @@ CASES = (
     "site.example/_vercel/insights/script.js",
 )
 
-def isolated_link(card):
+def isolated_link(card, trace):
     if card != "e1000":
         raise ValueError("Unexpected adapter in isolated test")
-    return ["-netdev", "hubport,id=isolated,hubid=0", "-device", "e1000,netdev=isolated,romfile="]
+    filename = trace.relative_to(ROOT).as_posix()
+    return [
+        "-netdev",
+        "hubport,id=isolated,hubid=0",
+        "-device",
+        "e1000,netdev=isolated,romfile=",
+        "-object",
+        f"filter-dump,id=wire,netdev=isolated,file={filename},maxlen={CAPTURE_SIZE}",
+    ]
+
+def dhcp_discovery(frame):
+    if len(frame) < 43 or frame[:6] != b"\xff" * 6 or frame[12:14] != b"\x08\x00":
+        return False
+    ipv4 = frame[14:]
+    if ipv4[0] != 0x45 or ipv4[9] != 17:
+        return False
+    source, destination = struct.unpack_from("!HH", ipv4, 20)
+    return (
+        ipv4[12:16] == b"\x00" * 4
+        and ipv4[16:20] == b"\xff" * 4
+        and (source, destination) == (68, 67)
+        and ipv4[28] == 1
+    )
+
+def check_frames(data):
+    if len(data) < CAPTURE_HEADER.size:
+        raise AssertionError("Missing Ethernet capture")
+    magic, major, minor, _, _, limit, link = CAPTURE_HEADER.unpack_from(data)
+    if (magic, major, minor, limit, link) != (0xA1B2C3D4, 2, 4, CAPTURE_SIZE, 1):
+        raise AssertionError("Expected a QEMU Ethernet capture")
+    start = CAPTURE_HEADER.size
+    count = 0
+    while start < len(data):
+        if len(data) - start < FRAME_HEADER.size:
+            raise AssertionError("Incomplete Ethernet record")
+        _, _, size, length = FRAME_HEADER.unpack_from(data, start)
+        start += FRAME_HEADER.size
+        frame = data[start : start + size]
+        if len(frame) != size or size != min(limit, length):
+            raise AssertionError("Incomplete Ethernet frame")
+        if not dhcp_discovery(frame):
+            raise AssertionError("Unexpected traffic on a hub limited to DHCP discovery")
+        count += 1
+        start += size
+    return count
+
+def check_typing(guest, trace):
+    for value in ("example.org", "a sample query"):
+        guest.key("ctrl", "l")
+        guest.type_text(value)
+        time.sleep(0.5)
+        if check_frames(trace.read_bytes()):
+            raise AssertionError("Opening Browser or typing sent an Ethernet frame")
+    print("PASS  no Ethernet frames before submitting an address or search")
 
 def panel(guest, name):
     time.sleep(0.35)
@@ -62,8 +121,17 @@ def check_report(g):
         raise AssertionError("Back from the first blocked visit retried the URL")
 
 def check():
+    with tempfile.TemporaryDirectory(dir=OUT) as directory:
+        trace = Path(directory) / "guest.pcap"
+        check_guest(trace)
+        count = check_frames(trace.read_bytes())
+        if not count:
+            raise AssertionError("Missing DHCP traffic to confirm the hub recorded frames")
+        print(f"PASS  {count} DHCP broadcasts after submission and no other frames")
+
+def check_guest(trace):
     with (
-        patch("vm.native_link", side_effect=isolated_link) as adapter,
+        patch("vm.native_link", side_effect=lambda card: isolated_link(card, trace)) as adapter,
         Guest(image=ISO, native="e1000", ram=128, sound="off") as guest,
     ):
         adapter.assert_called_once_with("e1000")
@@ -74,6 +142,7 @@ def check():
         guest.wait("READER response=status")
         guest.key("ctrl", "b")
         guest.wait("WEB frame=1", timeout=30)
+        check_typing(guest, trace)
         for index, value in enumerate(CASES):
             guest.key("ctrl", "l")
             guest.type_text(value)
