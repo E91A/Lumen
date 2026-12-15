@@ -88,7 +88,7 @@ impl Desktop {
             return false;
         }
         let reader = &mut self.reader;
-        if !reader.online
+        if !reader.online()
             || !reader.native
             || !reader.interactive.painted
             || reader.waiting

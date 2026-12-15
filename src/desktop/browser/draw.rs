@@ -124,13 +124,10 @@ impl Browser {
             false,
         );
         let access = row.at(row.w - 135, 10, 118, 34);
-        if self.available {
-            let label = if self.online {
-                "Turn web off"
-            } else {
-                "Enable web"
-            };
-            v.button(access, label, Action::Web(Web::Toggle), !self.online);
+        if self.access != super::Access::Unavailable {
+            let paused = self.access == super::Access::Offline;
+            let label = if paused { "Go online" } else { "Work offline" };
+            v.button(access, label, Action::Web(Web::Toggle), paused);
         } else {
             v.c.label(access, "Offline", Font::Bold, t.muted);
         }
@@ -239,7 +236,7 @@ impl Browser {
                 "Page stopped"
             } else if reason.starts_with("HTTP 403 · Browser verification") {
                 "This site requires browser verification"
-            } else if !self.online && self.available {
+            } else if self.access == super::Access::Offline {
                 "Web access is off"
             } else {
                 "Couldn’t open this page"
@@ -259,7 +256,9 @@ impl Browser {
                 Action::Web(Web::Home),
                 false,
             );
-            if self.online && self.location.as_str().starts_with("https://") && !self.entry.focused
+            if self.online()
+                && self.location.as_str().starts_with("https://")
+                && !self.entry.focused
             {
                 v.button(
                     bounds.at(136, y, 110, 34),
@@ -412,11 +411,26 @@ impl Browser {
             Font::Small,
             t.muted,
         );
+        let count;
+        let status = if self.online()
+            && self.native
+            && self.location.as_str().starts_with("https://")
+            && !self.waiting
+        {
+            if self.trackers > 0 {
+                count = crate::text!(40, "{} blocked", self.trackers);
+                count.as_str()
+            } else {
+                "Trackers filtered"
+            }
+        } else {
+            self.status()
+        };
         v.c.label(
             foot.at(foot.w - 159, 0, 143, foot.h),
-            self.status(),
+            status,
             Font::SmallBold,
-            if self.online { t.good } else { t.muted },
+            if self.online() { t.good } else { t.muted },
         );
     }
 }

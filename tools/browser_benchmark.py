@@ -38,12 +38,7 @@ def reach_field(guest, count):
     raise AssertionError("The first editable control was unreachable.")
 
 def open_site(g):
-    g.move(1044 - 1153, 151 - 655)
-    time.sleep(0.25)
-    mark = len(g.log())
-    g.click()
-    g.wait("READER response=status", after=mark)
-    g.move(-645, 123)
+    g.move(399 - 1153, 274 - 655)
     g.key("ctrl", "l")
     g.type_text("www.wikipedia.org")
     load, _, size = measure(g, "ret", first=True, timeout=55)

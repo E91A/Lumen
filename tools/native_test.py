@@ -21,20 +21,15 @@ def check(card, live):
             time.sleep(0.65)
             g.key("ctrl", "l")
             before = len(g.log())
-            g.type_text("www.iana.org\n")
-            time.sleep(0.5)
-            if "READER response=" in g.log()[before:]:
-                raise AssertionError("Browser contacted the network before opt-in")
-            g.key("esc")
-            g.move(1044 - 1153, 151 - 655)
-            time.sleep(0.55)
-            g.click()
-            g.wait("READER response=status", after=before, timeout=16)
-            g.wait("NETWORK ready_kib=512", after=before, timeout=16)
-            g.key("ctrl", "l")
             g.type_text("127.0.0.1")
+            time.sleep(0.5)
+            if "READER response=" in g.log()[before:] or "NETWORK ready_kib=" in g.log():
+                raise AssertionError("Browser contacted the network before Enter")
+            g.move(1044 - 1153, 151 - 655)
             before = len(g.log())
             g.key("ret")
+            g.wait("READER response=status", after=before, timeout=16)
+            g.wait("NETWORK ready_kib=512", after=before, timeout=16)
             g.wait("READER response=error", after=before, timeout=12)
             g.wait("NETWORK idle_kib=512", after=before, timeout=16)
             if live:
@@ -59,6 +54,13 @@ def check(card, live):
             g.wait("remaining_kib=0", after=before, timeout=16)
 
             before = len(g.log())
+            g.key("ctrl", "l")
+            g.type_text("www.iana.org\n")
+            time.sleep(0.45)
+            if "READER response=" in g.log()[before:] or "NETWORK ready_kib=" in g.log()[before:]:
+                raise AssertionError("An explicit offline choice was ignored")
+            g.key("esc")
+            before = len(g.log())
             g.click()
             g.wait("READER response=status", after=before, timeout=15)
             before = len(g.log())
@@ -67,7 +69,10 @@ def check(card, live):
             if "www.iana.org" in g.log() or "127.0.0.1" in g.log():
                 raise AssertionError("Addresses in the diagnostic log")
             result = "live HTTPS" if live else "offline policy"
-            print(f"PASS  {card} native {result}, blocked loopback and disconnect", flush=True)
+            print(
+                f"PASS  {card} native {result}, automatic connection, blocked loopback, offline mode and disconnect",
+                flush=True,
+            )
         except Exception:
             if g.process.poll() is None:
                 time.sleep(0.5)
@@ -76,7 +81,7 @@ def check(card, live):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Verify the independent ISO with no Windows gateway or app attachments.\n--live permits an explicit visit to the IANA front page per card,\nincluding any permitted same-origin stylesheets. Scripts remain off.\n"
+        description="Verify the independent ISO with no Windows gateway or app attachments.\n--live permits an explicit visit to the IANA front page per card,\nincluding permitted stylesheets, scripts and images under the default policy.\n"
     )
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--card", choices=CARDS, action="append")

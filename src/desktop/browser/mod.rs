@@ -1,5 +1,7 @@
 mod address;
 use address::Entry;
+mod connection;
+use connection::Access;
 mod damage;
 pub(super) use damage::footer;
 mod draw;
@@ -51,8 +53,8 @@ pub struct Browser {
     interactive: Interactive,
     location: Address,
     entry: Entry,
-    online: bool,
-    available: bool,
+    access: Access,
+    trackers: u16,
     native: bool,
     link: Text<40>,
     waiting: bool,
@@ -75,8 +77,8 @@ impl Default for Browser {
             interactive: Interactive::default(),
             location: home,
             entry: Entry::new(home),
-            online: false,
-            available: false,
+            access: Access::Unavailable,
+            trackers: 0,
             native: false,
             link: Text::from_str_lossy("Offline"),
             waiting: false,
@@ -95,36 +97,6 @@ impl Default for Browser {
 }
 
 impl Browser {
-    pub fn online(&self) -> bool {
-        self.online
-    }
-
-    pub fn status(&self) -> &str {
-        if !self.available {
-            "Offline"
-        } else if !self.online {
-            "Web access is off"
-        } else {
-            self.link.as_str()
-        }
-    }
-
-    pub fn connection(&self) -> Text<96> {
-        if !self.available {
-            return Text::from_str_lossy("Offline");
-        }
-        let state = if self.online {
-            "Web access is on"
-        } else {
-            "Web access is off"
-        };
-        if self.native {
-            text!(96, "Ethernet    ·    {}", state)
-        } else {
-            text!(96, "Host {}    ·    {}", self.link.as_str(), state)
-        }
-    }
-
     fn set_history(&mut self, location: Address) {
         if self.history[self.position] == location {
             return;
@@ -176,14 +148,6 @@ impl Browser {
             self.interactive.reset(None);
             self.page = Text::from_str_lossy(contents);
         } else {
-            if !self.online {
-                self.warn(if self.available {
-                    "Select Enable web, then press Enter to search or open this address."
-                } else {
-                    "This computer has no supported network connection."
-                });
-                return;
-            }
             if !url.starts_with("https://")
                 || !url.is_ascii()
                 || url.bytes().any(|b| !(33..=126).contains(&b))
@@ -191,11 +155,13 @@ impl Browser {
                 self.warn("Use an HTTPS address without spaces.");
                 return;
             }
+            if !self.begin_visit(url) {
+                return;
+            }
             self.interactive.reset(None);
-            self.waiting = true;
             self.page.clear();
-            self.request = Some(text!(512, "GET {}", url));
         }
+        self.trackers = 0;
         self.reading = Reading::Original;
         self.location = address;
         self.entry = Entry::new(address);
@@ -207,6 +173,9 @@ impl Browser {
     }
 
     fn warn(&mut self, s: &str) {
+        if self.access == Access::Connecting {
+            self.access = Access::Ready;
+        }
         self.warning = Text::from_str_lossy(s);
         self.waiting = false;
     }
@@ -217,29 +186,9 @@ impl Browser {
         let (header, body) = packet.split_once('\n').unwrap_or((packet, ""));
         let (kind, message) = header.split_once('\t').unwrap_or(("", ""));
         match kind {
-            "STATUS" => {
-                let Some((enabled, medium)) = message.split_once('\t') else {
-                    return;
-                };
-                self.available = true;
-                self.online = enabled == "1";
-                let (kind, quality) = medium.split_once('\t').unwrap_or((medium, ""));
-                self.native = kind == "native";
-                let name = match kind {
-                    "wifi" => "Wi-Fi",
-                    "ethernet" | "native" => "Ethernet",
-                    "mobile" => "Mobile",
-                    "tunnel" => "Tunnel",
-                    _ => "connection",
-                };
-                self.link = match (kind, quality.parse::<u8>()) {
-                    ("wifi", Ok(n @ 0..=100)) => text!(40, "Wi-Fi  {}%", n),
-                    _ => Text::from_str_lossy(name),
-                };
-                self.warning.clear();
-            }
+            "STATUS" => self.link_status(message),
             "PAGE"
-                if self.online
+                if self.online()
                     && message.starts_with("https://")
                     && message.len() <= 480
                     && message.is_ascii()
@@ -261,7 +210,9 @@ impl Browser {
     }
 
     fn loading(&self) -> bool {
-        self.waiting && self.online && self.location.as_str().starts_with("https://")
+        self.waiting
+            && (self.online() || self.access == Access::Connecting)
+            && self.location.as_str().starts_with("https://")
     }
 
     fn stop_visit(&mut self) {
@@ -329,7 +280,7 @@ impl Browser {
                     self.entry = Entry::new(self.location);
                 }
             }
-            Web::Extras if self.online && self.native && !self.waiting => {
+            Web::Extras if self.online() && self.native && !self.waiting => {
                 let current = self.interactive.source;
                 if let (
                     Some(allowed),
@@ -343,7 +294,7 @@ impl Browser {
                     self.entry = Entry::new(self.location);
                 }
             }
-            Web::Scripts if self.online && self.native && !self.waiting => {
+            Web::Scripts if self.online() && self.native && !self.waiting => {
                 if let Some(PageSource::Remote { scripts }) = self.interactive.source {
                     let external = self.interactive.external;
                     self.interactive
@@ -361,14 +312,7 @@ impl Browser {
             Web::CheckLink if !self.waiting => {
                 self.request = Some(Text::from_str_lossy("HELLO"));
             }
-            Web::Toggle if self.available => {
-                if self.online {
-                    self.disconnect();
-                } else {
-                    self.request = Some(Text::from_str_lossy("ON"));
-                }
-                self.waiting = true;
-            }
+            Web::Toggle => self.toggle_access(),
             Web::Link(index) => {
                 if let Some(target) = Document(self.page.as_str()).link(index) {
                     let url = Address::from_str_lossy(target);
@@ -483,6 +427,19 @@ impl Desktop {
         true
     }
 
+    pub fn web_tracker_count(&mut self, count: u16) -> bool {
+        if self.reader.trackers != count && self.reader.location.as_str().starts_with("https://") {
+            self.reader.trackers = count;
+            let window = self.windows.window(App::Browser);
+            if window.open {
+                self.damage
+                    .add(footer(super::chrome::content(window.bounds)));
+            }
+            return true;
+        }
+        false
+    }
+
     pub fn web_loading(&self) -> bool {
         self.reader.waiting && self.windows.window(App::Browser).open
     }
@@ -496,7 +453,7 @@ impl Desktop {
     ) -> Option<Viewport> {
         let r = &mut self.reader;
         if !self.windows.window(App::Browser).open
-            || !r.online
+            || !r.online()
             || !r.native
             || !r.waiting
             || !url.starts_with("https://")
@@ -508,13 +465,7 @@ impl Desktop {
         r.location = Address::from_str_lossy(url);
         r.entry = Entry::new(r.location);
         r.history[r.position] = r.location;
-        let scripts = false;
-        r.interactive.reset(Some(if passive {
-            PageSource::Passive { images }
-        } else {
-            PageSource::Remote { scripts }
-        }));
-        r.interactive.external = has_assets.then_some(false);
+        r.interactive.remote(passive, images, has_assets);
         r.waiting = false;
         r.scroll = 0;
         r.warning.clear();
@@ -550,7 +501,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn external_files_and_script_consent_are_separate_and_expire_on_navigation() {
+    fn automatic_permissions_can_be_disabled_independently_per_document() {
         let mut b = Browser::default();
         let area = crate::ui::Rect::new(0, 0, 800, 550);
         b.response("STATUS\t1\tnative\n");
@@ -593,12 +544,9 @@ mod tests {
         }
         assert!(b.request.is_none());
         b.key(Key::Enter, area);
-        assert!(b.request.is_none() && !b.warning.is_empty());
-        b.act(Web::Toggle, area);
         assert_eq!(b.request.take().unwrap().as_str(), "ON");
+        assert!(b.loading());
         b.response("STATUS\t1\tnative\n");
-        assert!(b.request.is_none());
-        b.key(Key::Enter, area);
         let query = "https://lite.duckduckgo.com/lite/?q=Rust+%26+caf%C3%A9";
         assert_eq!(
             b.request.take().unwrap().as_str(),
@@ -672,7 +620,7 @@ mod tests {
     }
 
     #[test]
-    fn script_consent_is_bound_to_the_current_page() {
+    fn script_controls_are_bound_to_the_current_page() {
         let mut b = Browser::default();
         let area = crate::ui::Rect::new(0, 0, 800, 550);
         b.response("STATUS\t1\tnative\n");

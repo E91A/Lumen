@@ -43,6 +43,13 @@ impl BrowserService {
                 desktop.web_failure(failure.message());
             }
         }
+        if native
+            && desktop.web_tracker_count(net.blocked())
+            && net.blocked() != 0
+            && cfg!(any(feature = "trace-apps", feature = "diagnostics"))
+        {
+            log!("WEB trackers blocked={}", net.blocked());
+        }
     }
 
     fn response(

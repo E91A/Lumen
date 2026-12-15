@@ -25,6 +25,9 @@ def describe(events):
     visual = last(r"WEB surface=([a-z]+)(.*)", events)
     failure = last(r"WEB response_failure=([a-z]+)", events)
     counts = fields(last(r"WEB assets (.+)", events, ""))
+    permissions = last(
+        r"WEB permissions script=(true|false) external=(true|false)", events, ("false", "false")
+    )
     if "WEB page stopped" in events:
         state = "stopped"
     elif "READER response=error" in events:
@@ -49,6 +52,9 @@ def describe(events):
     sizes = re.findall(r"(?:worker|heap)_kib=(\d+)", events)
     return dict(
         state=state,
+        scripts_allowed=permissions[0] == "true",
+        external_allowed=permissions[1] == "true",
+        trackers_blocked=int(last(r"WEB trackers blocked=(\d+)", events, "0")),
         stop_code=None if code is None else int(code),
         resource_failures=dict(Counter(re.findall(r"WEB request failure=([a-z-]+)", events))),
         surface=surface,
@@ -86,6 +92,7 @@ def observe(guest, mark, start, timeout=70):
             + events.count("NETWORK resource")
             + events.count("WEB frame=")
             + events.count("WEB assets")
+            + events.count("WEB heap_kib=")
         )
         if updates != count:
             changed = now
@@ -93,7 +100,9 @@ def observe(guest, mark, start, timeout=70):
         pending = ("WEB start" in events and "WEB assets " not in events) or events.count(
             "NETWORK resource"
         ) > events.count("WEB subresource=")
-        if first and not pending and now - max(changed, first) > 1.6:
+        visual = last(r"WEB surface=([a-z]+)", events)
+        settling = 4.0 if visual in ("loading", "summary") else 1.6
+        if first is not None and not pending and now - max(changed, first) > settling:
             break
         if now - start >= timeout:
             break

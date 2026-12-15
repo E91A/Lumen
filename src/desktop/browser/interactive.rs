@@ -93,6 +93,15 @@ impl Interactive {
             )
     }
 
+    pub(super) fn remote(&mut self, passive: bool, images: bool, has_assets: bool) {
+        self.reset(Some(if passive {
+            PageSource::Passive { images }
+        } else {
+            PageSource::Remote { scripts: true }
+        }));
+        self.external = has_assets.then_some(true);
+    }
+
     pub fn reset(&mut self, source: Option<PageSource>) {
         *self = Self {
             source,
@@ -388,30 +397,6 @@ impl Browser {
         self.interactive.send(PageInput::Hover(node));
         true
     }
-
-    pub(in crate::desktop) fn disconnect(&mut self) {
-        let disable = self.online || self.available && self.waiting;
-        self.fresh_start();
-        if disable {
-            self.online = false;
-            self.waiting = true;
-            self.request = Some(crate::fixed::Text::from_str_lossy("OFF"));
-        }
-    }
-
-    pub(in crate::desktop) fn fresh_start(&mut self) {
-        let next = self.interactive.revision.wrapping_add(1);
-        let (online, available, native, link) =
-            (self.online, self.available, self.native, self.link);
-        *self = Self {
-            online,
-            available,
-            native,
-            link,
-            ..Self::default()
-        };
-        self.interactive.revision = next;
-    }
 }
 
 impl Desktop {
@@ -435,6 +420,10 @@ impl Desktop {
 
     pub fn web_file(&mut self) {
         let r = &mut self.reader;
+        if r.access == super::Access::Connecting {
+            r.access = super::Access::Ready;
+        }
+        r.trackers = 0;
         r.location = super::Address::from_str_lossy("lumen://file");
         r.entry = super::Entry::new(r.location);
         r.interactive

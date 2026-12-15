@@ -42,6 +42,22 @@ class Measurements(unittest.TestCase):
         self.assertEqual(result["state"], "text")
         self.assertFalse(result["timed_out"])
 
+    def test_pending_script_launch_is_distinct_from_an_idle_summary(self):
+        for state in ("loading", "summary"):
+            first = f"WEB start\nWEB frame=1\nWEB surface={state}\nWEB assets js=3\n"
+            busy = first + "WEB heap_kib=8192 ceiling_kib=61440\n"
+            done = busy + "WEB frame=2\nWEB surface=content text=98\n"
+            guest = Mock()
+            guest.log.side_effect = [first, first, busy, busy, done, done]
+            with (
+                patch("web.measure.time.sleep"),
+                patch("web.measure.time.monotonic", side_effect=[0.1, 2.1, 3.8, 5.9, 6.1, 8.0]),
+            ):
+                result, _ = observe(guest, 0, 0)
+            self.assertEqual(result["state"], "content")
+            self.assertEqual(result["content_ms"], 6100)
+            self.assertEqual(result["worker_peak_kib"], 8192)
+
     def test_summary_is_not_treated_as_a_rendered_site(self):
         report = describe(
             "WEB surface=summary text=423 boxes=0 images=0 targets=15 fields=0\n"
@@ -82,16 +98,23 @@ class Measurements(unittest.TestCase):
             if case.activity:
                 self.assertTrue(case.address.startswith(EXAMPLES))
                 self.assertIn(case.activity, ACTIONS)
-                if case.activity not in ("button", "switch"):
-                    self.assertTrue(case.scripts)
         self.assertEqual(len({case.address for case in CASES}), len(CASES))
-        self.assertTrue(any(c.external and not c.scripts for c in CASES))
+        self.assertEqual(len([c for c in CASES if c.activity]), 20)
+
+    def test_records_automatic_permissions_and_counts_only_verified_denials(self):
+        outcome = describe(
+            "WEB permissions script=true external=true\nWEB trackers blocked=1\nWEB trackers blocked=2\nWEB frame=1\nWEB surface=content text=15"
+        )
+        self.assertTrue(outcome["scripts_allowed"])
+        self.assertTrue(outcome["external_allowed"])
+        self.assertEqual(outcome["trackers_blocked"], 2)
+        self.assertEqual(describe("WEB frame=1")["trackers_blocked"], 0)
 
     def test_unknown_actions_and_unrelated_pages_receive_no_input(self):
         browser = Mock()
         for case in [
-            Visit("other", "www.example.org/", True, activity="filter"),
-            Visit("other", "mdn.github.io/dom-examples/other/", True, activity="unlisted"),
+            Visit("other", "www.example.org/", activity="filter"),
+            Visit("other", "mdn.github.io/dom-examples/other/", activity="unlisted"),
         ]:
             with self.assertRaises(ValueError):
                 interact(browser, case, {})

@@ -22,8 +22,18 @@ LABELS = {
     "error": "Site error",
     "no_metrics": "No measurements",
     "no_frame": "No frame",
+    "tracking": "Tracker blocked",
+    "http": "Server refused",
+    "mime": "Unsupported response",
+    "redirect": "Redirect limit",
+    "dns": "Address unavailable",
 }
-STAGES = {"default": "Initial", "active": "Scripts", "external": "External files"}
+STAGES = {
+    "automatic": "On open",
+    "default": "Initial",
+    "active": "Scripts",
+    "external": "External files",
+}
 FILTERS = {
     "all": "All visits",
     "content": "Page drawn",
@@ -140,6 +150,8 @@ def card(row, number, note, rating=None):
         metrics.append(f"{last['worker_peak_kib'] / 1024:.1f} MiB peak")
     if assets.get("js"):
         metrics.append(f"{int(assets['js'])} scripts")
+    if last.get("trackers_blocked"):
+        metrics.append(f"{int(last['trackers_blocked'])} tracker requests blocked")
     if last.get("resource_rejections"):
         metrics.append(f"{int(last['resource_rejections'])} requests failed")
     links = [anchor(s["capture"], STAGES[s["stage"]]) for s in stages]
@@ -229,6 +241,8 @@ def render(report, notes=None, ratings=None):
     )
     date = escape(report["started"][:16].replace("T", " "))
     version = escape(report["image_sha256"])
+    if report.get("browsing") == "automatic":
+        explanation += " Each site opened from the address bar with automatic networking, eligible scripts and external files, and tracking protection."
     engine = escape(report["accel"].upper())
     return f"""<!doctype html>
 <html lang="en">

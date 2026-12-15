@@ -157,6 +157,10 @@ impl Network {
         Some(network)
     }
 
+    pub fn blocked(&self) -> u16 {
+        self.client.as_ref().map_or(0, Client::blocked)
+    }
+
     pub fn heap_kib(&self) -> usize {
         self.heap.size_kib()
     }

@@ -27,17 +27,19 @@ P\tText view     Read the downloaded page and release the browser process
 P\tHome or End     Jump to the top or bottom
 L\tlumen://home\tStart page"),
         "lumen://privacy" if native=>Some("H\tWeb access
-P\tLumen connects through the Ethernet adapter. Web access starts off. Enabling it requests a network address and a DNS server.
+P\tLumen connects when you open a site or submit a search. The start page and converter work offline.
 P\tType words in the address bar and press Enter to search DuckDuckGo Lite. No live suggestions or background searches are sent.
 P\tThe DNS server sees the site name. Lumen checks the TLS certificate using your hardware clock. Use public sites only and never type passwords here.
-P\tThe browser starts with public scripts off. Run scripts reloads just this address. Requests from a page stay on the same HTTPS site. No cookies, passwords or downloads are supported.
-P\tSome sites use a text-only view. Turning web access off disconnects the browser and clears its history.
+P\tWeb pages run supported scripts and load permitted files automatically. Stop scripts and Block external apply to the current page. Local files start with scripts off.
+P	Tracking protection checks known services and common tracking requests before connecting. It removes common click IDs. Some tracking can still get through.
+P	A permitted script or stylesheet may contact another site. Cookies, password entry and downloads are disabled.
+P\tSome sites use a text-only view. Work offline disconnects and clears your history. Choose Go online to resume browsing.
 L\tlumen://home\tStart page"),
         "lumen://privacy"=>Some("H\tWeb access
-P\tWeb access starts off. Turn it on to let the host fetch public HTTPS pages over its existing internet connection. No direct network adapter is exposed to Windows programs.
+P\tOpening a website or submitting a search connects the host reader automatically. The host checks a local tracking list before fetching public HTTPS pages. No network adapter is exposed to Windows programs.
 P\tThe address bar sends keywords to DuckDuckGo Lite only on submission.
 P\tThe host checks the destination and TLS certificate. It sends a request without cookies or login credentials. Web addresses can contain private information. Never type passwords here.
-P\tThe reader ignores images, scripts and forms. A page may be incomplete. Turning off web access clears the in-memory history.
+P\tThe reader ignores images, scripts and forms. A page may be incomplete. Work offline disconnects and clears the browser history.
 L\tlumen://home\tStart page"),
         _=>None,
     }

@@ -1,6 +1,5 @@
 import argparse
 import json
-import re
 import time
 from collections import Counter
 from datetime import datetime, timezone
@@ -38,9 +37,8 @@ class Browser:
         g.wait("WEB frame=1", timeout=30)
         if "WEB surface=content" not in g.log():
             raise RuntimeError("The live survey requires a --trace-apps or diagnostic image.")
-        before = len(g.log())
-        self.click(1044, 151)
-        g.wait("READER response=status", after=before)
+        if "NETWORK ready_kib=" in g.log():
+            raise AssertionError("Opening the local start page activated the network")
 
     def address(self, value):
         g = self.guest
@@ -63,33 +61,9 @@ class Browser:
 
     def visit(self, case):
         self.address(case.address)
-        initial, events = self.measure(case, "default", lambda: self.guest.key("ret"))
+        initial, _ = self.measure(case, "automatic", lambda: self.guest.key("ret"))
         stages = [initial]
-        permission = re.search(r"WEB permissions script=(true|false) external=(true|false)", events)
-        if (
-            case.scripts
-            and permission
-            and permission[1] == "true"
-            and initial["state"] != "stopped"
-            and not initial["timed_out"]
-        ):
-            active, _ = self.measure(case, "active", lambda: self.click(895, 649))
-            stages.append(active)
-        if (
-            case.external
-            and permission
-            and permission[2] == "true"
-            and stages[-1]["state"] != "stopped"
-            and not stages[-1]["timed_out"]
-        ):
-            x = 766 if permission[1] == "true" else 895
-            external, _ = self.measure(case, "external", lambda: self.click(x, 649))
-            stages.append(external)
-        if (
-            case.activity
-            and (not case.scripts or stages[-1]["stage"] == "active")
-            and stages[-1]["state"] == "content"
-        ):
+        if case.activity and not initial["timed_out"] and initial["state"] == "content":
             try:
                 stages[-1]["input_changed_frame"] = interact(self, case, stages[-1])
             except TimeoutError:
@@ -104,6 +78,7 @@ def run(iso, accel, names, ram=128):
     report = dict(
         image_sha256=image_digest(iso),
         ram_mib=ram,
+        browsing="automatic",
         accel=accel,
         started=datetime.now(timezone.utc).isoformat(),
         pages=[],

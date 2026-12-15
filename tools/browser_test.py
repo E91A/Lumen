@@ -35,19 +35,15 @@ def check(live=False, transport="serial"):
             time.sleep(0.65)
             g.capture("browser-start")
             g.key("ctrl", "l")
-            g.type_text("www.iana.org\n")
+            g.type_text("www.iana.org")
             time.sleep(0.5)
             if requests or gateway.enabled:
-                raise AssertionError("Reader made an offline network request")
+                raise AssertionError("The gateway was enabled before address submission")
             g.key("esc")
 
             mark = len(g.log())
             g.move(1044 - 1153, 151 - 655)
             time.sleep(0.55)
-            g.click()
-            g.wait("READER response=status", after=mark)
-            if not gateway.enabled:
-                raise AssertionError("Enable web did not reach gateway")
             if not live and transport == "serial":
                 g.move(830 - 1044, 238 - 151)
                 time.sleep(0.45)
@@ -70,6 +66,8 @@ def check(live=False, transport="serial"):
             mark = len(g.log())
             g.key("ret")
             g.wait("READER response=page", after=mark, timeout=32)
+            if not gateway.enabled:
+                raise AssertionError("The first navigation did not enable the gateway")
             time.sleep(0.55)
             g.capture("browser-live" if live else "browser-fixture")
             if live:
@@ -110,7 +108,10 @@ def check(live=False, transport="serial"):
                 value in g.log() for value in ("www.iana.org", "lumen+browser", "lumen browser")
             ):
                 raise AssertionError("Privacy or disconnect regression")
-            print(f"PASS  {transport} reader opt-in, navigation, output and disconnect", flush=True)
+            print(
+                f"PASS  {transport} automatic reader access, navigation, output and disconnect",
+                flush=True,
+            )
         except Exception:
             if g.process.poll() is None:
                 g.capture("browser-failure")
