@@ -194,6 +194,7 @@
                 ? document.querySelectorAll('[aria-modal="true"]').filter(rendered).at(-1)
                 : null);
         information.visible = needsSummary(document.body);
+        if (!information.visible) summaryDeadline = 0;
         if (information.visible) {
             scrollable.clear();
             nodes.clear();

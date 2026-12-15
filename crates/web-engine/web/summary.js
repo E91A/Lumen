@@ -158,6 +158,21 @@
         return true;
     }
 
+    let summaryDeadline = 0;
+    let summaryWaited = false;
+
+    function waitingForPage() {
+        if (!page.loaded) return true;
+        if (!page.scripts) return false;
+        if (!finished && loadCount) return true;
+        if (!stats.ready || summaryWaited) return false;
+        if (!summaryDeadline) summaryDeadline = port.now() + 1800;
+        if (port.now() < summaryDeadline) return true;
+        summaryWaited = true;
+        summaryDeadline = 0;
+        return false;
+    }
+
     function summaryScene() {
         const dark = page.dark;
         const ink = dark ? 0xfff0f0f3 : 0xff20242a,
@@ -176,7 +191,7 @@
                 });
         }
 
-        information.loading = !page.loaded || (page.scripts && !finished && loadCount > 0);
+        information.loading = waitingForPage();
         const background = dark ? 0xff18181b : 0xfffcfcfc;
         if (information.loading) {
             information.index = -1;

@@ -297,6 +297,7 @@
 
     function runTimers() {
         const now = port.now();
+        if (summaryDeadline && now >= summaryDeadline) dirty();
         for (const [id, timer] of [...timers]) {
             if (timer.due > now || !timers.has(id)) continue;
             if (timer.repeat) timer.due = now + timer.repeat;
@@ -312,11 +313,11 @@
     }
 
     function armTimers() {
-        if (!timers.size && !paintDeadline) {
+        if (!timers.size && !paintDeadline && !summaryDeadline) {
             port.schedule(0);
             return;
         }
-        let next = paintDeadline || Infinity;
+        let next = Math.min(paintDeadline || Infinity, summaryDeadline || Infinity);
         for (const timer of timers.values()) next = Math.min(next, timer.due);
         port.schedule(Math.max(1, Math.ceil(next - port.now())));
     }

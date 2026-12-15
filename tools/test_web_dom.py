@@ -1378,6 +1378,25 @@ class DocumentPolicy(unittest.TestCase):
             self.assertEqual(value["title"], "Page summary")
             self.assertEqual(value["requests"], [])
 
+    def test_script_startup_shows_progress_until_render_or_a_bounded_fallback(self):
+        html = """<title>Updates</title><div></div><script>
+        setTimeout(() => document.querySelector("div").textContent="News loaded",45);
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+        stalled = dict(case, html=html.replace("45", "60000"))
+        live, empty, pending = evaluate(
+            [
+                dict(case, steps=[dict(advance=50)]),
+                dict(stalled, steps=[dict(advance=2000)]),
+                dict(stalled, steps=[dict(advance=350), dict(event="RESIZE\t720\t405\t0")]),
+            ]
+        )
+        self.assertIn("Opening", live["before"])
+        self.assertEqual(live["title"], "Updates")
+        self.assertEqual(live["text"], "News loaded")
+        self.assertEqual(empty["title"], "Page summary")
+        self.assertEqual(pending["title"], "Loading page")
+
     def test_labelled_password_stays_empty_and_control_reset_is_inline(self):
         html = """<style>a{border:0;padding:0;display:inline}</style>
         <p>Click <a href="/news">here</a> for articles.</p>
