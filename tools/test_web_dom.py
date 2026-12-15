@@ -793,6 +793,29 @@ class DocumentPolicy(unittest.TestCase):
         </script>
         """)
 
+    def test_inactive_media_do_not_crowd_out_visible_rules(self):
+        other = "".join(f".focus{{margin:{i}px}}" for i in range(810))
+        html = f"""<style>@media print{{{other}}}.late{{display:none}}</style>
+            <p class=focus>Current</p><p class=late>Hidden</p>"""
+        case = dict(mode="READ", mask=2, nonce="", html=html)
+        result = evaluate([case])[0]
+        self.assertIn("Current", result["text"])
+        self.assertNotIn("Hidden", result["text"])
+
+    def test_deferred_media_keep_cascade_order_across_resizes(self):
+        html = """<style>.wide,.last{display:none}
+            @media (min-width:900px){.wide,.first,.last{display:block}.first{display:none}}
+            .last{display:none}
+            @media (min-width:1000px){.last{display:block}}
+            </style><div class=first>Small</div><div class=wide>Wide</div><div class=last>Last</div>"""
+        case = dict(mode="READ", mask=2, nonce="", html=html)
+        steps = [dict(event=f"RESIZE\t{width}\t430\t0") for width in (960, 1070, 890, 1100)]
+        results = evaluate([{**case, "steps": steps[:n]} for n in range(5)])
+        self.assertEqual(
+            [" ".join(item["text"].split()) for item in results],
+            ["Small", "Wide", "Wide Last", "Small", "Wide Last"],
+        )
+
     def test_static_selectors_preserve_interactions_and_late_rules(self):
         unused = "".join(f".box[data-index='{i}'] .detail{{height:10px}}" for i in range(900))
         html = f"""<style>{unused}.detail{{display:none}}details[open] .detail{{display:block}}

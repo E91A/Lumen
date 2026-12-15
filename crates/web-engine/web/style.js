@@ -213,9 +213,9 @@
         dirty();
     }
 
-    function indexStyle(rule, declarations, media) {
+    function indexStyle(rule, declarations, media, group) {
         if (!canMatch(rule)) return;
-        const entry = { rule, declarations, media, order: styles.length };
+        const entry = { rule, declarations, media, order: group ? group.order++ : styleOrder++ };
         styles.push(entry);
         let list = styleIndex.get(rule.index);
         if (!list) styleIndex.set(rule.index, (list = []));
@@ -279,7 +279,7 @@
 
         add('*');
         styleKeys(el, add);
-        if (lists > 1) result.sort((a, b) => a.order - b.order);
+        if (lists > 1 || lateRules) result.sort((a, b) => a.order - b.order);
         return result;
     }
 
@@ -326,8 +326,11 @@
         return staticNames;
     }
 
-    function addStyle(text, outer = [], depth = 0, base = null, parts = new Map()) {
-        if (depth > 8 || styles.length >= LIMIT.styles) return;
+    function addStyle(text, outer = [], depth = 0, base = null, parts = new Map(), group = null) {
+        if (depth > 8 || styles.length >= LIMIT.styles) {
+            if (text) page.incomplete = true;
+            return;
+        }
         let s = text
             .replace(/\/\*[\s\S]*?\*\//g, '')
             .replace(/@(charset|import|namespace)\b[^;]*;/gi, '');
@@ -340,9 +343,14 @@
             for (const k of Object.keys(interactions))
                 if (new RegExp(':' + k, 'i').test(s)) interactions[k] = true;
         }
-        for (let i = 0; i < s.length && styles.length < LIMIT.styles; ) {
+        if (!group && postponeMedia(s, outer, depth, base)) return;
+        for (let i = 0; i < s.length; ) {
             const begin = s.indexOf('{', i);
             if (begin < 0) break;
+            if (styles.length >= LIMIT.styles) {
+                page.incomplete = true;
+                break;
+            }
             const selector = s.slice(i, begin).trim();
             let braces = 1,
                 end = begin + 1,
@@ -362,10 +370,11 @@
             const value = s.slice(begin + 1, end - 1);
             i = end;
             if (selector.startsWith('@media')) {
-                addStyle(value, [...outer, selector.slice(6).trim()], depth + 1, base, parts);
+                addStyle(value, [...outer, selector.slice(6).trim()], depth + 1, base, parts, group);
             } else if (selector.startsWith('@supports')) {
-                if (supported(selector.slice(9))) addStyle(value, outer, depth + 1, base, parts);
-            } else if (selector.startsWith('@layer')) addStyle(value, outer, depth + 1, base, parts);
+                if (supported(selector.slice(9))) addStyle(value, outer, depth + 1, base, parts, group);
+            } else if (selector.startsWith('@layer'))
+                addStyle(value, outer, depth + 1, base, parts, group);
             else if (!selector.startsWith('@')) {
                 const declarations = parseDeclarations(value);
                 if (!declarations.length) continue;
@@ -374,13 +383,17 @@
                     indexStyle(
                         { index: selector, weight: selector[0] === '#' ? 10000 : 100 },
                         declarations,
-                        outer
+                        outer,
+                        group
                     );
                     continue;
                 }
                 for (const rule of selectors(selector, 0, parts)) {
-                    if (styles.length >= LIMIT.styles) break;
-                    indexStyle(rule, declarations, outer);
+                    if (styles.length >= LIMIT.styles) {
+                        page.incomplete = true;
+                        break;
+                    }
+                    indexStyle(rule, declarations, outer, group);
                 }
             }
         }

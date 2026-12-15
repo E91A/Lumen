@@ -47,6 +47,7 @@ SCRIPTS = (
     "values",
     "supports",
     "media",
+    "responsive",
     "boxes",
     "style",
     "sheets",

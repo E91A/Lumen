@@ -85,6 +85,7 @@
         page.width = Number(width);
         page.height = Number(height);
         page.dark = dark === '1';
+        updateMedia();
         define('innerWidth', page.width);
         define('innerHeight', page.height);
         define('devicePixelRatio', 1);
