@@ -63,11 +63,16 @@ def check(controller="ide"):
                     raise AssertionError("Two virtual PCs can open one disk")
             except OSError:
                 pass
-        media = ISO if controller == "sata" else INSTALLER
-        with Guest(image=media, system=target, controller=controller, sound="off") as g:
+        media = ISO if controller in ("sata", "virtio") else INSTALLER
+        machine = {"system": target, "controller": controller}
+        if controller == "virtio":
+            machine.update(ram=128, graphics="virtio", native="virtio-net-pci")
+        with Guest(image=media, sound="off", **machine) as g:
             choose(g)
             step(g, "Complete", "setup-done", timeout=250)
             g.wait("verified=true")
+            if controller == "virtio":
+                g.wait("SETUP installed=VirtIO verified=true")
             g.key("down")
             g.key("ret")
             step(g, "Power")
@@ -78,7 +83,7 @@ def check(controller="ide"):
             raise AssertionError("Installed disk failed independent verification")
         print(f"PASS  {controller} installation with verified GPT and boot files", flush=True)
 
-        with Guest(image=None, system=target, controller=controller) as g:
+        with Guest(image=None, **machine) as g:
             step(g, "Create", "create-profile", timeout=140)
             g.wait("UEFI mode=Installed verified=true")
             g.type_text(PASSPHRASE + "\n")
@@ -89,6 +94,9 @@ def check(controller="ide"):
             g.type_text(PASSPHRASE + "\n")
             g.wait("DESKTOP ready", timeout=180)
             g.wait("PROFILE encrypted=true")
+            if controller == "virtio":
+                g.wait("GPU virtio 2D ready")
+                g.wait("READER transport=Virtio Ethernet")
             g.wait("PROFILE writable=true generation=1")
             if PASSPHRASE in g.log():
                 raise AssertionError("Passphrase written to console log")
@@ -132,7 +140,7 @@ def check(controller="ide"):
         print(f"PASS  {controller} guest-owned encryption, lock and clean shutdown", flush=True)
 
         before = image_digest(target)
-        with Guest(image=None, system=target, controller=controller, sound="off") as g:
+        with Guest(image=None, sound="off", **machine) as g:
             step(g, "Unlock", "unlock", timeout=130)
             g.type_text("incorrect password\n")
             g.wait("PROFILE unlock failed", timeout=180)
@@ -152,7 +160,7 @@ def check(controller="ide"):
             flush=True,
         )
 
-def refusal():
+def refusal(controller="ide"):
     with tempfile.TemporaryDirectory(dir=OUT) as directory:
         disk = Path(directory) / "occupied.img"
         create_disk(disk)
@@ -160,13 +168,14 @@ def refusal():
             f.seek(SIZE // 2 + 17)
             f.write(b"x")
         initial = image_digest(disk)
-        with Guest(image=INSTALLER, system=disk, sound="off") as g:
+        media = INSTALLER if controller == "ide" else ISO
+        with Guest(image=media, system=disk, controller=controller, sound="off") as g:
             choose(g)
             g.wait("SETUP refused=Occupied", timeout=200)
             step(g, "Failure", "setup-refused")
         if image_digest(disk) != initial:
             raise AssertionError("Nonempty disk changed")
-        print("PASS  occupied target refused without changing any bytes")
+        print(f"PASS  {controller} occupied target refused without changing any bytes")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(

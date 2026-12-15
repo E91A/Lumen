@@ -105,8 +105,9 @@ def commands(options):
         yield "USB read-only disk and app execution", python("volume_test", "--usb")
         yield "exFAT USB disk and app execution", python("volume_test", "--usb", "--exfat")
         yield "Encrypted program library and reboot", python("library_test")
-        for driver in ("sata", "nvme"):
+        for driver in ("sata", "nvme", "virtio"):
             yield f"Install and reboot {driver}", python("install_test", "--controller", driver)
+        yield "VirtIO disk refusal checks", python("virtio_test")
         for card in ("std", "virtio", "vmware", "cirrus", "qxl"):
             yield f"Display {card}", python("display_test", "--adapter", card)
         yield "Audio and VGA modes", python("hardware_test")

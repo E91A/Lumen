@@ -19,7 +19,7 @@ from paths import IMAGE, OUT, ROOT, TOOLS
 
 QEMU = TOOLS / "qemu"
 SHARE = QEMU / "share"
-CONTROLLERS = ("ide", "sata", "nvme")
+CONTROLLERS = ("ide", "sata", "nvme", "virtio")
 AUDIO_CARDS = {
     "hda": ["-device", "ich9-intel-hda", "-device", "hda-output,audiodev=output"],
     "ich6": ["-device", "intel-hda", "-device", "hda-output,audiodev=output"],
@@ -176,6 +176,7 @@ def command(
             "ide": f"ide-hd,bus=ide.0,unit={index}",
             "sata": f"ide-hd,bus=ide.{index},unit=0",
             "nvme": "nvme",
+            "virtio": "virtio-blk-pci,disable-legacy=on",
         }[controller]
         args += [
             "-drive",
