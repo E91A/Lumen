@@ -78,14 +78,7 @@
 
     const backdrops = new WeakMap();
 
-    function backgroundImage(element, style, box) {
-        const value = style.raw['background-image'];
-        if (!page.images || !value || !/url\(/i.test(value)) return;
-        const layers = splitOutside(value, /,/);
-        const index = layers.findIndex(v => /^url\(/i.test(v));
-        if (index < 0 || index >= 8) return;
-        const url = backgroundSource(layers[index], style.imageBase);
-        if (!url) return;
+    function backdrop(element, url) {
         let item = backdrops.get(element);
         if (item?.url !== url) {
             const state = { url, picture: null };
@@ -101,7 +94,18 @@
             else if (result) state.picture = result;
             item = state;
         }
-        const p = item.picture;
+        return item.picture;
+    }
+
+    function backgroundImage(element, style, box) {
+        const value = style.raw['background-image'];
+        if (!page.images || !value || !/url\(/i.test(value)) return;
+        const layers = splitOutside(value, /,/);
+        const index = layers.findIndex(v => /^url\(/i.test(v));
+        if (index < 0 || index >= 8) return;
+        const url = backgroundSource(layers[index], style.imageBase);
+        if (!url) return;
+        const p = backdrop(element, url);
         if (!p) return;
         box.backdrop = p.id;
         box.texture = placementForBackground(style, index);
@@ -112,7 +116,7 @@
         const image = style.raw['mask-image'];
         if (
             !style.background ||
-            !page.dataImages ||
+            !page.images ||
             style.raw['mask-mode'] === 'luminance' ||
             !image ||
             style.raw['background-image']?.includes('url(')
@@ -120,10 +124,10 @@
             return false;
         if (element.childNodes.some(n => n.nodeType === 1 || (n.nodeType === 3 && n.data.trim())))
             return false;
-        const url = backgroundSource(image);
-        if (!/^data:image\//i.test(url)) return false;
-        const picture = imageSource(url);
-        if (!picture?.id) return false;
+        const url = backgroundSource(image, style.maskBase);
+        if (!url) return false;
+        const picture = backdrop(element, url);
+        if (!picture) return true;
         box.backdrop = picture.id;
         box.texture = placementForBackground(style, 0, 'mask-');
         box.texture.natural = [picture.width, picture.height];

@@ -358,7 +358,7 @@
                 matched.map(entry => entry.order).join(' ');
             if (table.has(key)) return table.get(key);
         }
-        let imageBase;
+        let imageBase, maskBase;
         const raw = Object.create(null),
             scores = Object.create(null);
         const vars = Object.create(parent?.vars || null);
@@ -394,6 +394,7 @@
                 for (const [name, val] of expand(key, resolveVars(v, vars), raw.direction === 'rtl')) {
                     if (val == null || (scores[name] ?? -3) > score) continue;
                     if (name === 'background-image') imageBase = declarations.base;
+                    if (name === 'mask-image') maskBase = declarations.base;
                     raw[name] = val === 'inherit' ? base[name] : val;
                     scores[name] = score;
                 }
@@ -433,7 +434,7 @@
             ? ink
             : color(raw['background-color']);
         const fontIndex = fontId(raw, font);
-        const result = { raw, vars, font, line, ink, background, fontIndex, imageBase };
+        const result = { raw, vars, font, line, ink, background, fontIndex, imageBase, maskBase };
         if (table) table.set(key, result);
         return result;
     }

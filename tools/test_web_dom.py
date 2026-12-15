@@ -489,6 +489,26 @@ class DocumentPolicy(unittest.TestCase):
         self.assertIn('stroke="var(--unsafe)"', vector)
         self.assertNotIn("url(#x)", vector)
 
+    def test_same_origin_masks_share_resources_and_ignore_blocked_images(self):
+        html = (
+            "<p>Images</p>"
+            + "".join(f'<img src="https://elsewhere.org/{i}">' for i in range(16))
+            + """
+        <div style="background:#318fed;mask-image:url(/icons?name=menu)"></div>
+        <div style="background:#6e8df1;mask-image:url(https://example.org/icons?name=menu)"></div>
+        """
+        )
+        yes, no = evaluate(
+            [
+                dict(mode="READ", mask=m, nonce="", html=html, image=True, stub="PHN2Zy8+")
+                for m in (10, 2)
+            ]
+        )
+        self.assertEqual(yes["requests"], ["IMAGE https://example.org/icons?name=menu"])
+        self.assertEqual([mask[0] for mask in yes["masks"]], [0xFF318FED, 0xFF6E8DF1])
+        self.assertEqual(no["masks"], [])
+        self.assertEqual(no["requests"], [])
+
     def test_alpha_masks_need_data_image_permission_and_a_solid_fill(self):
         html = """
         <p>Icons</p>

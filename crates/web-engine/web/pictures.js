@@ -4,11 +4,36 @@
 
     const smallVectors = new Map();
 
+    function pictureURL(src) {
+        if (!page.images || !src || src.length > 163900) return '';
+        if (/^data:/i.test(src))
+            return page.dataImages && /^data:image\/(?:jpeg|png|svg\+xml)[;,]/i.test(src) ? src : '';
+        if (page.local || !permitNetwork('IMAGE') || src.length > 480 || src.startsWith('#')) return '';
+        const url = URL.parse(src, page.location.href);
+        if (
+            !url ||
+            url.protocol !== 'https:' ||
+            url.origin !== page.location.origin ||
+            url.href.length > 480
+        )
+            return '';
+        return url.href.split('#')[0];
+    }
+
     function imageCount() {
         if (page.pictureCount) return page.pictureCount;
         let count = 0;
+        const seen = new Set();
         walk(document, node => {
-            if (node.localName === 'img' || node.localName === 'svg') ++count;
+            if (node.localName === 'img') {
+                const url = pictureURL(node.getAttribute('src')?.trim());
+                if (!url || seen.has(url)) return;
+                seen.add(url);
+            } else if (node.localName !== 'svg') return;
+            const width = Number(node.getAttribute('width'));
+            const height = Number(node.getAttribute('height'));
+            if (width > 0 && width <= 48 && height > 0 && height <= 48) return;
+            ++count;
             if (count === 12) return false;
         });
         page.pictureCount = Math.max(count, page.scripts && !page.local ? 4 : 1);
@@ -22,7 +47,8 @@
     }
 
     function imageSource(src) {
-        if (!page.images || !src || src.length > 163900) return null;
+        src = pictureURL(src);
+        if (!src) return null;
         if (pictureCache.has(src)) return pictureCache.get(src);
         if (pictureCache.size >= 12) return null;
         const match = /^data:image\/(?:jpeg|png|svg\+xml);base64,/i.exec(src);
@@ -32,12 +58,12 @@
         } else if (page.dataImages && /^data:image\/svg\+xml(?:;charset=utf-8)?,/i.test(src)) {
             const raw = attempt(() => decodeURIComponent(src.slice(src.indexOf(',') + 1)));
             if (raw) value = decodeImage(raw, true);
-        } else if (!page.local && src.length <= 480 && !src.toLowerCase().startsWith('data:')) {
+        } else if (src.startsWith('https:')) {
             value = resource('IMAGE', src)
                 .then(decodeImage)
                 .catch(() => null);
         }
-        pictureCache.set(src, value);
+        if (value) pictureCache.set(src, value);
         return value;
     }
 

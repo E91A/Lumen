@@ -63,7 +63,8 @@
     ) {
         if (!page.parsed) return;
         ++page.version;
-        if (type === 'childList') page.pictureCount = 0;
+        if (type === 'childList' || name === 'src' || name === 'width' || name === 'height')
+            page.pictureCount = 0;
         if (page.scripts && target.isConnected) invalidateStyle();
         else dirty();
         for (const observer of observers) {
