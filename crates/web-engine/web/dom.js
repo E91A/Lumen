@@ -1,7 +1,7 @@
     function walk(node, visit) {
         const stack = [...node.childNodes].reverse();
         let count = 0;
-        while (stack.length && count++ < LIMIT.nodes + passiveLeaves) {
+        while (stack.length && count++ < LIMIT.nodes + textLeaves) {
             const n = stack.pop();
             if (visit(n) === false) return n;
             for (let i = n.childNodes.length - 1; i >= 0; --i) stack.push(n.childNodes[i]);
@@ -56,14 +56,14 @@
     class Node extends EventTarget {
         constructor(kind, name) {
             super();
-            const leaf = kind === 3 && !page.scripts;
-            if (leaf && passiveLeaves < LIMIT.passiveLeaves) ++passiveLeaves;
-            if (++lastId > LIMIT.nodes + passiveLeaves) throw new RangeError('Document node limit');
+            const leaf = kind === 3 && (!page.scripts || (!page.local && !page.parsed));
+            if (leaf && textLeaves < LIMIT.textLeaves) ++textLeaves;
+            if (++lastId > LIMIT.nodes + textLeaves) throw new RangeError('Document node limit');
             this._id = lastId;
             this.nodeType = kind;
             this.nodeName = name;
             this.parentNode = null;
-            this.childNodes = leaf ? noChildren : [];
+            this.childNodes = leaf && !page.scripts ? noChildren : [];
         }
 
         get ownerDocument() {
@@ -160,7 +160,7 @@
             if (!(other instanceof Node)) throw new TypeError('Expected node');
             if (other === this) return true;
             const pending = [this, other];
-            let budget = LIMIT.nodes + passiveLeaves;
+            let budget = LIMIT.nodes + textLeaves;
             while (pending.length) {
                 const b = pending.pop(),
                     a = pending.pop();

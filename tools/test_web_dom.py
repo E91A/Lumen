@@ -1928,6 +1928,21 @@ document.querySelector('main').appendChild(icon);
         self.assertIn("Article", crowded["text"])
         self.assertTrue(crowded["partial"])
 
+    def test_text_heavy_scripted_documents_keep_late_content_and_a_bounded_dom(self):
+        html = "<nav hidden>" + "<i>Item</i>" * 2350 + "</nav>"
+        html += """<main>Title</main>
+        <script>
+        const main=document.querySelector('main');
+        main.textContent='Article';
+        document.title=main.firstChild.childNodes!==document.querySelector('i').firstChild.childNodes?'Ready':'Aliased';
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+        short, long = evaluate([case, dict(case, html=html + "<i hidden>Item</i>" * 1500)])
+        self.assertIn("Article", short["text"])
+        self.assertEqual(short["title"], "Ready")
+        self.assertFalse(short["partial"])
+        self.assertTrue(long["partial"])
+
     def test_fragment_navigation_is_in_page_and_opens_disclosures(self):
         html = """
         <a href="#caf%C3%A9">Section</a>

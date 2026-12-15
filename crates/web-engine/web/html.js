@@ -186,7 +186,7 @@
         }
 
         const maxNodes = fragment ? LIMIT.nodes - 8 : LIMIT.markup;
-        while (i < source.length && lastId < maxNodes + passiveLeaves) {
+        while (i < source.length && lastId < maxNodes + textLeaves) {
             if (source[i] !== '<') {
                 const j = source.indexOf('<', i);
                 text(source.slice(i, j < 0 ? undefined : j));
@@ -249,7 +249,7 @@
                 stack.pop();
                 here = stack.at(-1);
             }
-            here = tableParent(stack, tag, append, maxNodes + passiveLeaves);
+            here = tableParent(stack, tag, append, maxNodes + textLeaves);
             const e = makeElement(tag);
             if (tag === 'script' && (fragment || stack.some(n => n.localName === 'template')))
                 handledScripts.add(e);
@@ -287,7 +287,7 @@
             }
         }
 
-        if (lastId >= maxNodes + passiveLeaves && i < source.length) page.incomplete = true;
+        if (lastId >= maxNodes + textLeaves && i < source.length) page.incomplete = true;
         for (const el of tags)
             if (el.localName === 'template') {
                 el.content.childNodes = el.childNodes;
