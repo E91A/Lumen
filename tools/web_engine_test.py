@@ -44,7 +44,7 @@ input { width: 250px; height: 42px; margin: 12px; }
 <script type="module">
 import { seven } from 'math';
 import { eight } from 'data:application/javascript,export%20const%20eight%20%3D%208%3B';
-// import text from './not-an-import.js'
+const literal = "import text from './not-an-import.js'";
 const decoy = "import('file:///not-an-import')";
 const privateNumber = await Promise.resolve(seven * eight);
 export const answer = privateNumber;
@@ -233,6 +233,62 @@ STYLESHEET = (
     b"@media (width > 1000px){main > .field{background:red}}"
     b"</style><main><div class='field'></div></main>"
 )
+OBSERVE = b"""<!doctype html><meta charset="utf-8"><title>Measured elements</title>
+<style>
+body { margin:0 }
+#indicator { padding:8px; height:88px; background:#a92124; color:white; box-sizing:border-box }
+#panel { overflow-y:auto; width:300px; height:120px }
+#nested { height:60px; background:#d99142 }
+#target { height:84px; background:#918aff }
+</style>
+<div id="indicator">Waiting for the viewport</div>
+<div id="panel"><div style="height:320px">Scrollable panel</div><div id="nested">End of panel</div></div>
+<div style="height:390px">Space before target</div>
+<div id="target">Visible after Page Down</div><div style="height:590px">After target</div>
+<script>
+const status=document.getElementById('indicator');
+const panel=document.getElementById('panel');
+const target=document.getElementById('target');
+const nested=document.getElementById('nested');
+let measured=false,seen=false,hidden=false,inside=false;
+function paint(){
+    if(!measured||!inside||!hidden)return;
+    if(seen&&scrollY===0){
+        status.textContent='Scroll and observation passed';
+        status.style.backgroundColor='#208760';
+    }else if(!seen){
+        status.textContent='Ready for Page Down';
+        status.style.backgroundColor='#2464be';
+    }
+}
+const sizes=new ResizeObserver(([e])=>{
+    measured=e.contentRect.height===72&&e.borderBoxSize[0].blockSize===88;
+    sizes.disconnect();
+    paint();
+});
+sizes.observe(status);
+const within=new IntersectionObserver(([e])=>{
+    if(!e.isIntersecting){
+        panel.scrollTop=500;
+    }else if(panel.scrollTop>0&&e.intersectionRatio>=0.95){
+        inside=true;
+        within.disconnect();
+        paint();
+    }
+},{root:panel,threshold:0.95});
+within.observe(nested);
+const visible=new IntersectionObserver(([e])=>{
+    if(!e.isIntersecting){hidden=true;paint();}
+    if(e.intersectionRatio>=0.95&&scrollY>0&&pageYOffset===scrollY&&e.boundingClientRect.top===target.offsetTop-scrollY){
+        seen=true;
+        visible.disconnect();
+        window.scrollTo({top:0});
+    }
+},{threshold:0.95});
+visible.observe(target);
+window.addEventListener('scroll',paint);
+</script>"""
+
 LOOP = b"""<!doctype html><title>Time limit</title><p>Script disabled.</p>
 <script>let i=0; for (;;) { i = (i + 1) & 255; }</script>"""
 
@@ -316,8 +372,8 @@ def home(g, pointer):
         flush=True,
     )
 
-def local(g, p):
-    open_tools(g, 4)
+def local(g, p, total):
+    open_tools(g, total)
     g.key("spc")
     g.wait("FILES text ready")
     if "WEB start" in g.log():
@@ -422,6 +478,22 @@ def local(g, p):
     g.key("down")
     g.key("ret")
     g.wait("WEB frame=1", after=mark, timeout=35)
+    pixel(g, "web-observe-off", (361, 233), (169, 33, 36))
+    p.click(895, 649)
+    pixel(g, "web-observe-panel", (361, 233), (36, 100, 190))
+    g.key("pgdn")
+    pixel(g, "web-observe-return", (361, 233), (32, 135, 96))
+    print(
+        "PASS  measured content and border boxes, nested intersections, Page Down and script scroll",
+        flush=True,
+    )
+    mark = len(g.log())
+    g.key("alt", "f4")
+    g.wait("focus=Some(Files)", after=mark)
+    time.sleep(0.4)
+    g.key("down")
+    g.key("ret")
+    g.wait("WEB frame=1", after=mark, timeout=35)
     time.sleep(0.6)
     mark = len(g.log())
     p.click(895, 649)
@@ -445,19 +517,18 @@ def run():
         home(guest, Pointer(guest))
     with tempfile.TemporaryDirectory(dir=OUT) as directory:
         disk = Path(directory) / "web-test.img"
-        prepare(
-            disk,
-            files=[
-                (b"DEMO    HTM", "Browser test.html", PAGE),
-                (b"LAYOUT  HTM", "Layout test.html", STYLESHEET),
-                (b"MUTATE  HTM", "Live styles.html", MUTATION),
-                (b"LOOP    HTM", None, LOOP),
-            ],
-        )
+        files = [
+            (b"DEMO    HTM", "Browser test.html", PAGE),
+            (b"LAYOUT  HTM", "Layout test.html", STYLESHEET),
+            (b"MUTATE  HTM", "Live styles.html", MUTATION),
+            (b"OBSERVE HTM", "Measured elements.html", OBSERVE),
+            (b"LOOP    HTM", None, LOOP),
+        ]
+        prepare(disk, files=files)
         before = image_digest(disk)
         with Guest(image=ISO, sound="off", system=disk) as guest:
             try:
-                local(guest, Pointer(guest))
+                local(guest, Pointer(guest), len(files))
             except Exception:
                 if guest.process.poll() is None:
                     guest.capture("web-local-failure")
