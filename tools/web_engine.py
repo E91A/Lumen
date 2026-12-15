@@ -40,6 +40,7 @@ SCRIPTS = (
     "sheets",
     "requests",
     "history",
+    "storage",
     "modules",
     "vector",
     "pictures",

@@ -143,8 +143,10 @@
         page.baseURL = page.location.href.split('#')[0];
         page.local = mode === 'LOCAL' || page.location.protocol === 'lumen:';
         permissions(mode, fields);
-        if (page.scripts) installHistory();
-        else define('location', page.location);
+        if (page.scripts) {
+            installHistory();
+            installStorage();
+        } else define('location', page.location);
         document = new Document();
         define('document', document);
         define(

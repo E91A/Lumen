@@ -141,6 +141,48 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
         self.assertEqual(result["title"], "Passed", result)
 
+    def test_page_scoped_storage_is_separate_and_bounded(self):
+        self.check_script("""
+        <title>Waiting</title><p>Storage</p><script>
+        const local=window.localStorage, session=window.sessionStorage;
+        if(local.length!==0 || session.length!==0 || !(local instanceof Storage))throw Error();
+        local.a=4;
+        local.setItem('b',null);
+        local.setItem('__proto__','safe');
+        local.setItem('length','seven');
+        session.a='other';
+        if(local.a!=='4'||local.b!=='null'||local.length!==4||session.a!=='other'||
+           Object.keys(local).join(',')!=='a,b'||local.key(1)!=='b'||local.key(4)!==null||
+           local.getItem('__proto__')!=='safe'||local.getItem('length')!=='seven')throw Error();
+        delete local.a;
+        local.removeItem('b');
+        local.clear();
+        local.setItem('k','x'.repeat(8191));
+        let errors=0;
+        try{local.setItem('k','x'.repeat(8192));}catch(e){if(e.name==='QuotaExceededError')errors++;}
+        if(local.k.length!==8191 || session.a!=='other')throw Error();
+        local.setItem('k',42);
+        for(let i=0;i<127;i++)local[i]=i;
+        try{local.x='extra';}catch(e){if(e.code===22)errors++;}
+        if(errors===2&&local.k==='42'&&local.length===128&&local.getItem('x')===null)
+           document.title='Passed';
+        </script>
+        """)
+
+    def test_reloading_a_page_does_not_restore_storage(self):
+        page = dict(
+            mode="ACTIVE",
+            mask=66,
+            nonce="",
+            html="""
+        <p>Local</p><script>
+        document.title=localStorage.getItem('visit')||'Empty';
+        localStorage.setItem('visit','Saved');
+        </script>
+        """,
+        )
+        self.assertEqual([p["title"] for p in evaluate([page, page])], ["Empty", "Empty"])
+
     def test_history_state_and_origin(self):
         self.check_script("""
         <title>Waiting</title><p>History</p><script>

@@ -62,6 +62,11 @@ const info = document.getElementById('info');
 const input = document.getElementById('value');
 document.addEventListener('DOMContentLoaded', async function () {
     const n = await Promise.resolve(data.get('numbers').map(n => n ** 2).reduce((a,b) => a+b));
+    sessionStorage.setItem('sample', n);
+    localStorage.sample='local';
+    if (sessionStorage.sample!=='80'||localStorage.getItem('sample')!=='local') return;
+    history.replaceState({answer:n},'');
+    if (history.state.answer!==80) return;
     if (!window.moduleReady || window.nomoduleRan || window.badModuleRan ||
         typeof privateNumber !== 'undefined' || window.templateRan) return;
     if (!matchMedia('screen and (40em < width <= 64rem)').matches ||
