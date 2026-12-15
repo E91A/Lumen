@@ -10,7 +10,8 @@
         passiveLeaves: 1536,
         depth: 44,
         get styles() {
-            return page.scripts && !page.local ? 2048 : 768;
+            if (page.local) return 768;
+            return page.scripts ? 2048 : 1536;
         },
         timers: 64,
         inline: 256 * 1024,

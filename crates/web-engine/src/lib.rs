@@ -181,7 +181,7 @@ unsafe extern "C" fn web_packed_css(
     };
     let Some((result, truncated)) = core::str::from_utf8(keys)
         .ok()
-        .and_then(|keys| packed::sheet(body, keys))
+        .and_then(|keys| packed::sheet(body, keys, cap))
         .filter(|(s, _)| s.len() <= cap)
     else {
         return usize::MAX;

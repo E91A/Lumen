@@ -17,7 +17,7 @@
     }
 
     function unpackStyles(source, keys) {
-        const value = port.unpackStyles(source, keys);
+        const value = port.unpackStyles(source, keys, !page.scripts);
         if (typeof value === 'object' && value !== null) {
             page.incomplete = true;
             return value.text;

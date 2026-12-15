@@ -1632,6 +1632,20 @@ class DocumentPolicy(unittest.TestCase):
             self.assertIn([33, 7], page["boxes"])
             self.assertIn([43, 7], page["boxes"])
 
+    def test_passive_stylesheet_reaches_late_visibility_rules_within_budget(self):
+        base = "p{color:red}" * 900
+        tail = "p{width:63px}.menu{display:none}"
+        document = lambda css: dict(
+            html="<style>" + css + tail + "</style><p>Text</p><div class=menu>Hide me</div>",
+            mode="READ",
+            mask=3,
+            nonce="",
+        )
+        loaded, capped = evaluate([document(base), document(base * 2)])
+        self.assertIn([63, None], loaded["boxes"])
+        self.assertNotIn("Hide me", loaded["before"])
+        self.assertIn("Hide me", capped["before"])
+
     def test_slow_stylesheets_show_progress_and_batch_the_rest(self):
         html = (
             "".join(f"<link rel=stylesheet href=/s{i}.css>" for i in range(5))

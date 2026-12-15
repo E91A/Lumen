@@ -152,7 +152,7 @@ static JSValue page_integrity(JSContext *ctx, JSValueConst self, int argc, JSVal
 
 static JSValue page_unpack_css(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     (void)self;
-    if (argc != 2 || !JS_IsArrayBuffer(argv[0]) || !JS_IsString(argv[1]))
+    if (argc != 3 || !JS_IsArrayBuffer(argv[0]) || !JS_IsString(argv[1]) || !JS_IsBool(argv[2]))
         return JS_UNDEFINED;
     size_t length = 0, names_length;
     const char *names = JS_ToCStringLen(ctx, &names_length, argv[1]);
@@ -163,7 +163,7 @@ static JSValue page_unpack_css(JSContext *ctx, JSValueConst self, int argc, JSVa
         JS_FreeCString(ctx, names);
         return JS_EXCEPTION;
     }
-    const size_t capacity = 160 * 1024;
+    const size_t capacity = (JS_ToBool(ctx, argv[2]) ? 320 : 160) * 1024;
     char *out = malloc(capacity);
     JSValue result = JS_UNDEFINED;
     if (out) {
@@ -394,7 +394,7 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     bind(ctx, port, "image", page_image, 3);
     bind(ctx, port, "filterStyles", page_filter_css, 2);
     bind(ctx, port, "integrity", page_integrity, 2);
-    bind(ctx, port, "unpackStyles", page_unpack_css, 2);
+    bind(ctx, port, "unpackStyles", page_unpack_css, 3);
     bind(ctx, port, "execute", page_execute, 1);
     bind(ctx, port, "dependencies", page_dependencies, 1);
     bind(ctx, port, "module", page_module, 4);

@@ -57,12 +57,12 @@ pub fn stylesheet_bytes(bytes: &[u8], mut visit: impl FnMut(&[u8])) -> Option<()
     })
 }
 
-pub fn sheet(bytes: &[u8], keys: &str) -> Option<(String, bool)> {
+pub fn sheet(bytes: &[u8], keys: &str, limit: usize) -> Option<(String, bool)> {
     if bytes.len() > 384 * 1024 {
         return None;
     }
     let input = member::member(bytes, LIMIT).ok()?;
-    let mut rules = Rules::new(keys)?;
+    let mut rules = Rules::with_limit(keys, limit)?;
     stream(input, |_, chunk| rules.push(chunk))?;
     let limited = rules.limited();
     Some((rules.finish()?, limited))
@@ -128,7 +128,7 @@ mod tests {
     use miniz_oxide::deflate::compress_to_vec;
 
     fn filter(bytes: &[u8], keys: &str) -> Option<String> {
-        let (text, limited) = sheet(bytes, keys)?;
+        let (text, limited) = sheet(bytes, keys, 160 * 1024)?;
         assert!(!limited);
         Some(text)
     }
@@ -136,12 +136,17 @@ mod tests {
     #[test]
     fn truncated_styles_still_require_a_complete_verified_gzip_member() {
         let mut large = gzip(("p{x:y}".repeat(30000) + "p{font-size:24px}").as_bytes());
-        let (text, limited) = sheet(&large, "p").unwrap();
+        let (text, limited) = sheet(&large, "p", 160 * 1024).unwrap();
         assert!(limited);
         assert!(text.ends_with("p{x:y}"));
+        let (more, limited) = sheet(&large, "p", 320 * 1024).unwrap();
+        assert!(!limited);
+        assert!(more.ends_with("p{font-size:24px}"));
+        assert!(sheet(&large, "p", 320 * 1024 + 1).is_none());
+        assert!(sheet(&large, "p", 0).is_none());
         let end = large.len();
         large[end - 6] ^= 1;
-        assert!(sheet(&large, "p").is_none());
+        assert!(sheet(&large, "p", 160 * 1024).is_none());
     }
 
     fn gzip(bytes: &[u8]) -> Vec<u8> {

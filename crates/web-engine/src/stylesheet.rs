@@ -15,6 +15,7 @@ pub struct Rules<'a> {
     skipping: bool,
     limited: bool,
     result: Vec<u8>,
+    limit: usize,
     groups: [(usize, usize); MAX_GROUPS],
     depth: usize,
     nesting: usize,
@@ -28,7 +29,14 @@ pub struct Rules<'a> {
 
 impl<'a> Rules<'a> {
     pub fn new(keys: &'a str) -> Option<Self> {
-        if keys.len() > 48 * 1024 || keys.lines().count() > 4096 {
+        Self::with_limit(keys, MAX_RESULT)
+    }
+
+    pub fn with_limit(keys: &'a str, limit: usize) -> Option<Self> {
+        if !(MAX_RESULT..=2 * MAX_RESULT).contains(&limit)
+            || keys.len() > 48 * 1024
+            || keys.lines().count() > 4096
+        {
             return None;
         }
         Some(Self {
@@ -39,6 +47,7 @@ impl<'a> Rules<'a> {
             skipping: false,
             limited: false,
             result: Vec::new(),
+            limit,
             groups: [(0, 0); MAX_GROUPS],
             depth: 0,
             nesting: 0,
@@ -52,7 +61,7 @@ impl<'a> Rules<'a> {
     }
 
     fn emit(&mut self, byte: u8) -> Option<()> {
-        if self.result.len() >= MAX_RESULT - self.depth {
+        if self.result.len() >= self.limit - self.depth {
             return None;
         }
         if self.result.len() == self.result.capacity() {
@@ -93,7 +102,7 @@ impl<'a> Rules<'a> {
             }
             self.head.push(byte);
         } else if self.copying {
-            if self.result.len() >= MAX_RESULT - self.depth {
+            if self.result.len() >= self.limit - self.depth {
                 self.discard()
             } else {
                 self.emit(byte)?
@@ -127,7 +136,7 @@ impl<'a> Rules<'a> {
         }
         let comma = self.result.len() != self.start;
         let need = text.len() + usize::from(comma);
-        if need + 2 > MAX_RESULT - self.result.len() - self.depth {
+        if need + 2 > self.limit - self.result.len() - self.depth {
             self.discard();
             return Some(false);
         }
