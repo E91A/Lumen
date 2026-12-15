@@ -528,5 +528,7 @@
         const json = stringify(scene);
         port.stage(23);
         if (!port.draw(json)) throw new RangeError('The document exceeds its layout budget');
+        page.layoutReady = true;
+        measurePending = true;
         port.stage(0);
     }

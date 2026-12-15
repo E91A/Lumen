@@ -379,6 +379,105 @@ class DocumentPolicy(unittest.TestCase):
         </script>
         """)
 
+    def test_intersections_follow_scroll_and_only_report_crossings(self):
+        html = """
+        <title>Waiting</title><article>Intersections</article>
+        <script>
+        const box=document.querySelector('article');
+        const entries=[];
+        const watcher=new IntersectionObserver((records,self)=>{
+            const x=records[0];
+            if(self!==watcher||records.length!==1||x.target!==box||!(x instanceof IntersectionObserverEntry))return;
+            entries.push([x.isIntersecting,x.intersectionRatio,x.boundingClientRect.top]);
+            if(entries.length===3&&JSON.stringify(entries)==='[[false,0,480],[true,0.2,430],[true,0.6,390]]'){
+                watcher.unobserve(box);
+                document.title='Passed';
+            }else if(entries.length>3)document.title='Unexpected';
+        },{threshold:[1,.5,0]});
+        watcher.observe(box);
+        watcher.observe(box);
+        </script>
+        """
+        steps = [dict(advance=10)]
+        for y in (50, 55, 90, 200):
+            steps.extend([dict(event=f"SCROLL\t0\t{y}"), dict(advance=10)])
+        page = dict(
+            html=html, mode="ACTIVE", mask=66, nonce="", rect=[25, 480, 100, 100], steps=steps
+        )
+        r = evaluate([page])[0]
+        self.assertEqual(r["title"], "Passed", r)
+
+    def test_observer_margins_and_invalid_arguments(self):
+        html = """
+        <title>Waiting</title><article>Observer</article>
+        <script>
+        let blocked=0;
+        try{new IntersectionObserver(()=>{},{rootMargin:'2em'})}catch(e){if(e.name==='SyntaxError')blocked++}
+        try{new IntersectionObserver(()=>{},{threshold:[1.1]})}catch(e){if(e instanceof RangeError)blocked++}
+        const watcher=new IntersectionObserver(([e])=>{
+            if(blocked===2&&watcher.rootMargin==='10% 12px 10% 12px'&&e.intersectionRatio===.5&&
+               e.rootBounds.height===610&&e.rootBounds.x===-12&&watcher.takeRecords().length===0)
+               document.title='Passed';
+            watcher.disconnect();
+        },{rootMargin:'10% 12px'});
+        watcher.observe(document.querySelector('article'));
+        </script>
+        """
+        r = evaluate(
+            [
+                dict(
+                    html=html,
+                    mode="ACTIVE",
+                    mask=66,
+                    nonce="",
+                    rect=[25, 480, 100, 100],
+                    timeout=20,
+                )
+            ]
+        )[0]
+        self.assertEqual(r["title"], "Passed", r)
+
+    def test_resize_observations_measure_content_and_border_independently(self):
+        html = """
+        <title>Waiting</title><article>Resize</article>
+        <script>
+        const target=document.querySelector('article');
+        const content=[],border=[];
+        const first=new ResizeObserver(([entry])=>{
+           if(entry.target!==target||!(entry instanceof ResizeObserverEntry))return;
+           if(entry.contentRect.width!==entry.contentBoxSize[0].inlineSize||entry.contentRect.x!==6)return;
+           content.push(entry.contentBoxSize[0].inlineSize);
+        });
+        const second=new ResizeObserver(([entry])=>{
+           border.push(entry.borderBoxSize[0].inlineSize);
+           if(border.join(',')==='120,145'&&content.join(',')==='100,125'){
+               first.disconnect();
+               second.disconnect();
+               document.title='Passed';
+           }
+        });
+        first.observe(target);
+        second.observe(target,{box:'border-box'});
+        </script>
+        """
+        steps = [
+            dict(advance=20),
+            dict(event="RESIZE\t900\t525\t0"),
+            dict(advance=20),
+            dict(event="RESIZE\t1010\t600\t0", rect=[10, 20, 145, 35, 6, 2, 125, 31]),
+            dict(advance=20),
+        ]
+        page = dict(
+            html=html,
+            mode="ACTIVE",
+            mask=66,
+            nonce="",
+            rect=[10, 20, 120, 35, 6, 2, 100, 31],
+            steps=steps,
+        )
+        r = evaluate([page])[0]
+        self.assertEqual(r["title"], "Passed", r)
+
     def test_native_scroll_keeps_fixed_boxes_and_offsets_stable(self):
         html = """
         <title>Waiting</title><article style="position:fixed">Heading</article><p>Body</p>

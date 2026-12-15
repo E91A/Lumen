@@ -280,6 +280,7 @@
         if (input === undefined) {
             if (rejected) throw new RangeError('This document could not be loaded');
             draw();
+            if (page.scripts) collectObservations();
             armTimers();
             return;
         }
@@ -313,6 +314,7 @@
                 break;
             case 'SCROLL':
                 syncScroll(fields);
+                measurePending = true;
                 break;
             case 'CLICK':
                 activate(
