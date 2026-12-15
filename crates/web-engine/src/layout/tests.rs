@@ -499,3 +499,40 @@ fn a_large_gallery_keeps_its_caption_after_the_scaled_pixel_limit() {
         }
     )));
 }
+
+#[test]
+fn preserved_space_runs_wrap_without_losing_words_or_forced_breaks() {
+    let frame = render(
+        br#"{"width":98,"height":120,"nodes":[
+        {"line":20,"preserve":true,"runs":[{"font":5,"text":"First   choice     second choice\nThird line"}]}
+        ]}"#
+    ).unwrap();
+    let page = Frame::parse(&frame).unwrap();
+    let mut rows = alloc::vec::Vec::new();
+    for item in page.items() {
+        if let Item::Text { area, label, .. } = item {
+            rows.push((area.y, label));
+        }
+    }
+    assert_eq!(
+        rows,
+        [
+            (0, "First   choice     "),
+            (20, "second choice"),
+            (40, "Third line")
+        ]
+    );
+}
+
+#[test]
+fn preformatted_text_without_wrap_restricts_breaks_to_newlines() {
+    let frame = render(
+        br#"{"width":80,"height":100,"nodes":[
+        {"line":20,"preserve":true,"nowrap":true,"runs":[{"font":5,"text":"one    two    three\nfour"}]}
+        ]}"#
+    ).unwrap();
+    let page = Frame::parse(&frame).unwrap();
+    assert!(page
+        .items()
+        .any(|item| matches!(item, Item::Text {area, label: "four", ..} if area.y == 20)));
+}

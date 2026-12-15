@@ -11,7 +11,7 @@ struct Word {
     width: i32,
     gap: i32,
     height: i32,
-    newline: bool,
+    hanging: i32,
 }
 
 #[derive(Default)]
@@ -42,28 +42,33 @@ impl Flow {
                 width: 0,
                 gap: 0,
                 height: line,
-                newline: false,
+                hanging: 0,
             };
             for (index, c) in s
                 .text
                 .char_indices()
                 .chain(core::iter::once((s.text.len(), '\0')))
             {
-                if c == '\0' || c == '\n' || c == ' ' && !node.preserve || index - word.begin >= 512
+                if c == '\0'
+                    || c == '\n'
+                    || c == ' ' && !node.preserve
+                    || word.hanging > 0 && c != ' '
+                    || index - word.begin >= 512
                 {
                     if word.width > 0 {
                         word.end = index;
                         word.gap = gap;
                         gap = 0;
                         total += word.width + word.gap;
-                        result.min = result.min.max(word.width);
-                        result.max = result.max.max(total);
+                        result.min = result.min.max(word.width - word.hanging);
+                        result.max = result.max.max(total - word.hanging);
                         result.words.push(word);
                         word.width = 0;
+                        word.hanging = 0;
                     }
                     if c == '\n' {
                         result.words.push(Word {
-                            newline: true,
+                            hanging: 0,
                             width: 0,
                             gap: 0,
                             ..word
@@ -83,7 +88,11 @@ impl Flow {
                 if word.width == 0 {
                     word.begin = index;
                 }
-                word.width += font::advance(s.font, c);
+                let advance = font::advance(s.font, c);
+                word.width += advance;
+                if c == ' ' && node.preserve && !node.nowrap {
+                    word.hanging += advance;
+                }
             }
             if result.words.len() > 8192 {
                 return None;
@@ -108,16 +117,20 @@ impl Flow {
         let limit = width.clamp(0, 65535) * 64;
         for (i, w) in self.words.iter().enumerate() {
             let gap = if advance == 0 { 0 } else { w.gap };
-            if w.newline || !node.nowrap && advance > 0 && advance + gap + w.width > limit {
+            let newline = w.width == 0;
+            if newline || !node.nowrap && advance > 0 && advance + gap + w.width - w.hanging > limit
+            {
                 let h = if height == 0 { w.height } else { height };
-                line(&self.words[start..i], advance, top, h)?;
-                max = max.max(advance);
+                let row = &self.words[start..i];
+                let width = advance - row.last().map_or(0, |item| item.hanging);
+                line(row, width, top, h)?;
+                max = max.max(width);
                 top += h;
-                start = i + usize::from(w.newline);
+                start = i + usize::from(newline);
                 height = 0;
                 advance = 0;
             }
-            if !w.newline {
+            if !newline {
                 if advance != 0 {
                     advance += w.gap;
                 }
@@ -126,8 +139,9 @@ impl Flow {
             }
         }
         if start < self.words.len() {
-            line(&self.words[start..], advance, top, height)?;
-            max = max.max(advance);
+            let width = advance - self.words.last()?.hanging;
+            line(&self.words[start..], width, top, height)?;
+            max = max.max(width);
             top += height;
         }
         Some(((max + 63) / 64, top))
