@@ -265,7 +265,11 @@ impl Network {
         let random = entropy::random::<8>().map(u64::from_le_bytes);
         let accepted = client.resource(page, message, milliseconds(), rtc::utc(), random);
         if accepted && cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
-            crate::log!("NETWORK resource reused={}", client.reused_connection());
+            crate::log!(
+                "NETWORK resource reused={} dns_hits={}",
+                client.reused_connection(),
+                client.cached_lookups()
+            );
         }
         accepted
     }

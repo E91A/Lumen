@@ -60,6 +60,14 @@ impl Stack {
         self.sockets.get_mut::<tcp::Socket>(self.stream)
     }
 
+    pub fn forget_names(&mut self) {
+        self.resolver.forget();
+    }
+
+    pub fn cached_lookups(&self) -> u16 {
+        self.resolver.hits()
+    }
+
     pub fn cancel(&mut self) {
         self.resolver.cancel(&mut self.sockets);
         self.socket().abort();
@@ -84,6 +92,7 @@ impl Stack {
         let Some(event) = event else {
             return Ok(());
         };
+        self.resolver.forget();
         let previous = self.network.take();
         self.iface.update_ip_addrs(|addresses| addresses.clear());
         self.iface.routes_mut().remove_default_ipv4_route();

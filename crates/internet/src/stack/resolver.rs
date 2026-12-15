@@ -1,4 +1,5 @@
 mod answer;
+mod cache;
 
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,7 @@ pub(super) struct Resolver {
     socket: SocketHandle,
     servers: Vec<Ipv4Address>,
     pending: Option<Pending>,
+    cached: cache::Cache,
 }
 
 impl Resolver {
@@ -51,7 +53,16 @@ impl Resolver {
             socket: sockets.add(udp::Socket::new(rx, tx)),
             servers: Vec::new(),
             pending: None,
+            cached: cache::Cache::default(),
         }
+    }
+
+    pub fn forget(&mut self) {
+        self.cached.clear();
+    }
+
+    pub fn hits(&self) -> u16 {
+        self.cached.hits
     }
 
     pub fn configure(&mut self, sockets: &mut SocketSet<'static>, servers: &[Ipv4Address]) {
@@ -59,6 +70,7 @@ impl Resolver {
         if self.servers != servers {
             self.cancel(sockets);
             self.servers.clear();
+            self.forget();
             self.servers.extend_from_slice(servers);
         }
     }
@@ -85,6 +97,7 @@ impl Resolver {
                 if let Some(answer) = answer::response(packet, host, active.id, network)? {
                     socket.close();
                     self.pending = None;
+                    self.cached.store(host, &answer, ms);
                     return Ok(Some(answer.ip));
                 }
             }
@@ -94,6 +107,9 @@ impl Resolver {
             attempt = active.attempt + 1;
             socket.close();
             self.pending = None;
+        }
+        if let Some(ip) = self.cached.find(host, ms) {
+            return super::peer(network, &[IpAddress::Ipv4(ip)]).map(Some);
         }
         if self.servers.is_empty() || attempt >= self.servers.len() * RETRIES {
             return Err(DNS);

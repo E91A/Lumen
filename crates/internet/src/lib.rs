@@ -231,6 +231,7 @@ impl Client {
     pub fn cancel(&mut self) {
         if let Some(stack) = self.stack.as_mut() {
             stack.cancel();
+            stack.forget_names();
         }
         self.visit = None;
         self.assets = AssetPolicy::default();
@@ -270,6 +271,10 @@ impl Client {
             && self.reply.is_empty()
             && self.payload.is_empty()
             && !self.ready
+    }
+
+    pub fn cached_lookups(&self) -> u16 {
+        self.stack.as_ref().map_or(0, |s| s.cached_lookups())
     }
 
     pub fn reused_connection(&self) -> bool {

@@ -204,3 +204,32 @@ fn rejects_a_disguised_tracker_across_an_isolated_link() {
     }
     panic!("Controlled DNS alias did not reach the tracker filter")
 }
+
+#[test]
+fn reuses_only_approved_results_until_the_next_lease_or_navigation() {
+    let mut sockets = SocketSet::new(vec![]);
+    let mut resolver = Resolver::new(&mut sockets);
+    let ns = Ipv4Address::new(10, 0, 2, 3);
+    resolver.configure(&mut sockets, &[ns]);
+    let valid = Answer { ip: IP, ttl: 20 };
+    resolver.cached.store(HOST, &valid, 100);
+    assert_eq!(
+        resolver.resolve(&mut sockets, local(), HOST, 101),
+        Ok(Some(IP))
+    );
+    assert!(resolver.pending.is_none());
+    assert!(!sockets.get::<udp::Socket>(resolver.socket).is_open());
+    assert_eq!(resolver.hits(), 1);
+    let new_subnet = Ipv4Cidr::new(Ipv4Address::new(93, 184, 216, 11), 24);
+    assert_eq!(
+        resolver.resolve(&mut sockets, new_subnet, HOST, 102),
+        Err(super::super::PEER)
+    );
+    resolver.configure(&mut sockets, &[Ipv4Address::new(10, 0, 2, 4)]);
+    assert_eq!(resolver.hits(), 0);
+    assert_eq!(resolver.resolve(&mut sockets, local(), HOST, 103), Ok(None));
+    resolver.cancel(&mut sockets);
+    resolver.cached.store(HOST, &valid, 200);
+    resolver.forget();
+    assert_eq!(resolver.resolve(&mut sockets, local(), HOST, 201), Ok(None));
+}
