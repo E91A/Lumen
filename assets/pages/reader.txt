@@ -1,0 +1,6 @@
+H	Web access
+P	Opening a website or submitting a search connects the host reader automatically. The host checks a local tracking list before fetching public HTTPS pages. No network adapter is exposed to Windows programs.
+P	The address bar sends keywords to DuckDuckGo Lite only on submission.
+P	The host checks the destination and TLS certificate. It sends a request without cookies or login credentials. Web addresses can contain private information. Never type passwords here.
+P	The reader ignores images, scripts and forms. A page may be incomplete. Work offline disconnects and clears the browser history.
+L	lumen://home	Start page

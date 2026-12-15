@@ -1,0 +1,16 @@
+H	Browser shortcuts
+P	Ctrl + L     Select the address
+P	Ctrl + I     Show blocked requests and site controls
+P	Enter     Search DuckDuckGo for keywords or open an HTTPS address
+P	?     Type a question mark first to search for a domain name
+P	Alt + Left or Right     Go back or forward
+P	F5     Reload the page
+P	Esc     Stop loading a page
+P	Tab or Shift + Tab     Move between fields and links
+P	Enter     Open a selected link
+P	Ctrl + A     Select a whole field, Shift + arrows to extend a selection
+P	Page Up or Page Down     Scroll vertically
+P	Left or Right     Scroll a wide page horizontally
+P	Text view     Read the downloaded page and release the browser process
+P	Home or End     Jump to the top or bottom
+L	lumen://home	Start page

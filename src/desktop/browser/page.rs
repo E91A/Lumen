@@ -3,46 +3,22 @@ use crate::ui::Font;
 mod inline;
 
 pub const HOME: &str = "lumen://home";
-pub const START: &str = "H\tFavorites
-L\tlumen://convert\tUnit converter
-L\tlumen://shortcuts\tBrowser shortcuts
-L\tlumen://privacy\tWeb access";
+pub const START: &str = concat!(
+    "H\tFavorites\n",
+    "L\tlumen://convert\tUnit converter\n",
+    "L\tlumen://shortcuts\tBrowser shortcuts\n",
+    "L\tlumen://privacy\tWeb access"
+);
+const SHORTCUTS: &str = include_str!("../../../assets/pages/shortcuts.txt");
+const PRIVACY: &str = include_str!("../../../assets/pages/privacy.txt");
+const READER: &str = include_str!("../../../assets/pages/reader.txt");
 
 pub fn local(url: &str, native: bool) -> Option<&'static str> {
     match url {
-        HOME=>Some(START),
-        "lumen://shortcuts"=>Some("H\tBrowser shortcuts
-P\tCtrl + L     Select the address
-P\tCtrl + I     Check tracking protection and permissions on a web page
-P\tEnter     Search DuckDuckGo for keywords or open an HTTPS address
-P\t?     Type a question mark first to search for a domain name
-P\tAlt + Left or Right     Go back or forward
-P\tF5     Reload the page
-P\tEsc     Stop loading a page
-P\tTab or Shift + Tab     Move between fields and links
-P\tEnter     Open a selected link
-P\tCtrl + A     Select a whole field, Shift + arrows to extend a selection
-P\tPage Up or Page Down     Scroll vertically
-P\tLeft or Right     Scroll a wide page horizontally
-P\tText view     Read the downloaded page and release the browser process
-P\tHome or End     Jump to the top or bottom
-L\tlumen://home\tStart page"),
-        "lumen://privacy" if native=>Some("H\tWeb access
-P\tLumen connects when you open a site or submit a search. The start page and converter work offline.
-P\tType words in the address bar and press Enter to search DuckDuckGo Lite. No live suggestions or background searches are sent.
-P\tThe DNS server sees the site name. Lumen checks the TLS certificate using your hardware clock. Use public sites only and never type passwords here.
-P\tWeb pages run supported scripts and load permitted files automatically. Open Site controls (Ctrl + I) to stop scripts or block external files for this page. Local files start with scripts off.
-P\tTracking protection checks known services and common tracking requests before connecting. It removes common click IDs. Some tracking can still get through.
-P\tPermitted scripts, stylesheets and pictures may contact other sites. Cookies, password entry and downloads are disabled.
-P\tSome sites use a text-only view. Work offline disconnects and clears your history. Choose Go online to resume browsing.
-L\tlumen://home\tStart page"),
-        "lumen://privacy"=>Some("H\tWeb access
-P\tOpening a website or submitting a search connects the host reader automatically. The host checks a local tracking list before fetching public HTTPS pages. No network adapter is exposed to Windows programs.
-P\tThe address bar sends keywords to DuckDuckGo Lite only on submission.
-P\tThe host checks the destination and TLS certificate. It sends a request without cookies or login credentials. Web addresses can contain private information. Never type passwords here.
-P\tThe reader ignores images, scripts and forms. A page may be incomplete. Work offline disconnects and clears the browser history.
-L\tlumen://home\tStart page"),
-        _=>None,
+        HOME => Some(START),
+        "lumen://shortcuts" => Some(SHORTCUTS),
+        "lumen://privacy" => Some(if native { PRIVACY } else { READER }),
+        _ => None,
     }
 }
 

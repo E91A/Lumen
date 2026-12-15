@@ -24,6 +24,7 @@ SCREENS = (
     "drive-files",
     "web-start",
     "web-temperature",
+    "tracking-rules",
     "saved-programs",
     "three-processes",
     "win32-window",

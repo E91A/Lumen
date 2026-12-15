@@ -1,0 +1,10 @@
+H	Web access
+P	Lumen connects when you open a site or submit a search. The start page and converter work offline.
+P	Type words in the address bar and press Enter to search DuckDuckGo Lite. No live suggestions or background searches are sent.
+P	The DNS server sees the site name. Lumen checks the TLS certificate using your hardware clock. Use public sites only and never type passwords here.
+P	Web pages run supported scripts and load permitted files automatically. Open Site controls (Ctrl + I) to stop scripts or block external files for this page. Local files start with scripts off.
+P	The green shield shows how many tracking requests Lumen blocked. Select it to see which rules matched. This list clears on the next visit.
+P	Lumen also removes common click IDs from web addresses. Some tracking can still get through.
+P	Permitted scripts, stylesheets and pictures may contact other sites. Cookies, password entry and downloads are disabled.
+P	Some sites use a text-only view. Work offline disconnects and clears your history. Choose Go online to resume browsing.
+L	lumen://home	Start page
