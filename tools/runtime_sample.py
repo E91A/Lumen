@@ -13,7 +13,14 @@ def compile_standard(
     compiler: "WindowsTools", arch="x64", inspect=False, gui=False, *, program=None
 ):
     program = program or ("counter" if gui else "standard")
-    if program not in {"counter", "standard", "stopwatch", "thread", "stack"} or arch not in {
+    if program not in {
+        "counter",
+        "form",
+        "standard",
+        "stopwatch",
+        "thread",
+        "stack",
+    } or arch not in {
         "x64",
         "x86",
     }:

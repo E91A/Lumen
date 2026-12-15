@@ -94,6 +94,7 @@ def commands(options):
             ("Offline file scanning", "file_scan_test"),
             ("Windows executables from disk", "volume_test"),
             ("Win32 GUI from disk", "window_test"),
+            ("Win32 edit controls and keyboard focus", "form_test"),
             ("Win32 graphical stopwatch", "stopwatch_test"),
             ("Windows application runtime", "program_test"),
             ("Original TinyCC Windows binaries and private DLLs", "tcc_test"),
