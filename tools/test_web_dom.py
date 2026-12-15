@@ -1453,14 +1453,22 @@ class DocumentPolicy(unittest.TestCase):
         pages = [
             dict(mode="ACTIVE", mask=32, nonce="", html=html, stub=stub),
             dict(mode="READ", mask=32, nonce="", html=html, external=True),
-            dict(mode="ACTIVE", mask=2, nonce="", html=html, external=True),
+            dict(
+                mode="ACTIVE",
+                mask=32,
+                nonce="",
+                html=html.replace("/app.js", "https://cdn.example.com/app.js"),
+                external=True,
+            ),
             dict(mode="STYLED", mask=0, nonce="", html=html),
         ]
         live, quiet, no_assets, restricted = evaluate(pages)
         self.assertEqual(live["first"], "Loading page")
         self.assertEqual(live["text"], "Page rendered")
         self.assertEqual(live["title"], "Reports")
+        self.assertIn("Site controls", quiet["text"])
         self.assertIn("Run scripts", quiet["text"])
+        self.assertIn("Site controls", no_assets["text"])
         self.assertIn("Load external", no_assets["text"])
         self.assertNotIn("Run scripts", restricted["text"])
         for value in (quiet, no_assets, restricted):

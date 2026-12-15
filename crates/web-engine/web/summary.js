@@ -219,13 +219,14 @@
         let note = 'Lumen could not display the full page.';
         if (page.canRun && !page.scripts) {
             heading = 'Scripts are off';
-            note = 'This page needs JavaScript. If you trust this site, choose Run scripts below.';
+            note =
+                'This page needs JavaScript. Open Site controls and choose Run scripts to try again.';
             if (page.canLoadExternal && !page.external)
-                note += ' It may also need Load external for files from other domains.';
+                note += ' Load external is available there too.';
         } else if (page.canLoadExternal && !page.external) {
             heading = 'External files are off';
             note =
-                'This site uses files from other domains. Choose Load external below to allow its styles and scripts for this visit.';
+                'Open Site controls and choose Load external to allow permitted files for this visit.';
         }
         paragraph(heading, 10, ink, 32, 8);
         paragraph(note, 5, secondary, 22, 22);
