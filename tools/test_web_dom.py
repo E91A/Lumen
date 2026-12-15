@@ -347,6 +347,31 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(result["requests"], [])
         self.assertEqual(result["title"], "Passed", result)
 
+    def test_computational_urls_and_live_search_parameters(self):
+        self.check_script("""
+        <title>Waiting</title><p>URL test</p><script>
+        (async()=>{
+            const a=new URL('/hello?z=2#top','http://n:80');
+            const b=new URL('https://Example.org:443/path');
+            const params=a.searchParams;
+            params.append('z','3');
+            params.set('x','a b');
+            params.delete('z','2');
+            params.sort();
+            if(a.href!=='http://n/hello?x=a+b&z=3#top'||a.search!=='?x=a+b&z=3')return;
+            if(!params.has('x','a b')||params.has('z','2')||b.origin!==location.origin)return;
+            a.search='?m=key value';
+            if(params!==a.searchParams||params.get('m')!=='key value'||a.href!=='http://n/hello?m=key%20value#top')return;
+            a.href='https://example.org/doc?q=ok';
+            if(params.get('q')!=='ok'||params.has('m'))return;
+            const before=location.href;
+            location.searchParams.set('s','new');
+            if(location.href!==before||URL.canParse('https://u:pw@example.org'))return;
+            try{await fetch('http://example.org/')}catch{document.title='Passed'}
+        })()
+        </script>
+        """)
+
     def test_subtree_equality_and_identity(self):
         self.check_script("""
         <title>Waiting</title><article id=first lang=en><p>One</p><p>Two</p></article>

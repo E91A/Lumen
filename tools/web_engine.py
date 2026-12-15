@@ -41,6 +41,7 @@ SCRIPTS = (
     "boxes",
     "style",
     "sheets",
+    "url",
     "requests",
     "blob",
     "response",
