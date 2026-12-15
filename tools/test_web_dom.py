@@ -347,6 +347,28 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(result["requests"], [])
         self.assertEqual(result["title"], "Passed", result)
 
+    def test_subtree_equality_and_identity(self):
+        self.check_script("""
+        <title>Waiting</title><article id=first lang=en><p>One</p><p>Two</p></article>
+        <script>
+        const a=document.querySelector('article');
+        const b=a.cloneNode(true);
+        b.removeAttribute('id');
+        b.setAttribute('id','first');
+        const copy=a.cloneNode(true);
+        copy.lastChild.firstChild.data='Three';
+        const svg=document.createElementNS('http://www.w3.org/2000/svg','path');
+        const comment=document.createComment('one');
+        if(a.isEqualNode(b) && a.isEqualNode(a) && b.isEqualNode(a) &&
+           !a.isSameNode(b) && !a.isEqualNode(null) && !a.isEqualNode(a.cloneNode(false)) &&
+           !a.isEqualNode(copy) && !svg.isEqualNode(document.createElement('path')) &&
+           comment.isEqualNode(comment.cloneNode()) && !comment.isEqualNode(document.createComment('two'))){
+            b.setAttribute('lang','fr');
+            if(!b.isEqualNode(a))document.title='Passed';
+        }
+        </script>
+        """)
+
     def test_dom_classes_and_legacy_events(self):
         self.check_script("""
         <title>Waiting</title><div><label for=q>Keyword</label><input id=q></div>

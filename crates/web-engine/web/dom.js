@@ -144,6 +144,40 @@
             return this === other;
         }
 
+        isEqualNode(other) {
+            if (other == null) return false;
+            if (!(other instanceof Node)) throw new TypeError('Expected node');
+            if (other === this) return true;
+            const pending = [this, other];
+            let budget = LIMIT.nodes + passiveLeaves;
+            while (pending.length) {
+                const b = pending.pop(),
+                    a = pending.pop();
+                if (a === b) continue;
+                if (
+                    --budget < 0 ||
+                    a.nodeType !== b.nodeType ||
+                    a.childNodes.length !== b.childNodes.length
+                )
+                    return false;
+                if (a.nodeType === 1) {
+                    if (
+                        a.localName !== b.localName ||
+                        a.namespaceURI !== b.namespaceURI ||
+                        a.prefix !== b.prefix
+                    )
+                        return false;
+                    const keys = Object.keys(a._attributes);
+                    if (keys.length !== Object.keys(b._attributes).length) return false;
+                    for (const k of keys) if (a._attributes[k] !== b._attributes[k]) return false;
+                } else if (a.nodeName !== b.nodeName || a.data !== b.data) return false;
+                if (a.childNodes.length > budget - pending.length / 2) return false;
+                for (let i = a.childNodes.length - 1; i >= 0; i--)
+                    pending.push(a.childNodes[i], b.childNodes[i]);
+            }
+            return true;
+        }
+
         compareDocumentPosition(other) {
             if (!(other instanceof Node)) throw new TypeError('Expected node');
             if (other === this) return 0;
