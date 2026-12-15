@@ -74,6 +74,7 @@ def commands(options):
             python("ram_test", "--ram", "128", "--ram", "96", "--web"),
         )
         yield "HTML, CSS, JS and page isolation", python("web_engine_test")
+        yield "Tracker filtering on an isolated network", python("tracking_test")
         yield (
             "Browser and encrypted profile at 128 MiB",
             python("profile_web_test", *(["--live"] if options.live else [])),

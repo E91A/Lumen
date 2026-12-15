@@ -421,7 +421,7 @@ impl Browser {
                 count = crate::text!(40, "{} blocked", self.trackers);
                 count.as_str()
             } else {
-                "Trackers filtered"
+                "Tracker filter on"
             }
         } else {
             self.status()

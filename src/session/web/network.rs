@@ -190,7 +190,11 @@ impl BrowserService {
                 desktop.web_result(packet);
             }
             _ => {
-                log!("READER response=error");
+                if field == lumen_internet::TRACKER_BLOCKED {
+                    log!("READER response=error denied=tracker");
+                } else {
+                    log!("READER response=error");
+                }
                 #[cfg(any(feature = "trace-apps", feature = "diagnostics"))]
                 super::metrics::failure(field);
                 desktop.web_result(packet);
