@@ -112,7 +112,7 @@ impl Kind {
                                     "PROTECTED\t{}\n{}\t{}\n",
                                     url.full(),
                                     p.flags(),
-                                    p.nonce()
+                                    p.proof()
                                 ),
                                 _ => format!("HTML\t{}\n", url.full()),
                             });

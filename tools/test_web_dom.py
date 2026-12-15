@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import json
 import shutil
 import subprocess
@@ -9,6 +11,7 @@ from web_engine import ENGINE, SCRIPTS
 NODE = shutil.which("node")
 DRIVER = r"""
 const fs = require('node:fs');
+const {createHash} = require('node:crypto');
 const vm = require('node:vm');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 async function test(page) {
@@ -19,6 +22,14 @@ async function test(page) {
     const evaluate = source => vm.runInContext(source, context, {timeout: 2000});
     context.__lumen = {
         execute: evaluate,
+        integrity(text, token) {
+            const match=/^(sha256|sha384|sha512)-([\w+/_-]+=*)$/.exec(token);
+            return !!match && typeof text==='string' && createHash(match[1]).update(text,'utf8').digest('base64')===match[2].replace(/-/g,'+').replace(/_/g,'/');
+        },
+        module(name,url,sources){
+            if(!page.expectedModule || sources[name]!==page.expectedModule)throw new Error('Unverified module');
+            return evaluate(sources[name]);
+        },
         blockCompilation(){compilationBlocked=true;},
         filterStyles: value=>value,
         stage() {},
@@ -2221,6 +2232,78 @@ document.querySelector('main').appendChild(icon);
             [[35, 35], ["100%", None], [16, None], [775, 199], [24, 24], [0, None]],
         )
         self.assertEqual(blocked["boxes"], [[775, 199]] * 4 + [[24, 24], [128, 96]])
+
+    def test_inline_hash_uses_exact_utf8_text_and_html_newlines(self):
+        source = "\ndocument.title='Réussi 🥐';\n"
+        html = (
+            "<title>Pending</title><p>Demo</p><script>" + source.replace("\n", "\r\n") + "</script>"
+        )
+        cases = []
+        for algorithm in ("sha256", "sha384", "sha512"):
+            data = hashlib.new(algorithm, source.encode()).digest()
+            proof = algorithm + "-" + base64.b64encode(data).decode()
+            page = dict(mode="ACTIVE", mask=1024, nonce=proof, html=html, restricted=True)
+            cases.extend(
+                [
+                    page,
+                    dict(page, html=html.replace("Réussi", "Reussi")),
+                    dict(page, html=html.replace("<script>", "<script> ")),
+                    dict(page, mode="READ"),
+                    dict(page, nonce=algorithm + "-" + base64.urlsafe_b64encode(data).decode()),
+                ]
+            )
+        for i, result in enumerate(evaluate(cases)):
+            self.assertEqual(result["title"], "Réussi 🥐" if i % 5 in (0, 4) else "Pending", result)
+            self.assertEqual(result["requests"], [])
+
+    def test_hash_is_neither_a_nonce_nor_permission_for_handlers_or_urls(self):
+        source = "document.title='Signed';"
+        proof = "sha256-" + base64.b64encode(hashlib.sha256(source.encode()).digest()).decode()
+        html = f"""
+        <title>Waiting</title><button onclick="document.title='Handler'">Push</button>
+        <script>{source}</script>
+        <script nonce="{proof}">document.title='Wrong nonce'</script>
+        <script src="data:text/javascript,document.title%3D%27Data%27"></script>
+        <script nonce="{proof}" src="/external.js"></script>
+        <script>document.title='Wrong source'</script>
+        """
+        page = dict(mode="ACTIVE", mask=1536, nonce=proof, html=html, keys=[dict(click="Push")])
+        result = evaluate([page])[0]
+        self.assertEqual(result["title"], "Signed", result)
+        self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
+        self.assertEqual(result["requests"], [])
+
+    def test_module_executes_the_same_source_that_passed_its_hash(self):
+        source = "document.title='Original';"
+        proof = "sha256-" + base64.b64encode(hashlib.sha256(source.encode()).digest()).decode()
+        html = (
+            "<title>Waiting</title><p>Demo</p><script src='/before.js'></script><script type=module id=m>"
+            + source
+            + "</script>"
+        )
+        edits = [
+            "m.textContent=\"document.title='Changed'\";",
+            'm.src="/replacement.js";',
+            'm.textContent="";',
+        ]
+        page = dict(
+            mode="ACTIVE", mask=1056, nonce=proof, html=html, expectedModule=source, restricted=True
+        )
+        for result in evaluate(
+            [
+                dict(
+                    page,
+                    serve={
+                        "SCRIPT https://example.org/before.js": "const m = document.getElementById('m');"
+                        + edit
+                    },
+                )
+                for edit in edits
+            ]
+        ):
+            self.assertEqual(result["title"], "Original", result)
+            self.assertEqual(result["requests"], ["SCRIPT https://example.org/before.js"])
+            self.assertEqual(result["report"][:5], [2, 0, 0, 0, 0])
 
     def test_inline_style_restrictions_remain_effective_when_scripts_run(self):
         html = """

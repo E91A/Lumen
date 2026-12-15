@@ -1,5 +1,5 @@
 mod sources;
-use sources::{List, Nonce};
+use sources::{List, ScriptProof};
 
 const CSS: u16 = 1;
 const INLINE_CSS: u16 = 2;
@@ -11,26 +11,27 @@ const INLINE_SCRIPT: u16 = 64;
 const DATA_SCRIPT: u16 = 128;
 const FETCH: u16 = 256;
 const EVALUATE: u16 = 512;
-const VALID: u16 = 1023;
+const HASH: u16 = 1024;
+const VALID: u16 = 2047;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Protection {
     flags: u16,
-    nonce: Nonce,
+    proof: ScriptProof,
 }
 
 impl Protection {
     pub(super) fn passive() -> Self {
         Self {
             flags: CSS | INLINE_CSS | DATA_CSS | IMAGE | DATA_IMAGE,
-            nonce: Nonce::default(),
+            proof: ScriptProof::default(),
         }
     }
 
     pub(super) fn without_scripts(self) -> Self {
         Self {
             flags: self.flags & Self::passive().flags,
-            nonce: Nonce::default(),
+            proof: ScriptProof::default(),
         }
     }
 
@@ -38,12 +39,12 @@ impl Protection {
         self.flags
     }
 
-    pub fn nonce(&self) -> &str {
-        self.nonce.as_str()
+    pub fn proof(&self) -> &str {
+        self.proof.as_str()
     }
 
     pub fn scripts(&self) -> bool {
-        self.nonce.present() || self.flags & (SCRIPT | INLINE_SCRIPT | DATA_SCRIPT) != 0
+        self.proof.present() || self.flags & (SCRIPT | INLINE_SCRIPT | DATA_SCRIPT) != 0
     }
 
     pub fn images(self) -> bool {
@@ -53,12 +54,17 @@ impl Protection {
     pub fn decode(header: &str) -> Option<Self> {
         let (mask, value) = header.split_once('\t')?;
         let flags = mask.parse::<u16>().ok().filter(|n| n & !VALID == 0)?;
-        let nonce = if value.is_empty() {
-            Nonce::default()
+        if flags & INLINE_SCRIPT != 0 && !value.is_empty() {
+            return None;
+        }
+        let proof = if flags & HASH != 0 {
+            ScriptProof::digest(value)?
+        } else if value.is_empty() {
+            ScriptProof::default()
         } else {
-            Nonce::new(value)?
+            ScriptProof::nonce(value)?
         };
-        Some(Self { flags, nonce })
+        Some(Self { flags, proof })
     }
 
     pub fn permits(&self, request: &str, enabled: bool) -> bool {
@@ -142,7 +148,7 @@ impl Protection {
             flags |= DATA_IMAGE;
         }
 
-        let mut nonce = Nonce::default();
+        let mut proof = ScriptProof::default();
         if !override_script && !scripts.complex {
             if scripts.eval {
                 flags |= EVALUATE;
@@ -159,9 +165,12 @@ impl Protection {
             if connect.unwrap_or(fallback).same {
                 flags |= FETCH;
             }
-            nonce = scripts.nonce;
+            if scripts.hash {
+                flags |= HASH;
+            }
+            proof = scripts.proof;
         }
-        Some(Self { flags, nonce })
+        Some(Self { flags, proof })
     }
 }
 
@@ -205,7 +214,7 @@ mod tests {
     #[test]
     fn exact_nonce_does_not_grant_inline_handlers_or_network_access() {
         let p=policy("default-src 'none'; style-src *.example.org data: 'unsafe-inline'; script-src 'unsafe-inline' 'nonce-abc+/def==' 'unsafe-eval'; img-src https://*.example.org");
-        assert_eq!(p.nonce(), "abc+/def==");
+        assert_eq!(p.proof(), "abc+/def==");
         assert_eq!(p.flags(), CSS | INLINE_CSS | DATA_CSS | IMAGE | EVALUATE);
         assert!(p.scripts());
         assert!(!p.permits("SCRIPT https://www.example.org/app.js", true));
@@ -217,10 +226,80 @@ mod tests {
     }
 
     #[test]
+    fn a_single_hash_does_not_authorize_other_inline_sources_or_network_access() {
+        let proof = "sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=";
+        let p = policy(&alloc::format!(
+            "default-src 'none'; script-src 'unsafe-inline' '{proof}'"
+        ));
+        assert_eq!(p.flags(), HASH);
+        assert!(p.scripts());
+        assert_eq!(p.proof(), proof);
+        assert_eq!(
+            Protection::decode(&alloc::format!("1024\t{proof}")),
+            Some(p)
+        );
+        assert_eq!(p.without_scripts().proof(), "");
+        assert!(!p.without_scripts().scripts());
+        assert!(!p.permits("SCRIPT a", true));
+        assert!(!p.permits("FETCH a", true));
+        for other in [
+            "'nonce-x'",
+            "'strict-dynamic'",
+            "'unsafe-hashes'",
+            "'sha256-abc'",
+        ] {
+            assert!(!policy(&alloc::format!("script-src '{proof}' {other}")).scripts());
+        }
+        assert!(!policy(&alloc::format!("script-src '{proof}' '{proof}'")).scripts());
+        assert!(Protection::decode(&alloc::format!("1088\t{proof}")).is_none());
+        assert!(Protection::decode("64\tabc").is_none());
+        assert!(Protection::decode("2048\t").is_none());
+    }
+
+    #[test]
+    fn script_hashes_require_canonical_lengths_and_padding() {
+        for (algorithm, size, padding) in [
+            ("sha256", 43, "="),
+            ("sha384", 64, ""),
+            ("sha512", 86, "=="),
+        ] {
+            let bytes = "A".repeat(size);
+            let name = algorithm.to_ascii_uppercase();
+            let p = policy(&alloc::format!(
+                "script-src 'self' '{name}-{bytes}{padding}'; connect-src 'none'"
+            ));
+            assert_eq!(
+                p.flags() & (HASH | SCRIPT | INLINE_SCRIPT | FETCH),
+                HASH | SCRIPT
+            );
+            assert_eq!(p.proof(), alloc::format!("{algorithm}-{bytes}{padding}"));
+            for invalid in [
+                alloc::format!("{bytes}{padding}="),
+                alloc::format!("&{}{padding}", &bytes[1..]),
+                alloc::format!("{}{padding}", &bytes[1..]),
+            ] {
+                assert!(
+                    Protection::decode(&alloc::format!("1024\t{algorithm}-{invalid}")).is_none()
+                );
+            }
+            if !padding.is_empty() {
+                assert!(Protection::decode(&alloc::format!(
+                    "1024\t{algorithm}-{}B{padding}",
+                    &bytes[1..]
+                ))
+                .is_none());
+            }
+        }
+        let url = "sha256-ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0=";
+        assert!(Protection::decode(&alloc::format!("1024\t{url}")).is_some());
+        assert!(Protection::decode(&alloc::format!("1024\t{url}?x")).is_none());
+    }
+
+    #[test]
     fn content_scripts_can_run_without_dynamic_compilation() {
         let p = policy("script-src 'nonce-abc' 'self'; connect-src 'none'");
         assert!(p.scripts());
-        assert_eq!(p.nonce(), "abc");
+        assert_eq!(p.proof(), "abc");
         assert_eq!(p.flags() & (EVALUATE | INLINE_SCRIPT | FETCH), 0);
         assert!(p.permits("SCRIPT https://www.example.org/page.js", true));
         assert!(!p.permits("FETCH https://www.example.org/data", true));

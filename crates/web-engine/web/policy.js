@@ -9,9 +9,11 @@
         dataScript: 128,
         fetch: 256,
         evaluate: 512,
+        hash: 1024,
     };
     let allowed = 0,
-        nonce = '';
+        nonce = '',
+        digest = '';
     const invalidAssets = new WeakSet();
     const invalidNonces = new WeakSet(),
         nonceValues = new WeakMap();
@@ -19,8 +21,10 @@
     function permissions(mode, fields) {
         const protectedPage = fields[6] === '1';
         page.protected = protectedPage;
-        allowed = protectedPage ? Number(fields[7]) & 1023 : 1023;
-        nonce = protectedPage ? fields[8] || '' : '';
+        allowed = protectedPage ? Number(fields[7]) & 2047 : 1023;
+        const proof = protectedPage ? fields[8] || '' : '';
+        digest = allowed & rights.hash ? proof : '';
+        nonce = allowed & rights.hash ? '' : proof;
         page.canRun = mode === 'READ' || mode === 'ACTIVE';
         page.canLoadExternal = fields[10] === '1';
         page.external = !page.local && page.canLoadExternal && fields[9] === '1';
@@ -32,10 +36,10 @@
         page.inlineStyle = !!(allowed & rights.inlineStyle);
         page.scripts =
             (mode === 'ACTIVE' || mode === 'LOCAL') &&
-            (!!nonce || !!(allowed & (rights.script | rights.inlineScript | rights.dataScript)));
+            (!!proof || !!(allowed & (rights.script | rights.inlineScript | rights.dataScript)));
         if (page.scripts && !(allowed & rights.evaluate)) port.blockCompilation();
         page.dataScripts = !!(allowed & rights.dataScript);
-        page.handlers = !!(allowed & rights.inlineScript);
+        page.handlers = !proof && !!(allowed & rights.inlineScript);
     }
 
     function readNonce(el, invalid) {
@@ -73,12 +77,14 @@
         return false;
     }
 
-    function permittedScript(el) {
+    function permittedScript(el, url, text) {
         if (!page.scripts) return false;
-        if (!el.hasAttribute('src')) return page.handlers || matchesNonce(el);
-        if (dataScript.test(el.src)) return page.dataScripts || matchesNonce(el);
+        if (url === null)
+            return page.handlers || matchesNonce(el) || (!!digest && port.integrity(text, digest));
+        if (!url) return false;
+        if (dataScript.test(url)) return page.dataScripts || matchesNonce(el);
         if (permitNetwork('SCRIPT')) return true;
         if (!page.external) return false;
-        const url = URL.parse(el.src, page.location.href);
-        return !!url && url.protocol === 'https:' && url.origin !== page.location.origin;
+        const address = URL.parse(url, page.location.href);
+        return !!address && address.protocol === 'https:' && address.origin !== page.location.origin;
     }

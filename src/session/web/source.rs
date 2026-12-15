@@ -80,7 +80,7 @@ impl Source {
             PageSource::Remote { scripts: false } => "READ",
         };
         let flags = self.policy.map_or(0, Protection::flags);
-        let nonce = self.policy.as_ref().map_or("", Protection::nonce);
+        let proof = self.policy.as_ref().map_or("", Protection::proof);
 
         self.header = text!(
             640,
@@ -92,7 +92,7 @@ impl Source {
             url,
             u8::from(self.policy.is_some()),
             flags,
-            nonce,
+            proof,
             u8::from(view.external && self.assets.is_some()),
             u8::from(self.assets.is_some()),
             u8::from(

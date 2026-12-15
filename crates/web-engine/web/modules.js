@@ -3,10 +3,9 @@
     const importNames = Object.create(null);
     let moduleSize = 0;
 
-    function registerImports(el) {
-        if (el.hasAttribute('src') || el.hasAttribute('integrity') || el.textContent.length > 16384)
-            return;
-        const map = attempt(() => parseJSON(el.textContent))?.imports;
+    function registerImports(text) {
+        if (text.length > 16384) return;
+        const map = attempt(() => parseJSON(text))?.imports;
         if (!map || typeof map !== 'object' || Array.isArray(map)) return;
         for (const [name, value] of Object.entries(map).slice(0, 32)) {
             if (
@@ -46,9 +45,9 @@
         return pending;
     }
 
-    async function runModule(el, index, integrity) {
-        const external = el.hasAttribute('src');
-        const url = external ? moduleURL(el.src, page.location.href, false) : page.location.href;
+    async function runModule({ src, text, index, integrity }) {
+        const external = src !== null;
+        const url = external ? moduleURL(src, page.location.href, false) : page.location.href;
         const root = external ? url : 'lumen:module-' + index;
         if (moduleRan.has(root)) return;
         const sources = Object.create(null);
@@ -71,7 +70,7 @@
             }
         }
 
-        const source = external ? checkedSource(await getModule(url), integrity) : el.textContent;
+        const source = external ? checkedSource(await getModule(url), integrity) : text;
         await collect(root, url, source, 0);
         await port.module(root, url, sources, links);
         for (const name of Object.keys(sources)) moduleRan.add(name);
@@ -95,22 +94,27 @@
         const run = runScripts(batch, batch[0].defer).catch(() => {
             stats.other++;
         });
-        if (el.hasAttribute('src') || batch[0].module) holdLoad(run);
+        if (batch[0].src !== null || batch[0].module) holdLoad(run);
     }
 
     function queueScript(el, scripts) {
         if (handledScripts.has(el)) return;
         handledScripts.add(el);
         const type = el.type.trim().toLowerCase();
-        if (!permittedScript(el) || invalidAssets.has(el) || scriptCount >= LIMIT.scripts) return;
+        if (invalidAssets.has(el) || scriptCount >= LIMIT.scripts) return;
+        const src = el.hasAttribute('src') ? el.src : null;
+        const text = src === null ? el.textContent : '';
+        if ((src !== null && typeof src !== 'string') || typeof text !== 'string') return;
         const integrity = el.getAttribute('integrity') || '';
-        if (integrity && (!el.hasAttribute('src') || integrity.length > 4096)) return;
+        if (typeof integrity !== 'string' || integrity.length > 4096 || (integrity && src === null))
+            return;
+        if (!permittedScript(el, src, text)) return;
         if (type === 'importmap') {
-            registerImports(el);
+            if (src === null && !el.hasAttribute('integrity')) registerImports(text);
             return;
         }
         if (type === 'module') {
-            scripts.push({ el, module: true, integrity, defer: true, index: scriptCount++ });
+            scripts.push({ el, src, text, module: true, integrity, defer: true, index: scriptCount++ });
             return;
         }
         if (
@@ -136,11 +140,12 @@
             ].includes(type)
         )
             return;
-        const external = el.hasAttribute('src');
+        const external = src !== null;
         scriptCount++;
-        const source = external ? resource('SCRIPT', el.src, el).catch(() => null) : el.textContent;
+        const source = external ? resource('SCRIPT', src, el, integrity).catch(() => null) : text;
         scripts.push({
             el,
+            src,
             source,
             index: scriptCount - 1,
             defer: external && el.hasAttribute('defer'),
@@ -153,7 +158,7 @@
             const el = script.el;
             let large = false;
             try {
-                if (script.module) await runModule(el, script.index, script.integrity);
+                if (script.module) await runModule(script);
                 else {
                     const text =
                         typeof script.source === 'string' ? script.source : await script.source;
@@ -173,7 +178,7 @@
                     }
                 }
                 stats.ready++;
-                if (el.hasAttribute('src')) el.dispatchEvent(new Event('load'));
+                if (script.src !== null) el.dispatchEvent(new Event('load'));
             } catch (reason) {
                 if (!stats.failed) {
                     stats.failed = script.index + 1;

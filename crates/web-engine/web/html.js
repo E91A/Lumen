@@ -274,7 +274,8 @@
                     structuredData(e, source.slice(i, endTag ? endTag.index : undefined));
                 }
                 if (tag !== 'script' || page.scripts) {
-                    const content = source.slice(i, endTag ? endTag.index : undefined);
+                    const rawText = source.slice(i, endTag ? endTag.index : undefined);
+                    const content = rawText.includes('\r') ? rawText.replace(/\r\n?/g, '\n') : rawText;
                     append(
                         e,
                         new Text(['title', 'textarea'].includes(tag) ? unescapeHTML(content) : content)
