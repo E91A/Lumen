@@ -418,23 +418,10 @@
                 break;
             }
             const selector = s.slice(i, begin).trim();
-            let braces = 1,
-                end = begin + 1,
-                quote = '';
-            for (; end < s.length && braces; end++) {
-                const c = s[end];
-                if (c === '\\') {
-                    end++;
-                    continue;
-                }
-                if (quote) {
-                    if (c === quote) quote = '';
-                } else if (c === '"' || c === "'") quote = c;
-                else if (c === '{') braces++;
-                else if (c === '}') braces--;
-            }
-            const value = s.slice(begin + 1, end - 1);
-            i = end;
+            const end = cssBlockEnd(s, begin);
+            if (end < 0) break;
+            const value = s.slice(begin + 1, end);
+            i = end + 1;
             if (selector.startsWith('@media')) {
                 addStyle(value, [...outer, selector.slice(6).trim()], depth + 1, base, parts, group);
             } else if (selector.startsWith('@supports')) {
@@ -442,31 +429,40 @@
             } else if (selector.startsWith('@layer'))
                 addStyle(value, outer, depth + 1, base, parts, group);
             else if (!selector.startsWith('@')) {
-                if (!value.includes(':')) continue;
-                const declarations = [];
-                declarations.source = value;
-                if (base) declarations.base = base;
-                if (group?.scope) {
-                    scopedRules(group, selector, declarations, outer, parts);
-                    continue;
-                }
-                if (/^[.#][\w-]+$/.test(selector)) {
-                    indexStyle(
-                        { index: selector, weight: selector[0] === '#' ? 10000 : 100 },
-                        declarations,
-                        outer,
-                        group
-                    );
-                    continue;
-                }
-                for (const rule of selectors(selector, 0, parts)) {
-                    if (styles.length >= LIMIT.styles) {
-                        page.incomplete = true;
-                        break;
-                    }
-                    indexStyle(rule, declarations, outer, group);
-                }
+                if (value.includes('{')) nestedStyles(selector, value, outer, base, parts, group);
+                else addDeclarations(selector, value, outer, base, parts, group);
             }
+        }
+    }
+
+    function addDeclarations(selector, value, outer, base, parts, group) {
+        if (!value.includes(':')) return;
+        if (styles.length >= LIMIT.styles) {
+            page.incomplete = true;
+            return;
+        }
+        const declarations = [];
+        declarations.source = value;
+        if (base) declarations.base = base;
+        if (group?.scope) {
+            scopedRules(group, selector, declarations, outer, parts);
+            return;
+        }
+        if (/^[.#][\w-]+$/.test(selector)) {
+            indexStyle(
+                { index: selector, weight: selector[0] === '#' ? 10000 : 100 },
+                declarations,
+                outer,
+                group
+            );
+            return;
+        }
+        for (const rule of selectors(selector, 0, parts)) {
+            if (styles.length >= LIMIT.styles) {
+                page.incomplete = true;
+                break;
+            }
+            indexStyle(rule, declarations, outer, group);
         }
     }
 

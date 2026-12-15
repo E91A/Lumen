@@ -59,6 +59,7 @@ SCRIPTS = (
     "media",
     "responsive",
     "boxes",
+    "nesting",
     "style",
     "imports",
     "sheets",
