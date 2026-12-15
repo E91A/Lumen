@@ -133,6 +133,33 @@ class Measurements(unittest.TestCase):
         with self.assertRaises(ValueError):
             render(report)
 
+    def test_review_filters_are_distinct_from_render_states(self):
+        def row(name):
+            return dict(
+                name=name,
+                address=name,
+                stages=[
+                    dict(stage="default", state="content", capture=f"survey-{name}-default.png")
+                ],
+            )
+
+        report = dict(
+            started="2026-03-16T20:01:14+00:00",
+            image_sha256="b" * 64,
+            ram_mib=128,
+            accel="whpx",
+            pages=[row("a"), row("b")],
+        )
+        page = render(report, {"b": "<screen>"}, {"a": "R", "b": "L"})
+        self.assertIn('id="show-rated-R"', page)
+        self.assertIn('id="show-rated-L"', page)
+        self.assertNotIn('id="show-rated-B"', page)
+        self.assertIn("<strong>Layout issue</strong> &lt;screen&gt;", page)
+        self.assertEqual(page.count('class="status">Page drawn'), 2)
+        for ratings in ({"a": "<tag>"}, {"unknown": "R"}):
+            with self.assertRaises(ValueError):
+                render(report, ratings=ratings)
+
     def test_box_drawing_is_distinct_from_an_empty_frame(self):
         items = " text=0 boxes=1 images=0 targets=0 fields=0 partial=0"
         self.assertEqual(describe("WEB surface=shapes" + items)["state"], "shapes")

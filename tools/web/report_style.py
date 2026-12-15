@@ -31,7 +31,10 @@ h2 {font-size: 1.05rem; font-weight: 645; line-height: 1.2; margin: 0; overflow-
 .address {display:block; white-space: nowrap; overflow:hidden; text-overflow: ellipsis; font-size:.87rem; margin-bottom:.55rem}
 nav {display: flex; flex-wrap: wrap; gap:.3rem 1rem; margin-top:.4rem; font-size:.88rem}
 .note {font-size:.92rem; color:#373c42; margin-top:.55rem}
-.note strong {font-weight:600}
+.note strong {display:inline-block; font-weight:620; margin-right:.25rem; color:#2f4e67}
+.rated-R .note strong {color:#135a4a}
+.rated-L .note strong, .rated-S .note strong {color:#914900}
+.rated-B .note strong, .rated-E .note strong {color:#92332d}
 footer {padding: 1.3rem 0; margin-top: 2rem; border-top: 1px solid #d5d6d3; font-size:.84rem; overflow-wrap:anywhere}
 @media print {label {display:none} article {break-inside:avoid} .shot img {position:static; width:100%} .shot {aspect-ratio:auto}}
 """

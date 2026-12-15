@@ -34,7 +34,26 @@ FILTERS = {
     "review": "Review notes",
 }
 
+RATINGS = {
+    "R": "Readable",
+    "L": "Layout issue",
+    "S": "Little content",
+    "T": "Text only",
+    "B": "Unavailable",
+    "E": "Stopped",
+}
+
 NAMES = {
+    "amd": "AMD",
+    "nvidia": "NVIDIA",
+    "sncf": "SNCF",
+    "fnac": "Fnac",
+    "lequipe": "L’Équipe",
+    "webkit": "WebKit",
+    "svg": "SVG",
+    "gog": "GOG",
+    "de": "DE",
+    "tv": "TV",
     "js": "JS",
     "mdn": "MDN",
     "css": "CSS",
@@ -97,7 +116,7 @@ def duration(ms):
         return "No timed content"
     return f"{ms / 1000:.2f} s to content" if ms >= 1000 else f"{int(ms)} ms to content"
 
-def card(row, number, note):
+def card(row, number, note, rating=None):
     name = row["name"]
     if not re.fullmatch("[a-z0-9-]+", name):
         raise ValueError("Invalid case name")
@@ -136,9 +155,12 @@ def card(row, number, note):
             )
             + "</div>"
         )
-    if note:
+    if rating:
+        flags.append("rated-" + rating)
+    if note or rating:
         flags.append("review")
-        feedback += f'<p class="note">{escape(note)}</p>'
+        badge = f"<strong>{RATINGS[rating]}</strong> " if rating else ""
+        feedback += f'<p class="note">{badge}{escape(note or "")}</p>'
     address = escape(row["address"])
     title = " ".join(NAMES.get(word, word.capitalize()) for word in name.split("-"))
     return f"""<article id="{name}" class="{" ".join(flags)}">
@@ -150,16 +172,30 @@ def card(row, number, note):
 <nav aria-label="Captures for {name}">{"".join(links)}</nav>
 </article>"""
 
-def render(report, notes=None):
+def render(report, notes=None, ratings=None):
     rows = report["pages"]
     notes = notes or {}
+    ratings = ratings or {}
+    cases = {row["name"] for row in rows}
+    if set(ratings).difference(cases) or not all(rank in RATINGS for rank in ratings.values()):
+        raise ValueError("Invalid visual rating or unknown case")
     counts = Counter(group(row["stages"][-1]["state"]) for row in rows)
     counts["all"] = len(rows)
     counts["tested"] = sum("input_changed_frame" in row["stages"][-1] for row in rows)
     counts["review"] = sum(bool(notes.get(row["name"])) for row in rows)
+    options = FILTERS
+    explanation = "Each label describes the last loading stage."
+    if ratings:
+        counts.update("rated-" + rank for rank in ratings.values())
+        options = {
+            "all": "All visits",
+            **{"rated-" + rank: label for rank, label in RATINGS.items()},
+            "tested": "Input tests",
+        }
+        explanation = "Filters use the visual review. The label next to each title is the browser’s own result."
     filters = []
     rules = []
-    for key, label in FILTERS.items():
+    for key, label in options.items():
         if not counts[key]:
             continue
         checked = " checked" if key == "all" else ""
@@ -168,7 +204,9 @@ def render(report, notes=None):
         )
         if not checked:
             rules.append(f"body:has(#show-{key}:checked) article:not(.{key}) {{display:none}}")
-    content = "\n".join(card(r, i, notes.get(r["name"])) for i, r in enumerate(rows, 1))
+    content = "\n".join(
+        card(r, i, notes.get(r["name"]), ratings.get(r["name"])) for i, r in enumerate(rows, 1)
+    )
     date = escape(report["started"][:16].replace("T", " "))
     version = escape(report["image_sha256"])
     engine = escape(report["accel"].upper())
@@ -185,7 +223,7 @@ def render(report, notes=None):
 <body>
 <header><strong><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 10 30 2v5L9 15zM5 18l25-9v5L5 23zM2 26l15-6v5L2 31z"/></svg>Lumen</strong><time>{date} UTC &nbsp; · &nbsp; QEMU {engine} &nbsp; · &nbsp; {int(report["ram_mib"])} MiB</time></header>
 <h1>Browser survey</h1>
-<p>Open a screenshot to inspect the full desktop. Each label describes the last loading stage.
+<p>Open a screenshot to inspect the full desktop. {explanation}
 “Page drawn” means Lumen displayed content. A page may still have missing styles, images or interactions.</p>
 <div class="filters" role="radiogroup" aria-label="Filter visits">{"".join(filters)}</div>
 <main>{content}</main>
@@ -195,8 +233,8 @@ An input test compares the visible browser content before and after a key press.
 </body></html>
 """
 
-def write(path: Path, notes=None):
+def write(path: Path, notes=None, ratings=None):
     report = json.loads(path.read_text(encoding="utf-8"))
     target = path.with_suffix(".html")
-    target.write_text(render(report, notes), encoding="utf-8")
+    target.write_text(render(report, notes, ratings), encoding="utf-8")
     return target
