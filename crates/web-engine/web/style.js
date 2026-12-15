@@ -397,7 +397,8 @@
         }
         let s = text
             .replace(/\/\*[\s\S]*?\*\//g, '')
-            .replace(/@(charset|import|namespace)\b[^;]*;/gi, '');
+            .replace(/@(charset|import|namespace)\b[^;{}]*;/gi, '')
+            .replace(/@layer\s+[-\w.\s,]+;/gi, '');
         page.stylesDirty = true;
         if (depth === 0 && !group?.scope && (!page.scripts || page.reduceStyles) && s.length > 4096) {
             const keys = pageKeys();

@@ -60,6 +60,7 @@ SCRIPTS = (
     "responsive",
     "boxes",
     "style",
+    "imports",
     "sheets",
     "component_styles",
     "url",

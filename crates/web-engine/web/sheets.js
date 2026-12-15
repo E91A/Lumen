@@ -253,7 +253,7 @@
                 !el.disabled &&
                 (el.localName !== 'style' || page.inlineStyle)
             )
-                addStyle(sheet._source(), el.media ? [el.media] : [], 0, sheet.href);
+                applySheet(sheet._source(), el.media, sheet.href, importedSheets.get(sheet));
         }
         if (page.inlineStyle)
             for (const sheet of adopted) if (!sheet.disabled) addStyle(sheet._source());

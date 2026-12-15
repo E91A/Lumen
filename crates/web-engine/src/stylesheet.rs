@@ -20,6 +20,7 @@ pub struct Rules<'a> {
     depth: usize,
     nesting: usize,
     copying: bool,
+    preamble: bool,
     quote: u8,
     escaped: bool,
     slash: bool,
@@ -52,6 +53,7 @@ impl<'a> Rules<'a> {
             depth: 0,
             nesting: 0,
             copying: false,
+            preamble: true,
             quote: 0,
             escaped: false,
             slash: false,
@@ -149,6 +151,7 @@ impl<'a> Rules<'a> {
     }
 
     fn open(&mut self) -> Option<()> {
+        self.preamble = false;
         let group = self.selector(true)?;
         self.head.clear();
         let include = self.result.len() > self.start;
@@ -170,6 +173,37 @@ impl<'a> Rules<'a> {
         self.start = self.result.len();
         self.skipping = false;
         self.head.clear();
+    }
+
+    fn statement(&mut self) -> Option<()> {
+        self.result.truncate(self.start);
+        if self.preamble && !self.skipping && self.depth == 0 {
+            let rule = core::str::from_utf8(&self.head)
+                .ok()?
+                .trim_start_matches('\u{feff}')
+                .trim();
+            let keyword = rule
+                .split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '@' | '-' | '_'))
+                .next()?;
+            if keyword.eq_ignore_ascii_case("@import") {
+                if rule.len() < self.limit - self.result.len() {
+                    self.result.try_reserve(rule.len() + 1).ok()?;
+                    self.result.extend_from_slice(rule.as_bytes());
+                    self.result.push(b';');
+                } else {
+                    self.limited = true;
+                    self.preamble = false;
+                }
+            } else if !keyword.eq_ignore_ascii_case("@charset")
+                && !keyword.eq_ignore_ascii_case("@layer")
+            {
+                self.preamble = false;
+            }
+        } else {
+            self.preamble = false;
+        }
+        self.reset();
+        Some(())
     }
 
     fn token(&mut self, byte: u8) -> Option<()> {
@@ -196,6 +230,7 @@ impl<'a> Rules<'a> {
         }
         match byte {
             b',' if !self.is_at_rule() => {
+                self.preamble = false;
                 self.selector(false)?;
                 self.head.clear()
             }
@@ -211,10 +246,7 @@ impl<'a> Rules<'a> {
                 }
                 self.reset()
             }
-            b';' => {
-                self.result.truncate(self.start);
-                self.reset()
-            }
+            b';' => self.statement()?,
             _ => self.append(byte)?,
         }
         Some(())
@@ -247,6 +279,9 @@ impl<'a> Rules<'a> {
             if self.slash {
                 self.slash = false;
                 if byte == b'*' {
+                    if self.preamble && !self.head.is_empty() {
+                        self.append(b' ')?;
+                    }
                     self.comment = true;
                     self.star = false;
                     continue;
@@ -303,6 +338,30 @@ pub fn filter(source: &str, keys: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imports_stay_at_the_start_of_filtered_style_sheets() {
+        let css = r#"@charset "UTF-8"; @layer theme, utility;
+            @IMPORT/*link*/url("base.css") screen;
+            @import 'spare.css';
+            .missing { color:red }
+            @import "late.css";
+            @media screen{ @import 'nested.css'; p{color:navy} }"#;
+        let result = filter(css, "p").unwrap();
+        assert!(
+            result.starts_with(r#"@IMPORT url("base.css") screen;@import 'spare.css';"#),
+            "{result}"
+        );
+        assert!(!result.contains("late.css"));
+        assert!(!result.contains("nested.css"));
+        assert!(result.contains("p{color:navy}"));
+        let bad = filter(
+            r#"@im/**/port "bad.css"; @import "also-bad.css"; p{color:red}"#,
+            "p",
+        )
+        .unwrap();
+        assert!(!bad.contains(".css"));
+    }
 
     #[test]
     fn keeps_source_order_selector_groups_and_conditional_effects() {
