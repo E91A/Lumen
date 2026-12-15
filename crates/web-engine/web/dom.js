@@ -1,7 +1,7 @@
     function walk(node, visit) {
         const stack = [...node.childNodes].reverse();
         let count = 0;
-        while (stack.length && count++ < LIMIT.nodes) {
+        while (stack.length && count++ < LIMIT.nodes + passiveLeaves) {
             const n = stack.pop();
             if (visit(n) === false) return n;
             for (let i = n.childNodes.length - 1; i >= 0; --i) stack.push(n.childNodes[i]);
@@ -56,12 +56,13 @@
     class Node extends EventTarget {
         constructor(kind, name) {
             super();
-            if (++lastId > LIMIT.nodes) throw new RangeError('Document node limit');
+            const leaf = kind === 3 && !page.scripts;
+            if (leaf && passiveLeaves < LIMIT.passiveLeaves) ++passiveLeaves;
+            if (++lastId > LIMIT.nodes + passiveLeaves) throw new RangeError('Document node limit');
             this._id = lastId;
             this.nodeType = kind;
             this.nodeName = name;
             this.parentNode = null;
-            const leaf = kind === 3 && !page.scripts;
             this.childNodes = leaf ? noChildren : [];
             if (!leaf) nodes.set(lastId, this);
         }

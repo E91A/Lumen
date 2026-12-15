@@ -69,7 +69,7 @@ async function test(page) {
     const grids = frame.nodes.filter(n => n.css?.columns).map(n => n.css.columns);
     const rows = frame.nodes.filter(n => n.runs?.length).map(n => [n.align,n.runs.map(r=>r.text).join(''),n.runs.map(r=>r.url||'')]);
     const anchored = frame.anchor == null ? null : frame.nodes[frame.anchor]?.runs?.map(r=>r.text).join('');
-    return {text, rows, anchored, waiting, draws, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    return {text, rows, anchored, waiting, draws, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -312,6 +312,16 @@ class DocumentPolicy(unittest.TestCase):
             )[0]
             self.assertEqual(result["requests"], ["CSS https://example.org/main.css"])
             self.assertIn([128, None], result["boxes"])
+
+    def test_compact_text_leaves_leave_room_for_the_article(self):
+        head = "<nav hidden>" + "<b>Item</b>" * 2350 + "</nav>"
+        html = head + "<main><p>Article</p></main>"
+        passive = dict(mode="READ", mask=66, nonce="", html=html)
+        short, crowded = evaluate([passive, dict(passive, html=html + "<b hidden>more</b>" * 2000)])
+        self.assertIn("Article", short["text"])
+        self.assertFalse(short["partial"])
+        self.assertIn("Article", crowded["text"])
+        self.assertTrue(crowded["partial"])
 
     def test_fragment_navigation_is_in_page_and_opens_disclosures(self):
         html = """

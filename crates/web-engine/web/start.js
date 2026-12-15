@@ -7,6 +7,7 @@
     const LIMIT = Object.freeze({
         nodes: 5120,
         markup: 4096,
+        passiveLeaves: 1536,
         depth: 44,
         get styles() {
             return page.scripts && !page.local ? 2048 : 768;
@@ -47,6 +48,7 @@
     const nodes = new Map();
     const styles = [];
     let lastId = 0;
+    let passiveLeaves = 0;
     let document;
     const dirty = () => {
         page.dirty = true;

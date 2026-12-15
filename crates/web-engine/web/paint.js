@@ -197,7 +197,7 @@
             }
 
             full = full || e._sensitive === 2 || (e._sensitive === 1 && changes.has(e));
-            if (full && lastId > 512 && ++visited % 240 === 0) port.collect();
+            if (full && lastId > 512 && ++visited % (page.scripts ? 240 : 384) === 0) port.collect();
             const c = full ? compute(e, parent, computed) : e._computed;
             const hidden = !c || c.raw.display === 'none' || c.raw.visibility === 'hidden';
             if (move && !sameStyle(e._computed, hidden ? undefined : c)) move = null;

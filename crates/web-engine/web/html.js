@@ -183,7 +183,7 @@
         }
 
         const maxNodes = fragment ? LIMIT.nodes - 8 : LIMIT.markup;
-        while (i < source.length && lastId < maxNodes) {
+        while (i < source.length && lastId < maxNodes + passiveLeaves) {
             if (source[i] !== '<') {
                 const j = source.indexOf('<', i);
                 text(source.slice(i, j < 0 ? undefined : j));
@@ -283,7 +283,7 @@
             }
         }
 
-        if (lastId >= maxNodes && i < source.length) page.incomplete = true;
+        if (lastId >= maxNodes + passiveLeaves && i < source.length) page.incomplete = true;
         for (const el of tags)
             if (el.localName === 'template') {
                 el.content.childNodes = el.childNodes;
