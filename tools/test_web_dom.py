@@ -120,7 +120,9 @@ async function test(page) {
         }
     }
     if(page.binary && requests.length===1){
-        const body=evaluate('new Uint8Array([255,216,255,1,0,9]).buffer');
+        const body=Number.isSafeInteger(page.binarySize)
+            ?evaluate('new ArrayBuffer('+page.binarySize+')')
+            :evaluate('new Uint8Array([255,216,255,1,0,9]).buffer');
         handler('BINARY\t1\t'+page.binary+(page.fresh?'\t'+page.fresh+'\t5':''),body);
         await new Promise(resolve=>setImmediate(resolve));
         handler();
@@ -2735,6 +2737,33 @@ document.querySelector('main').appendChild(icon);
             ],
         )
 
+    def test_direct_raster_files_have_a_separate_budget_from_fetch_and_vectors(self):
+        image = """<p>Preview</p><img id=item src="/photo.jpg"><script>
+        addEventListener("load",()=>document.title=document.getElementById("item").naturalWidth?"Drawn":"Skipped");
+        </script>"""
+        fetch = """<p>Preview</p><script>
+        fetch("/photo.jpg").then(()=>document.title="Fetched",()=>document.title="Denied")
+        </script>"""
+        case = dict(mode="ACTIVE", mask=330, nonce="", html=image, binary="image/jpeg", image=True)
+        small = 120 * 1024
+        max_file = 384 * 1024
+        results = evaluate(
+            [
+                dict(case, binarySize=max_file),
+                dict(case, binary="image/png", binarySize=max_file),
+                dict(case, binary="image/webp", binarySize=max_file),
+                dict(case, binarySize=max_file + 1),
+                dict(case, binary="image/svg+xml", binarySize=small + 1),
+                dict(case, binary="image/gif", binarySize=small + 1),
+                dict(case, html=fetch, binarySize=small),
+                dict(case, html=fetch, binarySize=small + 1),
+            ]
+        )
+        self.assertEqual(
+            [result["title"] for result in results],
+            ["Drawn"] * 3 + ["Skipped"] * 3 + ["Fetched", "Denied"],
+        )
+
     def test_image_density_corrects_dimensions_and_preserves_intrinsic_ratio(self):
         html = """
         <img id=item srcset='/hi.png 2x'><script>
@@ -3025,6 +3054,96 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(allowed["requests"], ["XIMAGE https://cdn.example.org/photo.jpg"])
         self.assertEqual(disabled["requests"], [])
         self.assertEqual(unavailable["requests"], [])
+
+    def test_imports_keep_their_own_base_and_precede_local_rules(self):
+        html = """
+        <link rel=stylesheet href="/theme/screen.css">
+        <p>Title</p><main>Story</main><section>Section</section>
+        <script>document.body.setAttribute("class","ready");</script>"""
+        serve = {
+            "CSS https://example.org/theme/screen.css": """@charset "UTF-8"; @layer theme, widgets;
+            @import url('parts/one.css?v=2') screen and (min-width:600px);
+            @import "../two.css" supports(display: grid);
+            p{width:125px}""",
+            "CSS https://example.org/theme/parts/one.css?v=2": """
+            @import url(../colors.css); p{width:99px} main{width:97px}""",
+            "CSS https://example.org/theme/colors.css": """
+            @import url(screen.css); p{height:56px} main{width:10px}""",
+            "CSS https://example.org/two.css": "section{width:157px}",
+        }
+        active = dict(mode="ACTIVE", mask=67, nonce="", serve=serve, html=html)
+        for page in evaluate([active, dict(active, mode="READ")]):
+            self.assertEqual(page["requests"], list(serve))
+            self.assertIn([125, 56], page["boxes"], page)
+            self.assertIn([97, None], page["boxes"])
+            self.assertIn([157, None], page["boxes"])
+            self.assertEqual(page["report"][5], 4)
+
+    def test_imports_have_no_authority_over_other_origins_or_local_files(self):
+        html = """
+        <style>
+        @import "https://cdn.example.org/other.css";
+        @import "http://example.org/unsafe.css";
+        @import "data:text/css,p%7Bwidth:30px%7D";
+        @import url("//cdn.example.org/style.css");
+        @import url(deny.css) supports(unknown: invalid);
+        @import "print.css" print;
+        @import url(please.js);
+        @import "allow.css";
+        main{height:43px}
+        @import "late.css";
+        </style>
+        <main>Text</main>"""
+        serve = {"CSS https://example.org/allow.css": "main{width:284px}"}
+        params = dict(
+            mode="READ", mask=3, nonce="", serve=serve, html=html, external=True, allowExternal=True
+        )
+        allowed, off, local, no_inline = evaluate(
+            [params, dict(params, mask=2), dict(params, mode="LOCAL"), dict(params, mask=1)]
+        )
+        self.assertEqual(allowed["requests"], list(serve))
+        self.assertIn([284, 43], allowed["boxes"])
+        self.assertEqual(off["requests"], [])
+        self.assertEqual(local["requests"], [])
+        self.assertEqual(no_inline["requests"], [])
+        self.assertIn([None, 43], off["boxes"])
+
+    def test_cross_origin_styles_cannot_initiate_imports(self):
+        html = '<link rel=stylesheet href="https://cdn.example.org/layout.css"><p>Body</p>'
+        serve = {
+            "XCSS https://cdn.example.org/layout.css": '@import "https://example.org/site.css"; @import "fonts.css"; p{width:69px}'
+        }
+        case = dict(
+            mode="READ", html=html, mask=3, nonce="", external=True, allowExternal=True, serve=serve
+        )
+        page = evaluate([case])[0]
+        self.assertEqual(page["requests"], list(serve))
+        self.assertIn([69, None], page["boxes"])
+
+    def test_import_budget_and_nested_cycles(self):
+        def sheet(css):
+            return dict(
+                mode="READ",
+                mask=3,
+                nonce="",
+                html=f"<style>{css}p{{height:10px}}</style><p>Demo</p>",
+                serve={},
+            )
+
+        urls = [f"CSS https://example.org/{i}.css" for i in range(12)]
+        root = sheet('@import "0.css";')
+        root["serve"] = {
+            url: f'@import "{i + 1}.css";p{{width:{100 + i}px}}' for i, url in enumerate(urls)
+        }
+        burst = sheet("".join(f'@import "{i}.css";' for i in range(12)))
+        repeated = sheet('@import "0.css";@import "0.css";')
+        repeated["serve"] = {urls[0]: '@import "0.css";p{width:88px}'}
+        chain, many, repeat = evaluate([root, burst, repeated])
+        self.assertEqual(chain["requests"], urls[:3])
+        self.assertIn([100, 10], chain["boxes"])
+        self.assertEqual(many["requests"], urls[:8])
+        self.assertEqual(repeat["requests"], [urls[0]])
+        self.assertIn([88, 10], repeat["boxes"])
 
     def test_external_styles_do_not_grant_script_or_fetch_access(self):
         html = """
