@@ -97,6 +97,14 @@ fn decode(data: &[u8]) -> Option<Bitmap> {
     }
 }
 
+fn alpha_mask(pixels: &mut [u8], color: u32) {
+    let [a, r, g, b] = color.to_be_bytes();
+    for pixel in pixels.chunks_exact_mut(4) {
+        let opacity = (u16::from(pixel[3]) * u16::from(a) + 127) / 255;
+        pixel.copy_from_slice(&[r, g, b, opacity as u8]);
+    }
+}
+
 fn invert_pixels(pixels: &mut [u8], amount: u8) {
     if amount == 0 {
         return;
@@ -262,6 +270,7 @@ impl Pictures {
         image: Bounds,
         clip: Bounds,
         invert: u8,
+        mask: Option<u32>,
         out: &mut Builder,
     ) -> Option<bool> {
         let Some(p) = self.decoded.get(usize::from(index).wrapping_sub(1)) else {
@@ -301,12 +310,15 @@ impl Pictures {
         let stride = usize::from(p.width) * 4;
         let source = p.rgba.get(y0 * stride + x0 * 4..)?;
         let pixels = out.raster_from(area, width, height, source, stride)?;
+        if let Some(color) = mask {
+            alpha_mask(pixels, color);
+        }
         invert_pixels(pixels, invert);
         Some(true)
     }
 
     pub fn paint(&self, index: u8, area: Bounds, invert: u8, out: &mut Builder) -> Option<bool> {
-        self.crop(index, area, area, invert, out)
+        self.crop(index, area, area, invert, None, out)
     }
 }
 

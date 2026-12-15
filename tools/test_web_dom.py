@@ -20,7 +20,7 @@ async function test(page) {
         stage() {},
         collect() {},
         now: () => clock,
-        image: () => 0,
+        image: () => page.image ? (1<<22)|(15<<11)|15:0,
         bounds: () => null,
         schedule() {},
         draw(text, batch) {
@@ -74,7 +74,8 @@ async function test(page) {
     const rows = frame.nodes.filter(n => n.runs?.length).map(n => [n.align,n.runs.map(r=>r.text).join(''),n.runs.map(r=>r.url||'')]);
     const anchored = frame.anchor == null ? null : frame.nodes[frame.anchor]?.runs?.map(r=>r.text).join('');
     const cells = frame.nodes.filter(n=>n.css?.row&&n.css.column).map(n=>[(n.runs||[]).map(r=>r.text).join('').trim(),n.css.row,n.css.column,n.css.padding,n.background]);
-    return {text, rows, cells, anchored, waiting, draws, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const masks=frame.nodes.filter(n=>n.texture?.mask).map(n=>[n.texture.mask,n.texture.fit,n.texture.repeat,n.background]);
+    return {text, rows, cells, masks, anchored, waiting, draws, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -467,6 +468,19 @@ class DocumentPolicy(unittest.TestCase):
         )
         self.assertIn([20, 49], sizes)
         self.assertEqual(len(sizes), 3)
+
+    def test_alpha_masks_need_data_image_permission_and_a_solid_fill(self):
+        html = """
+        <p>Icons</p>
+        <div style="background:currentColor;color:#246bad;-webkit-mask:url('data:image/svg+xml,%3Csvg%2F%3E') no-repeat center / contain"></div>
+        <div style="mask-image:url(https://different.example.org/b.svg);background:#dd4455"></div>
+        """
+        yes, no = evaluate(
+            [dict(mode="READ", mask=m, nonce="", html=html, image=True) for m in (18, 2)]
+        )
+        self.assertEqual(yes["masks"], [[0xFF246BAD, "contain", "no-repeat", None]])
+        self.assertEqual(no["masks"], [])
+        self.assertEqual(yes["requests"] + no["requests"], [])
 
     def test_table_tracks_share_cell_widths_and_honor_spans(self):
         html = """

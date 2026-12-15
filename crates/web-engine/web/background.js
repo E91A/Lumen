@@ -14,7 +14,7 @@
                 for (const word of splitOutside(parts[i], /\s/)) {
                     if (/^url\(/i.test(word)) image = word;
                     else if (/^(repeat(-[xy])?|no-repeat)$/.test(word)) repeat = word;
-                    else if (color(word, -1) !== -1) ink = word;
+                    else if (color(word, -1) !== -1 || /^currentcolor$/i.test(word)) ink = word;
                     else if (
                         /^(?:auto|cover|contain|top|left|bottom|right|center|[-.0-9]|calc\()/.test(word)
                     )
@@ -47,9 +47,9 @@
         return attempt(() => new URL(src, base || page.location.href).href) || '';
     }
 
-    function placementForBackground(style, index) {
+    function placementForBackground(style, index, prefix = 'background-') {
         function layer(name, fallback) {
-            const value = style.raw['background-' + name];
+            const value = style.raw[prefix + name];
             if (!value) return fallback;
             const parts = splitOutside(value, /,/);
             return parts[index % parts.length] || fallback;
@@ -106,4 +106,27 @@
         box.backdrop = p.id;
         box.texture = placementForBackground(style, index);
         box.texture.natural = [p.width, p.height];
+    }
+
+    function maskBackground(element, style, box) {
+        const image = style.raw['mask-image'];
+        if (
+            !style.background ||
+            !page.dataImages ||
+            style.raw['mask-mode'] === 'luminance' ||
+            !image ||
+            style.raw['background-image']?.includes('url(')
+        )
+            return false;
+        if (element.childNodes.some(n => n.nodeType === 1 || (n.nodeType === 3 && n.data.trim())))
+            return false;
+        const url = backgroundSource(image);
+        if (!/^data:image\//i.test(url)) return false;
+        const picture = imageSource(url);
+        if (!picture?.id) return false;
+        box.backdrop = picture.id;
+        box.texture = placementForBackground(style, 0, 'mask-');
+        box.texture.natural = [picture.width, picture.height];
+        box.texture.mask = style.background;
+        return true;
     }

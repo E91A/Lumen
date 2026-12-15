@@ -5,15 +5,20 @@
         if (/^--[\w-]+$/.test(name)) return true;
         switch (name) {
             case 'display':
-                return /^(none|block|inline|inline-block|(?:inline-)?(?:grid|flex))$/.test(v);
+                return /^(none|block|inline|inline-block|table-cell|table-row|(?:inline-)?(?:grid|flex|table))$/.test(
+                    v
+                );
             case 'position':
-                return /^(static|absolute|relative)$/.test(v);
+                return /^(static|absolute|relative|fixed)$/.test(v);
             case 'box-sizing':
                 return /^(content-box|border-box)$/.test(v);
             case 'color':
             case 'background-color':
             case 'border-color':
                 return color(v, -1) !== -1 || v === 'currentcolor';
+            case 'mask-image':
+            case '-webkit-mask-image':
+                return v === 'none' || /^url\(\s*['"]?data:image\//.test(v);
             case 'aspect-ratio':
                 return /^\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?$/.test(v);
             case 'grid-template-columns':

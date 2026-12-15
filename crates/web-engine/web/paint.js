@@ -382,9 +382,11 @@
                 if (!m[1] && !m[3]) box.css = { ...css, margin: [m[0], null, m[2], null] };
             }
             if (el.localName === 'input' && el.type.toLowerCase() === 'password') password = true;
-            if (c.raw['background-image']) backgroundImage(el, c, box);
+            if (!c.raw['mask-image'] || !maskBackground(el, c, box)) {
+                if (c.raw['background-image']) backgroundImage(el, c, box);
+                if (c.background) box.background = c.background;
+            }
             imageFilter(c, box);
-            if (c.background) box.background = c.background;
             if (css.border) box.stroke = c.stroke;
             if (css.edges) box.strokes = c.strokes;
             if (c.radius) box.radius = c.radius;

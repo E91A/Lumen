@@ -551,3 +551,23 @@ fn table_rows_past_thirty_two_retain_their_own_position() {
     assert_eq!(page.target(2, 24), Some((2, "")));
     assert_eq!(page.target(40, 24), Some((3, "")));
 }
+
+#[test]
+fn alpha_masks_apply_color_on_the_output_only() {
+    let mut images = crate::pictures::Pictures::default();
+    let data = br#"<svg viewBox="0 0 2 1"><rect width="1" height="1" fill="red"/></svg>"#;
+    images.vector(data, 1).unwrap();
+    let scene=br#"{"width":120,"height":120,"nodes":[{},
+        {"parent":0,"backdrop":1,"css":{"size":[2,1]},"texture":{"mask":2148676694,"natural":[2,1],"repeat":"no-repeat"}},
+        {"parent":0,"backdrop":1,"css":{"size":[2,1]}}]}"#;
+    let bytes = Stream::default().finish(scene, &images).unwrap();
+    let page = Frame::parse(&bytes).unwrap();
+    let mut rasters = page.items().filter_map(|item| match item {
+        Item::Raster { rgba, .. } => Some(rgba),
+        _ => None,
+    });
+    let painted = rasters.next().unwrap();
+    assert_eq!(&painted[..4], &[0x12, 0x34, 0x56, 0x80]);
+    assert_eq!(painted[7], 0);
+    assert_eq!(&rasters.next().unwrap()[..4], &[255, 0, 0, 255]);
+}

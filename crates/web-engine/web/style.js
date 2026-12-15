@@ -96,6 +96,11 @@
     ]);
 
     function expand(key, value, rtl = false) {
+        if (key.startsWith('-webkit-mask')) key = key.slice(8);
+        if (key === 'mask')
+            return background(value)
+                .filter(([name]) => name !== 'background-color')
+                .map(([name, value]) => [name.replace('background-', 'mask-'), value]);
         if (key === 'border' || key.startsWith('border-')) return borderValues(key, value, rtl);
         if (key === 'overflow') {
             const [x, y = x] = splitOutside(value, /\s/);
@@ -424,7 +429,9 @@
             )
         );
         const ink = color(raw.color, parent?.ink ?? 0xff20242a);
-        const background = color(raw['background-color']);
+        const background = /^currentcolor$/i.test(raw['background-color'])
+            ? ink
+            : color(raw['background-color']);
         const fontIndex = fontId(raw, font);
         const result = { raw, vars, font, line, ink, background, fontIndex, imageBase };
         if (table) table.set(key, result);

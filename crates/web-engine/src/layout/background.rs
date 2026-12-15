@@ -10,6 +10,7 @@ pub(super) struct Texture {
     size: Vec<Length>,
     fit: String,
     repeat: String,
+    mask: Option<u32>,
 }
 
 fn resolve(value: Option<&Length>, base: f32) -> Option<f32> {
@@ -108,7 +109,7 @@ impl Texture {
                     y: area.y + y,
                     ..tile
                 };
-                if !images.crop(index, target, area, invert, out)? {
+                if !images.crop(index, target, area, invert, self.mask, out)? {
                     return Some(());
                 }
                 if !repeat || !repeat_x {
