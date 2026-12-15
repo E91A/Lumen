@@ -116,7 +116,8 @@
     function compound(source, depth) {
         const tests = [];
         let weight = 0,
-            index = '*';
+            index = '*',
+            alternatives;
         const tag = /^[a-z][\w-]*|^\*/i.exec(source);
         if (tag) {
             source = source.slice(tag[0].length);
@@ -172,9 +173,12 @@
                 weight += 100;
                 source = source.slice(attr[0].length);
             } else if (pseudo) {
-                const [, key, arg] = pseudo;
+                const key = pseudo[1].toLowerCase(),
+                    arg = pseudo[2];
+                let score = 100;
                 switch (key) {
                     case 'root':
+                        index = 'html';
                         tests.push(e => e === document.documentElement);
                         break;
                     case 'modal':
@@ -209,6 +213,7 @@
                         break;
                     case 'link':
                     case 'any-link':
+                        if (index === '*') index = 'a';
                         tests.push(e => e.localName === 'a' && e.hasAttribute('href'));
                         break;
                     case 'hover':
@@ -242,18 +247,37 @@
                         if (depth > 2 || !arg) return null;
                         const options = selectors(arg, depth + 1);
                         if (!options.length) return null;
+                        score = key === 'where' ? 0 : Math.max(...options.map(option => option.weight));
+                        if (key !== 'not' && index === '*') {
+                            const keys = new Set(options.map(option => option.index));
+                            if (!keys.has('*')) {
+                                if (keys.size === 1) index = options[0].index;
+                                else if (
+                                    keys.size <= 12 &&
+                                    (!alternatives || keys.size < alternatives.length)
+                                )
+                                    alternatives = Array.from(keys);
+                            }
+                        }
                         tests.push(e => matchesAny(e, options) !== (key === 'not'));
                         break;
                     }
                     default:
                         return null;
                 }
-                if (key !== 'where') weight += 100;
+                weight += score;
                 source = source.slice(pseudo[0].length);
             } else return null;
         }
         if (source.length || (!tag && !tests.length)) return null;
-        return { weight, index, ok: e => !!e && tests.every(t => t(e)) };
+        const ok =
+            tests.length === 1
+                ? tests[0]
+                : e => {
+                      for (const test of tests) if (!test(e)) return false;
+                      return true;
+                  };
+        return { weight, index, alternatives: index === '*' ? alternatives : undefined, ok };
     }
 
     function selectors(input, depth = 0, cache = null) {
@@ -265,7 +289,8 @@
                 weight = 0,
                 valid = true,
                 index = '*',
-                dynamic = 0;
+                dynamic = 0,
+                alternatives;
             const tokens = splitOutside(raw, /\s/, true);
             for (const token of tokens) {
                 if (['>', '+', '~'].includes(token)) {
@@ -290,11 +315,12 @@
                     break;
                 }
                 index = simple.index;
+                alternatives = simple.alternatives;
                 parts.push({ ok: simple.ok, relation, index });
                 relation = ' ';
                 weight += simple.weight;
             }
-            if (valid && parts.length) result.push({ weight, parts, index, dynamic });
+            if (valid && parts.length) result.push({ weight, parts, index, dynamic, alternatives });
         }
         return result;
     }
@@ -302,14 +328,16 @@
     function matches(element, selector) {
         const parts = selector.parts;
         let e = element;
-        if (!parts.at(-1).ok(e)) return false;
+        if (!e || !parts[parts.length - 1].ok(e)) return false;
         for (let i = parts.length - 2; i >= 0; i--) {
             const kind = parts[i + 1].relation;
-            const next = n =>
-                kind === '+' || kind === '~' ? n.previousElementSibling : n.parentElement;
-            e = next(e);
-            if (kind === ' ' || kind === '~') while (e && !parts[i].ok(e)) e = next(e);
-            if (!e || !parts[i].ok(e)) return false;
+            const sibling = kind === '+' || kind === '~';
+            const test = parts[i].ok;
+            e = sibling ? e.previousElementSibling : e.parentElement;
+            if (kind === ' ' || kind === '~') {
+                while (e && !test(e)) e = sibling ? e.previousElementSibling : e.parentElement;
+                if (!e) return false;
+            } else if (!e || !test(e)) return false;
         }
         return true;
     }

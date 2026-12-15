@@ -1048,6 +1048,47 @@ class DocumentPolicy(unittest.TestCase):
            document.title='Passed';
         </script>""")
 
+    def test_pseudo_class_index_keeps_cascade_order_and_uses_argument_specificity(self):
+        html = """
+        <style>
+        :root {--width:144px}
+        :where(:root){--width:99px}
+        :where(#one, .ready, [role]){height:39px}
+        #one {height:43px}
+        :is(#missing, .ready, [role]) {width:var(--width)}
+        .ready {width:33px}
+        :where(.ready, [role]) {height:25px}
+        :link{width:24px}
+        </style>
+        <div id=one class=ready role=alert>One</div><div role=button>Two</div>
+        <div class=ready>Three</div><div>Four</div><a href="/page" style="display:block">Link</a>
+        """
+        page = dict(html=html, mode="ACTIVE", mask=66, nonce="")
+        for result in evaluate([page, dict(page, mode="READ")]):
+            self.assertEqual(result["boxes"], [[144, 43], [144, 25], [144, 25], [24, None]], result)
+
+    def test_alternative_selectors_track_state_and_late_classes(self):
+        self.check_script("""
+        <title>Waiting</title>
+        <style>:is(.on, .also, [ready]){height:60px}
+        :is(button:focus, #two:hover) {width:199px}
+        :not(.on,#nothing){color:purple}
+        button{color:green}</style>
+        <button id=one>One</button><button id=two>Two</button>
+        <script>
+        const item = document.getElementById('one');
+        const view = getComputedStyle(item);
+        if(view.height!=='60px' && view.color==='purple'){
+            item.className='on also';
+            item.focus();
+            if(view.height==='60px' && view.color==='green' && view.width==='199px'){
+                item.removeAttribute('class');
+                item.setAttribute('ready','');
+                if(view.height==='60px' && view.color==='purple')document.title='Passed';
+            }
+        }
+        </script>""")
+
     def test_parent_and_attribute_selectors_track_cascade_and_class_changes(self):
         self.check_script("""
         <title>Waiting</title><style>

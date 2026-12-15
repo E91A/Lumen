@@ -218,8 +218,15 @@
         if (!canMatch(rule)) return;
         const entry = { rule, declarations, media, order: group ? group.order++ : styleOrder++ };
         styles.push(entry);
-        let list = styleIndex.get(rule.index);
-        if (!list) styleIndex.set(rule.index, (list = []));
+        if (rule.alternatives) {
+            for (const key of rule.alternatives) registerStyle(entry, key);
+        } else registerStyle(entry, rule.index);
+    }
+
+    function registerStyle(entry, key) {
+        const { rule } = entry;
+        let list = styleIndex.get(key);
+        if (!list) styleIndex.set(key, (list = []));
         const direct =
             rule.parts?.at(-1)?.relation === '>' && rule.parts.length > 1
                 ? rule.parts.at(-2).index
@@ -422,7 +429,10 @@
 
     function compute(el, parent, cache = null) {
         const matched = [];
+        let previous;
         for (const entry of applicable(el)) {
+            if (entry === previous) continue;
+            previous = entry;
             if (entry.rule.dynamic && !page.scripts)
                 el._sensitive = Math.max(el._sensitive || 0, entry.rule.dynamic);
             if (
