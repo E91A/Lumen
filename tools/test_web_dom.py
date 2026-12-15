@@ -92,8 +92,16 @@ async function test(page) {
     const before = (frame?.nodes||[]).flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
     for (const key of page.keys||[]) {
         if (typeof key==='object' && key.click) {
-            const node=frame.nodes.flatMap(b=>b.runs||[]).find(r=>r.node&&r.text===key.click)
-                ??frame.nodes.find(b=>b.node&&b.runs?.some(r=>r.text===key.click));
+            let node=frame.nodes.flatMap(b=>b.runs||[]).find(r=>r.node&&r.text===key.click);
+            if(!node) {
+                let box=frame.nodes.find(b=>b.runs?.some(r=>r.text===key.click));
+                for(let depth=0;box&&depth<frame.nodes.length;depth++){
+                    if(box.node){node=box;break;}
+                    const parent=frame.nodes[box.parent];
+                    if(!parent||parent===box)break;
+                    box=parent;
+                }
+            }
             if(!node)throw new Error('Missing click target '+key.click);
             handler('CLICK\t'+node.node);
         } else handler('KEY\t0\n'+key);
@@ -269,6 +277,168 @@ class DocumentPolicy(unittest.TestCase):
         self.assertIn("Remove", before["text"])
         self.assertNotIn("Remove", removed["text"])
         self.assertEqual([before["rings"], removed["rings"], after["rings"]], [1, 0, 1])
+
+    def test_labels_toggle_css_with_or_without_script(self):
+        html = """
+        <style>
+        #toggle,nav{display:none}
+        #toggle:checked ~ nav{display:block}
+        </style>
+        <input type=checkbox id=toggle>
+        <label for=toggle><span>Menu</span></label>
+        <nav>Chapters</nav>"""
+        for mode in ("ACTIVE", "STYLED"):
+            case = dict(mode=mode, mask=66, nonce="", html=html)
+            click = {"click": "Menu"}
+            opened, closed = evaluate([dict(case, keys=[click]), dict(case, keys=[click, click])])
+            self.assertNotIn("Chapters", opened["before"])
+            self.assertIn("Chapters", opened["text"])
+            self.assertNotIn("Chapters", closed["text"])
+            self.assertEqual(opened["requests"], [])
+
+    def test_wrapped_label_focus_and_checkbox_event_order(self):
+        html = """
+        <label>Pick<input id=feature type=checkbox></label>
+        <input id=field type=search><label for=field>Query</label>
+        <output></output>
+        <script>
+        const box=document.getElementById('feature');
+        const field=document.getElementById('field');
+        const events=[];
+        box.indeterminate=true;
+        for(const kind of ['click','input','change'])box.addEventListener(kind,()=>{
+            if(box.checked&&!box.indeterminate)events.push(kind);
+        });
+        field.oninput=()=>{
+            if(events.join(',')==='click,input,change'&&document.activeElement===field)
+                document.querySelector('output').textContent='Ready '+field.value;
+        };
+        </script>"""
+        result = evaluate(
+            [
+                dict(
+                    mode="ACTIVE",
+                    mask=66,
+                    nonce="",
+                    html=html,
+                    keys=[{"click": "Pick"}, {"click": "Query"}, "h", "i"],
+                )
+            ]
+        )[0]
+        self.assertIn("Ready hi", result["text"])
+        self.assertEqual(result["requests"], [])
+
+    def test_canceled_checkbox_and_label_activation_restores_state(self):
+        self.check_script("""
+        <label for=x>Toggle</label><input id=x type=checkbox>
+        <script>
+        const label=document.querySelector('label'), box=label.control;
+        box.indeterminate=true;
+        let calls=0,events=0;
+        box.oninput=box.onchange=()=>events++;
+        box.onclick=event=>{
+            box.click();
+            calls+=box.checked&&!box.indeterminate?1:100;
+            event.preventDefault();
+        };
+        label.click();
+        label.onclick=event=>event.preventDefault();
+        label.click();
+        if(calls===1&&!events&&!box.checked&&box.indeterminate)document.title='Passed';
+        </script>""")
+
+    def test_labels_resolve_in_the_same_tree_and_skip_hidden_controls(self):
+        self.check_script("""
+        <input id=x type=checkbox><div id=host></div>
+        <div id=duplicate></div><input id=duplicate type=checkbox>
+        <label for=duplicate id=a>Ignore</label>
+        <label id=b><input type=hidden><input type=checkbox></label>
+        <script>
+        const root=document.getElementById('host').attachShadow({mode:'closed'});
+        root.innerHTML='<label for=x>Pick</label><input id=x type=checkbox>';
+        const label=root.querySelector('label'), box=root.querySelector('input');
+        const outer=document.getElementById('x'), wrapped=document.getElementById('b');
+        label.click();
+        wrapped.click();
+        if(!document.getElementById('a').control&&label.control===box&&box.checked&&
+            !outer.checked&&wrapped.control.checked)document.title='Passed';
+        </script>""")
+
+    def test_radio_activation_is_scoped_and_reversible(self):
+        self.check_script("""
+        <form><input type=radio name=group id=one checked>
+        <input type=radio name=group id=two></form>
+        <form><input type=radio name=group id=three checked></form>
+        <script>
+        const [one,two,three]=document.querySelectorAll('input');
+        let changes=0,observed=false;
+        two.onchange=()=>changes++;
+        two.onclick=event=>{
+            observed=!one.checked&&two.checked&&three.checked;
+            event.preventDefault();
+        };
+        two.click();
+        const restored=one.checked&&!two.checked&&changes===0;
+        two.onclick=null;
+        two.click();
+        two.click();
+        if(observed&&restored&&changes===1&&!one.checked&&two.checked&&three.checked)
+            document.title='Passed';
+        </script>""")
+
+    def test_labels_do_not_submit_search_forms_or_accept_private_input(self):
+        html = """
+        <form action=/find><input type=search name=q value=abc>
+        <label for=go>Search</label><button id=go>Go</button></form>
+        <label for=p>Private</label><input id=p type=password>
+        <fieldset disabled><input id=c type=checkbox></fieldset>
+        <label for=c>Disabled</label><div></div>
+        <script>
+        const box=document.getElementById('c'), field=document.getElementById('p');
+        box.onchange=field.onfocus=()=>document.title='Unexpected';
+        </script>"""
+        result = evaluate(
+            [
+                dict(
+                    mode="ACTIVE",
+                    mask=66,
+                    nonce="",
+                    html=html,
+                    keys=[{"click": "Search"}, {"click": "Disabled"}, {"click": "Private"}, "a"],
+                )
+            ]
+        )[0]
+        self.assertEqual(result["requests"], [])
+        self.assertNotEqual(result["title"], "Unexpected")
+        self.assertTrue(result["password"])
+
+    def test_control_labels_follow_reassociation_without_crossing_a_shadow_root(self):
+        self.check_script("""
+        <label id=first for=q>Outside</label>
+        <label id=inside><input type=hidden><input id=q></label>
+        <div id=host></div>
+        <script>
+        const q=document.getElementById('q');
+        const root=document.getElementById('host').attachShadow({mode:'open'});
+        root.innerHTML='<label for=q>Other</label><input id=q>';
+        const list=q.labels;
+        const initial=list instanceof NodeList&&list.length===2&&list.item(0).id==='first'&&
+            list[1].id==='inside'&&root.querySelector('input').labels.length===1;
+        list[0].htmlFor='other';
+        if(initial&&q.labels===list&&list.length===1&&list[0].id==='inside'&&
+           document.querySelector('input[type=hidden]').labels===null) document.title='Passed';
+        </script>""")
+
+    def test_fieldset_disables_controls_except_for_the_first_legend(self):
+        self.check_script("""
+        <fieldset disabled><legend><input id=a type=checkbox></legend>
+        <input id=b type=checkbox><legend><input id=c type=checkbox></legend></fieldset>
+        <script>
+        const [a,b,c]=document.querySelectorAll('input');
+        for (const field of [a,b,c]) field.click();
+        if(a.checked&&!b.checked&&!c.checked&&a.matches(':enabled')&&
+           b.matches(':disabled')&&c.matches(':disabled'))document.title='Passed';
+        </script>""")
 
     def test_keyboard_activates_click_links_with_no_navigation_target(self):
         html = """

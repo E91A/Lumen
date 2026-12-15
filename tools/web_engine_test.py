@@ -360,6 +360,30 @@ visible.observe(target);
 window.addEventListener('scroll',paint);
 </script>"""
 
+LABELS = b"""<!doctype html><meta charset="utf-8"><title>Control labels</title>
+<style>
+body{margin:0}
+label{display:block;width:220px;height:60px;background:#d7e3ef;color:#152940}
+input{display:none}
+nav{display:block;width:320px;height:95px;background:#a92124}
+#menu:checked ~ nav{background:#208760}
+</style>
+<input type=checkbox id=menu>
+<label for=menu><span>Menu</span></label>
+<nav></nav>
+<script>
+const box=document.getElementById('menu');
+const title=document.querySelector('label');
+const events=[];
+box.addEventListener('click',()=>events.push(box.checked?'open':'closed'));
+box.addEventListener('input',()=>events.push('input'));
+box.addEventListener('change',()=>{
+    events.push('change');
+    if(events.join(',')==='open,input,change,closed,input,change')
+        title.style.backgroundColor='#2464be';
+});
+</script>"""
+
 LOOP = b"""<!doctype html><title>Time limit</title><p>Script disabled.</p>
 <script>let i=0; for (;;) { i = (i + 1) & 255; }</script>"""
 
@@ -542,22 +566,10 @@ def local(g, p, total):
         "PASS  deferred ES modules, two imports, import map, top-level await and blocked external modules",
         flush=True,
     )
-    mark = len(g.log())
-    g.key("alt", "f4")
-    g.wait("focus=Some(Files)", after=mark)
-    time.sleep(0.5)
-    g.key("down")
-    g.key("ret")
-    g.wait("WEB frame=1 ", after=mark, timeout=35)
+    next_document(g)
     pixel(g, "web-large-sheet", (361, 233), (26, 117, 93))
     print("PASS  matched a late media rule after 2,500 unrelated CSS selectors", flush=True)
-    mark = len(g.log())
-    g.key("alt", "f4")
-    g.wait("focus=Some(Files)", after=mark)
-    time.sleep(0.4)
-    g.key("down")
-    g.key("ret")
-    g.wait("WEB frame=1 ", after=mark, timeout=35)
+    next_document(g)
     pixel(g, "web-dynamic-off", (291, 260), (169, 33, 36))
     p.click(895, 649)
     pixel(g, "web-dynamic-on", (291, 260), (32, 135, 96))
@@ -567,13 +579,7 @@ def local(g, p, total):
         "PASS  resource integrity, live DOM order, styles, dynamic SVG, source reflection and UTF-8",
         flush=True,
     )
-    mark = len(g.log())
-    g.key("alt", "f4")
-    g.wait("focus=Some(Files)", after=mark)
-    time.sleep(0.4)
-    g.key("down")
-    g.key("ret")
-    g.wait("WEB frame=1 ", after=mark, timeout=35)
+    next_document(g)
     pixel(g, "web-observe-off", (361, 233), (169, 33, 36))
     p.click(895, 649)
     pixel(g, "web-observe-panel", (361, 233), (36, 100, 190))
@@ -583,10 +589,11 @@ def local(g, p, total):
         "PASS  measured content and border boxes, nested intersections, Page Down and script scroll",
         flush=True,
     )
+    check_labels(g, p)
     check_watchdog(g, p, background_app=False)
     check_watchdog(g, p, background_app=True)
 
-def check_watchdog(g, p, *, background_app):
+def next_document(g):
     mark = len(g.log())
     g.key("alt", "f4")
     g.wait("focus=Some(Files)", after=mark)
@@ -594,6 +601,25 @@ def check_watchdog(g, p, *, background_app):
     g.key("down")
     g.key("ret")
     g.wait("WEB frame=1 ", after=mark, timeout=35)
+
+def check_labels(g, p):
+    next_document(g)
+    for mode in ("styled", "active"):
+        if mode == "active":
+            mark = len(g.log())
+            p.click(895, 649)
+            g.wait("WEB frame=1 ", after=mark, timeout=30)
+        step = "web-label-" + mode
+        pixel(g, step + "-start", (298, 282), (169, 33, 36))
+        p.click(254, 188)
+        pixel(g, step + "-open", (298, 282), (32, 135, 96))
+        p.click(254, 188)
+        pixel(g, step + "-closed", (298, 282), (169, 33, 36))
+    pixel(g, "web-label-events", (419, 221), (36, 100, 190))
+    print("PASS  CSS and scripted label toggles, click, input and change event order", flush=True)
+
+def check_watchdog(g, p, *, background_app):
+    next_document(g)
     time.sleep(0.6)
     mark = len(g.log())
     p.click(895, 649)
@@ -650,6 +676,7 @@ def run():
             (b"LAYOUT  HTM", "Layout test.html", STYLESHEET),
             (b"MUTATE  HTM", "Live styles.html", MUTATION),
             (b"OBSERVE HTM", "Measured elements.html", OBSERVE),
+            (b"LABELS  HTM", None, LABELS),
             (b"DELAY   HTM", None, TIMER_LOOP),
             (b"LOOP    HTM", None, LOOP),
         ]
