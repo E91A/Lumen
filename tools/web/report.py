@@ -44,6 +44,14 @@ RATINGS = {
 }
 
 NAMES = {
+    "winehq": "WineHQ",
+    "reactos": "ReactOS",
+    "7zip": "7-Zip",
+    "obs": "OBS",
+    "ffmpeg": "FFmpeg",
+    "gimp": "GIMP",
+    "cnil": "CNIL",
+    "ratp": "RATP",
     "amd": "AMD",
     "nvidia": "NVIDIA",
     "sncf": "SNCF",
@@ -143,6 +151,8 @@ def card(row, number, note, rating=None):
             ]
         )
     flags = [cat]
+    if last.get("input_maximized"):
+        flags.append("maximized")
     feedback = ""
     if tested:
         flags.append("tested")
@@ -155,6 +165,16 @@ def card(row, number, note, rating=None):
             )
             + "</div>"
         )
+        result = last.get("input_result")
+        if result is not None:
+            images = int(result.get("surface", {}).get("images", 0))
+            fetches = int(result.get("resources", 0))
+            if fetches or images:
+                requests = "1 request" if fetches == 1 else f"{fetches} requests"
+                paints = "1 raster draw" if images == 1 else f"{images} raster draws"
+                feedback += (
+                    f'<div class="metrics">After input &middot; {requests} &middot; {paints}</div>'
+                )
     if rating:
         flags.append("rated-" + rating)
     if note or rating:

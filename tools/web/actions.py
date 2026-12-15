@@ -73,6 +73,7 @@ def interact(browser, case, stage):
             guest.wait("WEB frame=", after=step, timeout=4)
     pixels = changed_pixels(OUT / (before + ".png"), OUT / (after + ".png"))
     stage.update(
+        input_maximized=case.activity == "resize",
         input_before=before + ".png",
         input_after=after + ".png",
         input_changed_pixels=pixels,
