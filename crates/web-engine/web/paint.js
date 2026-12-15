@@ -361,6 +361,7 @@
             const box = { parent, css: table?.css ?? css, ...lineProps(c), ...target(el) };
             if (cell) {
                 box.css = { ...box.css, column: cell.column, row: cell.row };
+                if (cell.relative && box.css.size) box.css.size = [null, box.css.size[1]];
                 if (cell.background) box.background = cell.background;
                 if (c.raw['vertical-align'] !== 'top') box.middle = true;
             }

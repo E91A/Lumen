@@ -522,6 +522,13 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(no["masks"], [])
         self.assertEqual(yes["requests"] + no["requests"], [])
 
+    def test_percentage_hints_apply_to_whole_columns_once(self):
+        html = """
+        <table><tr><td width="25%"></td><td><input></td><td width="25%">About</td></tr></table>
+        """
+        page = evaluate([dict(mode="READ", mask=0, html=html, nonce="")])[0]
+        self.assertEqual(page["grids"], [[{"fr": 25}, {"fr": 50}, {"fr": 25}]])
+
     def test_table_tracks_share_cell_widths_and_honor_spans(self):
         html = """
         <table cellpadding=0 cellspacing=0>

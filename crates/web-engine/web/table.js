@@ -82,6 +82,7 @@
         const items = [];
         const free = new Uint16Array(32);
         const sizes = new Uint16Array(32);
+        const percents = new Float32Array(32);
         let width = 0;
         let groupEnd = 0;
         const offset = captions.length;
@@ -128,12 +129,22 @@
                 const background =
                     row._computed.background ||
                     (row.parentElement !== table && row.parentElement?._computed?.background);
-                items.push({ el: cell, column: [col + 1, span], row: [y, height], background });
+                const relative = span === 1 && /^\d*\.?\d+%$/.test(style.raw.width);
+                if (relative)
+                    percents[col] = Math.max(percents[col], Math.min(100, parseFloat(style.raw.width)));
+                items.push({
+                    el: cell,
+                    column: [col + 1, span],
+                    row: [y, height],
+                    background,
+                    relative,
+                });
                 if (span === 1) {
                     let content = 0;
                     walk(cell, n => {
                         if (n.nodeType === 3) content += Math.min(n.data.trim().length, 256);
                         if (n.localName === 'img' || n.localName === 'svg') content += 3;
+                        if (n.localName === 'input' && n._computed) content += 24;
                         if (content >= 256) return false;
                     });
                     sizes[col] = Math.min(256, Math.max(sizes[col], content));
@@ -146,9 +157,18 @@
         }
         if (!width) return null;
         const best = Math.max(...sizes);
-        const columns = Array.from({ length: width }, (_, i) =>
-            sizes[i] && sizes[i] * 4 >= best ? { fr: Math.min(100, (sizes[i] * 100) / best) } : {}
-        );
+        let total = 0,
+            flex = 0;
+        for (let i = 0; i < width; i++) {
+            total += percents[i];
+            if (!percents[i]) flex += sizes[i] || 1;
+        }
+        const columns = Array.from({ length: width }, (_, i) => {
+            if (percents[i]) return { fr: percents[i] };
+            if (total > 0 && total < 100 && flex)
+                return { fr: ((100 - total) * (sizes[i] || 1)) / flex };
+            return !total && sizes[i] && sizes[i] * 4 >= best ? { fr: (sizes[i] * 100) / best } : {};
+        });
         const c = table._computed;
         const space = c.raw['border-collapse'] === 'collapse' ? '0' : c.raw['border-spacing'] || '2px';
         const [x, y = x] = space.trim().split(/\s+/);
