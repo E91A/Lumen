@@ -43,8 +43,16 @@ def check(card, live):
                 time.sleep(0.75)
                 if "WEB start isolated" in g.log()[before:]:
                     g.wait("WEB frame=1", after=before, timeout=35)
-
                     time.sleep(6.5)
+                    panel = len(g.log())
+                    g.key("ctrl", "i")
+                    time.sleep(0.55)
+                    g.capture("native-controls-" + card)
+                    g.key("esc")
+                    time.sleep(0.55)
+                    changes = g.log()[panel:]
+                    if "WEB start isolated" in changes or "READER response=page" in changes:
+                        raise AssertionError("Inspecting site controls restarted the page")
                 if "WEB page stopped" in g.log()[before:]:
                     raise AssertionError("Page worker stopped.\n" + g.log()[-1250:])
                 g.capture("native-" + card)

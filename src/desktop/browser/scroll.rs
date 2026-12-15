@@ -153,6 +153,9 @@ impl Browser {
     }
 
     pub(in crate::desktop) fn wheel(&mut self, area: Rect, p: Point, delta: i32) {
+        if self.interactive.controls.is_some() {
+            return;
+        }
         let view = interactive::surface(area);
         let state = &mut self.interactive;
         if state.source.is_some() && self.warning.is_empty() && state.regions.iter().len() != 0 {

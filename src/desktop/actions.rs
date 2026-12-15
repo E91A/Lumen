@@ -24,6 +24,12 @@ impl Desktop {
         let now = ctx.ticks;
         let stack = self.windows;
         let previous = self.overlay;
+        if !matches!(action, Action::Web(_))
+            && !(owner == Some(App::Browser) && action == Action::Focus)
+            && self.reader.dismiss_controls()
+        {
+            self.invalidate(App::Browser);
+        }
         if let Some(app) = owner {
             self.windows.show(app);
         }

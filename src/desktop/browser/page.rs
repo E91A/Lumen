@@ -13,6 +13,7 @@ pub fn local(url: &str, native: bool) -> Option<&'static str> {
         HOME=>Some(START),
         "lumen://shortcuts"=>Some("H\tBrowser shortcuts
 P\tCtrl + L     Select the address
+P\tCtrl + I     Check tracking protection and permissions on a web page
 P\tEnter     Search DuckDuckGo for keywords or open an HTTPS address
 P\t?     Type a question mark first to search for a domain name
 P\tAlt + Left or Right     Go back or forward
@@ -30,9 +31,9 @@ L\tlumen://home\tStart page"),
 P\tLumen connects when you open a site or submit a search. The start page and converter work offline.
 P\tType words in the address bar and press Enter to search DuckDuckGo Lite. No live suggestions or background searches are sent.
 P\tThe DNS server sees the site name. Lumen checks the TLS certificate using your hardware clock. Use public sites only and never type passwords here.
-P\tWeb pages run supported scripts and load permitted files automatically. Stop scripts and Block external apply to the current page. Local files start with scripts off.
-P	Tracking protection checks known services and common tracking requests before connecting. It removes common click IDs. Some tracking can still get through.
-P	A permitted script or stylesheet may contact another site. Cookies, password entry and downloads are disabled.
+P\tWeb pages run supported scripts and load permitted files automatically. Open Site controls (Ctrl + I) to stop scripts or block external files for this page. Local files start with scripts off.
+P\tTracking protection checks known services and common tracking requests before connecting. It removes common click IDs. Some tracking can still get through.
+P\tA permitted script or stylesheet may contact another site. Cookies, password entry and downloads are disabled.
 P\tSome sites use a text-only view. Work offline disconnects and clears your history. Choose Go online to resume browsing.
 L\tlumen://home\tStart page"),
         "lumen://privacy"=>Some("H\tWeb access

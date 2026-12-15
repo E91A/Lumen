@@ -53,6 +53,7 @@ pub(super) struct Interactive {
     pub keyboard: u16,
     pub tab_pending: bool,
     pub form_blocked: bool,
+    pub controls: Option<super::controls::Setting>,
     pub scripts_stopped: bool,
     pub hovered: u16,
     pub(super) regions: super::regions::Regions,
@@ -76,6 +77,7 @@ impl Default for Interactive {
             keyboard: 0,
             tab_pending: false,
             form_blocked: false,
+            controls: None,
             scripts_stopped: false,
             hovered: 0,
             regions: super::regions::Regions::default(),
@@ -205,7 +207,11 @@ impl Browser {
         p: Point,
     ) -> Option<(u16, &'a str)> {
         let r = surface(area);
-        if !self.interactive.painted || !r.contains(p) || !self.warning.is_empty() {
+        if self.interactive.controls.is_some()
+            || !self.interactive.painted
+            || !r.contains(p)
+            || !self.warning.is_empty()
+        {
             return None;
         }
         if self.bar_at(area, p).is_some() {
@@ -239,7 +245,15 @@ impl Browser {
         page: &[u8],
         area: Rect,
     ) -> Option<Rect> {
-        if self.entry.focused || !self.warning.is_empty() || s.alt || self.waiting {
+        if let Some(changed) = self.control_key(s, area) {
+            return Some(changed);
+        }
+        if self.interactive.controls.is_some()
+            || self.entry.focused
+            || !self.warning.is_empty()
+            || s.alt
+            || self.waiting
+        {
             return None;
         }
         let key = s.key;
@@ -378,6 +392,9 @@ impl Browser {
     }
 
     pub(in crate::desktop) fn click_page(&mut self, page: &[u8], area: Rect, p: Point) {
+        if self.dismiss_controls() {
+            return;
+        }
         self.entry = super::Entry::new(self.location);
         if self.begin_scroll(area, p) {
             return;

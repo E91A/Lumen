@@ -15,7 +15,7 @@ Press **Ctrl + B** to open Browser. Press **Ctrl + L**, type a domain or search 
 
 The start page and `lumen://convert` run entirely inside Lumen. Opening Browser and typing in the address bar send no requests. **Work offline** closes the current page and connection and clears the browser history. The browser stays offline across close and reopen until you choose **Go online** or reboot. Start QEMU with `--offline` to disconnect the VM for the entire session.
 
-Use **Stop scripts** or **Block external** for the current page. Each choice starts a fresh process from the saved document bytes, discarding changes made by scripts. **Run scripts** and **Load external** restore the corresponding permission if the page supports it. A new navigation or refresh uses the defaults again. **Text view** opens a simplified copy when available.
+Click **Site controls** or press **Ctrl + I** on a web page to see how many requests the tracker filter blocked. To change permissions for this page, choose **Stop scripts** or **Block external**. Use Tab or Shift + Tab to move, Enter to select and Escape to close the panel. Changing a permission starts a fresh process from the saved document bytes, discarding changes made by scripts. **Run scripts** and **Load external** restore the corresponding permission if the page supports it. A new navigation or refresh uses the defaults again. **Text view** opens a simplified copy when available.
 
 For a script-driven public page such as [Facebook](https://www.facebook.com/), enter `www.facebook.com` and wait for its own scripts to draw the signed-out dialog. Use the wheel over the dialog to scroll. A different regional response, new script bundle or a restrictive policy can change the outcome.
 

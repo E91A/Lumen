@@ -1,6 +1,7 @@
 mod address;
 use address::Entry;
 mod connection;
+mod controls;
 use connection::Access;
 mod damage;
 pub(super) use damage::footer;
@@ -29,6 +30,7 @@ pub enum Web {
     Next,
     Home,
     Page,
+    Site,
     Scripts,
     Extras,
     Refresh,
@@ -173,6 +175,7 @@ impl Browser {
     }
 
     fn warn(&mut self, s: &str) {
+        self.dismiss_controls();
         if self.access == Access::Connecting {
             self.access = Access::Ready;
         }
@@ -244,6 +247,11 @@ impl Browser {
     }
 
     pub fn act(&mut self, action: Web, area: crate::ui::Rect) {
+        if action == Web::Site {
+            self.toggle_controls();
+            return;
+        }
+        self.dismiss_controls();
         if matches!(
             action,
             Web::Stop | Web::Address | Web::Home | Web::Back | Web::Next | Web::Refresh
@@ -434,8 +442,13 @@ impl Desktop {
             self.reader.trackers = count;
             let window = self.windows.window(App::Browser);
             if window.open {
+                let area = super::chrome::content(window.bounds);
                 self.damage
-                    .add(footer(super::chrome::content(window.bounds)));
+                    .add(if self.reader.interactive.controls.is_some() {
+                        area
+                    } else {
+                        footer(area)
+                    });
             }
             return true;
         }

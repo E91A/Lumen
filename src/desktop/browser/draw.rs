@@ -364,9 +364,7 @@ impl Browser {
             },
         );
         let mut available = foot.w - 184;
-        if let Some(super::PageSource::Remote { scripts } | super::PageSource::File { scripts }) =
-            self.interactive.source
-        {
+        if let Some(super::PageSource::File { scripts }) = self.interactive.source {
             let action = if scripts {
                 "Stop scripts"
             } else {
@@ -380,18 +378,9 @@ impl Browser {
             );
             available -= 123;
         }
-        if let Some(allowed) = self.interactive.external {
-            v.button(
-                foot.at(available - 108, 5, 126, 28),
-                if allowed {
-                    "Block external"
-                } else {
-                    "Load external"
-                },
-                Action::Web(Web::Extras),
-                false,
-            );
-            available -= 132;
+        if self.has_controls() {
+            self.site_button(v, foot.at(available - 110, 5, 131, 28));
+            available -= 140;
         }
         if self.has_preview() && self.warning.is_empty() {
             v.button(
@@ -416,26 +405,7 @@ impl Browser {
             Font::Small,
             t.muted,
         );
-        let count;
-        let status = if self.online()
-            && self.native
-            && self.location.as_str().starts_with("https://")
-            && !self.waiting
-        {
-            if self.trackers > 0 {
-                count = crate::text!(40, "{} blocked", self.trackers);
-                count.as_str()
-            } else {
-                "Tracker filter on"
-            }
-        } else {
-            self.status()
-        };
-        v.c.label(
-            foot.at(foot.w - 159, 0, 143, foot.h),
-            status,
-            Font::SmallBold,
-            if self.online() { t.good } else { t.muted },
-        );
+        self.connection_label(v, foot);
+        self.draw_controls(v, area);
     }
 }
