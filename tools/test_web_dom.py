@@ -2303,6 +2303,96 @@ document.querySelector('main').appendChild(icon);
         self.assertIn("Menu", page["before"])
         self.assertNotIn("Menu", page["text"])
 
+    def test_responsive_images_select_one_supported_source_at_the_viewport_width(self):
+        html = """
+        <picture><source type=image/avif srcset='/unsupported.avif'>
+        <source media='(max-width: 760px)' srcset='/narrow.png'>
+        <source type=image/webp srcset='/normal.webp 1x, /large.webp 2x'>
+        <img src='/default.jpg'></picture>
+        <img src='/width.jpg' sizes='(max-width: 760px) 25vw, 50vw'
+            srcset='/small.jpg 220w, /medium.jpg 480w, /large.jpg 1920w'>
+        <img src='/single.png' srcset='/double.png 2x'>
+        <img src='/a.png' srcset='/high.png 3x, /low.png 0.5x, /preferred.png 1x'>
+        <img src='/bad.png' srcset='/broken.png 0w, /invalid.png two, /invalid.jpg 1x 2x'>
+        """
+        page = dict(html=html, mode="READ", mask=11, nonce="", serve={})
+        original, resized, blocked = evaluate([page, dict(page, resizeAfter=1), dict(page, mask=3)])
+        selected = [
+            "IMAGE https://example.org/" + x
+            for x in ["normal.webp", "medium.jpg", "single.png", "preferred.png", "bad.png"]
+        ]
+        self.assertEqual(original["requests"], selected)
+        self.assertEqual(
+            resized["requests"],
+            selected
+            + ["IMAGE https://example.org/narrow.png", "IMAGE https://example.org/small.jpg"],
+        )
+        self.assertFalse(blocked["requests"])
+
+    def test_source_sets_cannot_open_an_external_connection(self):
+        html = """
+        <picture><source srcset='https://cdn.example.org/a.jpg'>
+        <img width=64 height=64 src='/main.png' srcset='//cdn.example.org/b.jpg 1x'></picture>
+        <img srcset='https://cdn.example.org/other.webp 1x' width=80 height=60>
+        <img srcset='http://example.org/not-secure.jpg 1x, /safe.jpg 2x'>
+        """
+        page = dict(
+            html=html,
+            mode="ACTIVE",
+            mask=74,
+            nonce="",
+            serve={},
+            allowExternal=True,
+            external=True,
+            externalImages=True,
+        )
+        allowed, blocked = evaluate([page, dict(page, mask=66)])
+        self.assertEqual(
+            allowed["requests"],
+            ["IMAGE https://example.org/main.png", "IMAGE https://example.org/safe.jpg"],
+        )
+        self.assertEqual(blocked["requests"], [])
+
+    def test_source_updates_reject_stale_responses_and_reselect_pictures(self):
+        html = """
+        <p>Preview</p><picture id=frame><source id=source srcset='/old.png'><img id=item src='/fallback.png'></picture>
+        <script>
+        const item=document.querySelector('#item'), source=document.querySelector('#source');
+        let events=0;
+        item.addEventListener('error',()=>{document.title=++events===1?item.currentSrc:'Stale';});
+        source.srcset='/replacement.webp';
+        source.media='(max-width: 400px)';
+        item.srcset='/matched.jpg';
+        document.querySelector('#frame').removeChild(source);
+        </script>
+        """
+        page = dict(html=html, mode="ACTIVE", mask=74, nonce="", serve={})
+        result = evaluate([page])[0]
+        self.assertEqual(result["title"], "https://example.org/matched.jpg", result)
+        self.assertEqual(
+            result["requests"],
+            [
+                "IMAGE https://example.org/" + name
+                for name in ("old.png", "replacement.webp", "fallback.png", "matched.jpg")
+            ],
+        )
+
+    def test_image_density_corrects_dimensions_and_preserves_intrinsic_ratio(self):
+        html = """
+        <img id=item srcset='/hi.png 2x'><script>
+        window.addEventListener('load',()=>{
+            const img=document.getElementById('item');
+            if(img.complete && img.naturalWidth===8 && img.naturalHeight===8 &&
+                img.currentSrc==='https://example.org/hi.png' && img.srcset==='/hi.png 2x')
+                document.title='Ready';
+        });
+        </script>
+        """
+        page = dict(html=html, mode="ACTIVE", mask=74, nonce="", binary="image/png", image=True)
+        result = evaluate([page])[0]
+        self.assertEqual(result["title"], "Ready", result)
+        self.assertIn([8, None], result["boxes"])
+
     def test_css_auto_replaces_image_dimensions_but_unspecified_sizes_use_html(self):
         html = """
         <style>.logo{display:block;width:auto;height:35px}

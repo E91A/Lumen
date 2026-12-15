@@ -132,7 +132,17 @@
             styleKeysChanged();
         if (type === 'attributes') {
             if (pendingAttributes.size && target.hasAttribute(name)) activateData(target, name);
-            if (name === 'src' && target.localName === 'img') updateImage(target);
+            if (
+                target.localName === 'img' &&
+                ['src', 'srcset', 'sizes', 'width', 'height', 'crossorigin'].includes(name)
+            ) {
+                page.pictureCount = 0;
+                updateImage(target, true);
+            }
+            if (target.localName === 'source' && ['media', 'type', 'srcset', 'sizes'].includes(name)) {
+                page.pictureCount = 0;
+                refreshPicture(target.parentElement);
+            }
             if (target.localName === 'script' && name === 'src') connectedScript(target);
             if (
                 ['link', 'style'].includes(target.localName) &&
@@ -141,6 +151,7 @@
                 sheetChanged(target);
         } else {
             const el = target.nodeType === 3 ? target.parentElement : target;
+            if (el?.localName === 'picture') refreshPicture(el);
             if (el?.localName === 'style') sheetChanged(el);
             if (el?.localName === 'script') connectedScript(el);
             for (const child of removed)
@@ -174,7 +185,7 @@
                 sheetChanged(el);
                 break;
             case 'img':
-                updateImage(el);
+                updateImage(el, true);
                 break;
         }
     }

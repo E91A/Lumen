@@ -306,6 +306,7 @@
                 break;
             case 'RESIZE':
                 viewport(fields[1], fields[2], fields[3]);
+                responsiveImages();
                 globalThis.dispatchEvent(new Event('resize'));
                 break;
             case 'SCROLL':

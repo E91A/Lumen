@@ -779,6 +779,8 @@
         'type',
         'title',
         'src',
+        'srcset',
+        'sizes',
         'alt',
         'htmlFor',
         'role',

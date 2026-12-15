@@ -38,7 +38,7 @@
         const seen = new Set();
         walk(document, node => {
             if (node.localName === 'img') {
-                const url = pictureURL(node.getAttribute('src')?.trim(), node);
+                const url = pictureNodes.get(node)?.url ?? pictureURL(imageChoice(node).src, node);
                 if (!url || seen.has(url)) return;
                 seen.add(url);
             } else if (node.localName !== 'svg') return;
@@ -65,7 +65,10 @@
     const decodedObjects = new Set();
 
     function imageSource(src, element) {
-        src = pictureURL(src, element);
+        return requestImage(pictureURL(src, element), element);
+    }
+
+    function requestImage(src, element) {
         if (!src) return null;
         if (src.startsWith('blob:')) {
             const record = objectImage(src);
@@ -175,23 +178,34 @@
         dirty();
     }
 
-    function updateImage(element) {
-        const src = (element.getAttribute('src') || '').trim();
-        if (pictureNodes.get(element)?.src === src) return;
-        const state = { src, complete: !src, picture: null };
+    function updateImage(element, changed = false) {
+        const old = pictureNodes.get(element);
+        if (old && !changed) return;
+        if (element.hasAttribute('srcset') || element.parentElement?.localName === 'picture')
+            page.hasImageChoices = true;
+        const { src, density } = imageChoice(element);
+        const url = pictureURL(src, element);
+        if (old?.url === url && old.src === src && old.density === density) return;
+        const state = { src, url, density, complete: !src, picture: null };
         pictureNodes.set(element, state);
         if (!src) return;
 
         function complete(picture) {
-            if (pictureNodes.get(element) !== state || element.getAttribute('src')?.trim() !== src)
-                return;
+            if (pictureNodes.get(element) !== state) return;
             state.complete = true;
-            state.picture = picture;
+            if (picture && density !== 1) {
+                const scaled = n => clamp(Math.round(n / density), 1, 8192);
+                state.picture = {
+                    id: picture.id,
+                    width: scaled(picture.width),
+                    height: scaled(picture.height),
+                };
+            } else state.picture = picture;
             if (picture || page.scripts) imageChanged();
             element.dispatchEvent(new Event(picture ? 'load' : 'error'));
         }
 
-        const value = imageSource(src, element);
+        const value = requestImage(url, element);
         if (value instanceof Promise) {
             const pending = value.then(complete);
             if (page.scripts && element.getAttribute('loading') !== 'lazy') holdLoad(pending);
@@ -241,6 +255,12 @@
             },
         });
     }
+    Object.defineProperty(HTMLImageElement.prototype, 'currentSrc', {
+        get() {
+            return pictureNodes.get(this)?.url || '';
+        },
+    });
+
     Object.defineProperty(Element.prototype, 'complete', {
         get() {
             return pictureNodes.get(this)?.complete ?? !this.getAttribute('src');

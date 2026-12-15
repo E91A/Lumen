@@ -68,6 +68,7 @@ SCRIPTS = (
     "storage",
     "modules",
     "vector",
+    "image_candidates",
     "pictures",
     "gradient",
     "background",
