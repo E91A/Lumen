@@ -148,6 +148,7 @@
             } else if (attr) {
                 const [, key, op] = attr,
                     match = attr[3] ?? attr[4] ?? attr[5] ?? '';
+                if (index === '*') index = '[' + key.toLowerCase() + ']';
                 tests.push(e => {
                     const value = e.getAttribute(key);
                     if (value == null) return false;
@@ -284,7 +285,7 @@
                     break;
                 }
                 index = simple.index;
-                parts.push({ ok: simple.ok, relation });
+                parts.push({ ok: simple.ok, relation, index });
                 relation = ' ';
                 weight += simple.weight;
             }

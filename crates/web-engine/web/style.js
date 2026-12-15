@@ -218,24 +218,46 @@
         styles.push(entry);
         let list = styleIndex.get(rule.index);
         if (!list) styleIndex.set(rule.index, (list = []));
-        list.push(entry);
+        const direct =
+            rule.parts?.at(-1)?.relation === '>' && rule.parts.length > 1
+                ? rule.parts.at(-2).index
+                : '*';
+        if (direct === '*') list.push(entry);
+        else {
+            const parents = (list.parents ??= new Map());
+            let children = parents.get(direct);
+            if (!children) parents.set(direct, (children = []));
+            children.push(entry);
+        }
+    }
+
+    function styleKeys(el, add) {
+        add(el.localName);
+        if (el.id) add('#' + el.id);
+        if (el.className) for (const name of classesOf(el)) add('.' + name);
+        for (const name in el._attributes) add('[' + name + ']');
     }
 
     function applicable(el) {
         const result = [];
         let lists = 0;
 
-        function add(key) {
-            const list = styleIndex.get(key);
-            if (!list) return;
+        function collect(list) {
+            if (!list?.length) return;
             lists++;
             for (const entry of list) result.push(entry);
         }
 
+        function add(key) {
+            const list = styleIndex.get(key);
+            if (!list) return;
+            collect(list);
+            if (list.parents && el.parentElement)
+                styleKeys(el.parentElement, parent => collect(list.parents.get(parent)));
+        }
+
         add('*');
-        add(el.localName);
-        if (el.id) add('#' + el.id);
-        if (el.className) for (const name of classesOf(el)) add('.' + name);
+        styleKeys(el, add);
         if (lists > 1) result.sort((a, b) => a.order - b.order);
         return result;
     }

@@ -532,6 +532,30 @@ class DocumentPolicy(unittest.TestCase):
            document.title='Passed';
         </script>""")
 
+    def test_parent_and_attribute_selectors_track_cascade_and_class_changes(self):
+        self.check_script("""
+        <title>Waiting</title><style>
+          [data-label]{color:red}
+          .box>span{color:blue}
+          .large>span{color:green}
+          [DATA-STATE='off']>[data-label]{font-size:22px}
+          #outer > article > span:nth-child(odd){font-weight:700}
+          [hidden] > span{color:white}
+        </style>
+        <main id=outer><article data-state=off class="box large"><span data-label>X</span></article></main>
+        <script>
+        const label=document.querySelector('[data-label]');
+        const style=getComputedStyle(label);
+        if(style.color==='green' && style.fontWeight==='700' && style.fontSize==='22px'){
+            label.parentElement.classList.remove('large');
+            if(style.color==='blue'){
+                label.parentElement.removeAttribute('class');
+                if(style.color==='red')document.title='Passed';
+            }
+        }
+        </script>
+        """)
+
     def test_large_stylesheet_single_class_rules_and_theme_variables(self):
         unused = "".join(f".c{i}{{height:{i}px}}" for i in range(900))
         variables = "".join(f"--token{i}:black;" for i in range(384))
