@@ -69,6 +69,7 @@ SCRIPTS = (
     "editing",
     "summary",
     "rows",
+    "runs",
     "paint",
     "computed",
     "loop",

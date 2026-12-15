@@ -24,92 +24,6 @@
         return {};
     }
 
-    function runsFor(root, base, initial = {}) {
-        const runs = [];
-
-        function push(text, c, action = {}) {
-            if (text == null || text === '') return;
-            let value = clean(text);
-            if (!/^pre/.test(c.raw['white-space'])) value = value.replace(/\s+/g, ' ');
-            else value = value.replace(/\t/g, '    ');
-            if (c.raw['text-transform'] === 'uppercase') value = value.toUpperCase();
-            if (c.raw['text-transform'] === 'lowercase') value = value.toLowerCase();
-            if (!value) return;
-            runs.push({
-                text: value,
-                color: c.ink,
-                font: c.fontIndex,
-                underline:
-                    c.raw['text-decoration']?.includes('underline') ||
-                    (!page.keepLinks && page.keyboard && action.node === document.activeElement?._id) ||
-                    undefined,
-                ...action,
-            });
-        }
-
-        const add = function appendInline(el, c, action, level) {
-            if (level > LIMIT.depth) return;
-            const tag = el.localName;
-            if (tag === 'br') {
-                runs.push({ text: '\n', color: c.ink, font: c.fontIndex });
-                return;
-            }
-            if (tag === 'img') {
-                push(el.alt, c, action);
-                return;
-            }
-            if (
-                tag === 'summary' &&
-                el.parentElement?.localName === 'details' &&
-                c.raw['list-style-type'] !== 'none' &&
-                c.raw.display !== 'none'
-            )
-                push(el.parentElement.open ? '▾ ' : '▸ ', c);
-            if (tag === 'li' && c.raw['list-style-type'] !== 'none') push('•  ', c);
-            if (tag === 'input' || tag === 'textarea') {
-                const type = el.type.toLowerCase();
-                if (type === 'submit' || type === 'button' || type === 'reset') {
-                    push(
-                        el.value || (type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : ''),
-                        c
-                    );
-                    return;
-                }
-                if (type === 'password') {
-                    if (
-                        !el.id ||
-                        !document
-                            .querySelectorAll('label')
-                            .some(n => n._computed && n.htmlFor === el.id)
-                    )
-                        push('Password entry unavailable', c);
-                    return;
-                }
-                if (type === 'checkbox' || type === 'radio') {
-                    push(el.checked ? '[✓]' : '[  ]', c);
-                    return;
-                }
-                const current = document.activeElement === el && editable(el);
-                if (el.value || current) push(el.value, c, action);
-                else push(el.placeholder, { ...c, ink: 0xff79838d }, action);
-                return;
-            }
-            if (tag === 'select') {
-                push(selectLabel(el) || ' ', c, action);
-                return;
-            }
-            for (const child of el.childNodes) {
-                if (child.nodeType === 3) push(child.data, c, action);
-                if (!child._computed) continue;
-                const hit = target(child);
-                appendInline(child, child._computed, hit.node ? hit : action, level + 1);
-            }
-        };
-        if (root.nodeType === 3) push(root.data, base);
-        else add(root, base, initial, 0);
-        return runs;
-    }
-
     function fieldNode(el, box) {
         const c = el._computed;
         const current = document.activeElement === el;
@@ -325,9 +239,13 @@
                     c.raw.position !== 'absolute' &&
                     c.raw.position !== 'fixed' &&
                     !interactive.has(e.localName) &&
-                    !c.background &&
-                    !px(c.raw['padding-left'], c.font) &&
-                    !px(c.raw['padding-right'], c.font) &&
+                    ((c.raw.display === 'inline' &&
+                        e.localName !== 'li' &&
+                        e.localName !== 'img' &&
+                        e.localName !== 'svg') ||
+                        (!c.background &&
+                            !px(c.raw['padding-left'], c.font) &&
+                            !px(c.raw['padding-right'], c.font))) &&
                     !px(c.raw['border-top-width'], c.font) &&
                     !px(c.raw['border-left-width'], c.font) &&
                     (!c.raw.width || c.raw.width === 'auto') &&
@@ -456,7 +374,7 @@
                     pending.push(...runsFor(child, child.parentElement?._computed || c));
                 else if (child._computed) {
                     if (!container && inline(child))
-                        pending.push(...runsFor(child, child._computed, target(child)));
+                        pending.push(...runsFor(child, child._computed, target(child), true));
                     else {
                         flush();
                         add(child, index, depth + 1, null, false, grid);

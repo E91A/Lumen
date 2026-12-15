@@ -638,3 +638,73 @@ fn selection_arrow_keeps_its_space_beside_long_labels() {
     assert!(found);
     assert_eq!(frame.target(96, 13), Some((13, "")));
 }
+
+#[test]
+fn padded_link_covers_the_background_without_moving_the_next_row() {
+    let output=render(br#"{
+        "width":220,"height":120,"nodes":[
+            {"line":21,"runs":[
+             {"text":"See ","font":4},
+             {"text":"APIs","font":4,"node":9,"url":"https://example.org/","background":4291559424,"left":7,"right":11,"radius":3,"underline":true},
+             {"text":" then","font":4}
+            ]}
+        ]}"#).unwrap();
+    let page = Frame::parse(&output).unwrap();
+    let area = page
+        .items()
+        .find_map(|i| match i {
+            Item::Hit { area, node: 9, .. } => Some(area),
+            _ => None,
+        })
+        .unwrap();
+    let label = page
+        .items()
+        .find_map(|i| match i {
+            Item::Text {
+                area,
+                label: "APIs",
+                ..
+            } => Some(area),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(area.x + 7, label.x);
+    assert_eq!(area.w, label.w + 18);
+    assert!(page
+        .items()
+        .any(|i| matches!(i,Item::Box{area:b,color:4291559424,radius:3}if b==area)));
+    assert!(page.items().any(
+        |i| matches!(i,Item::Text{area:b,label:"then",..}if b.y==area.y && b.x>=area.x+area.w)
+    ));
+}
+
+#[test]
+fn inline_sides_only_occupy_the_outer_fragments() {
+    let output=render(br#"{
+        "width":102,"height":160,"nodes":[
+            {"line":20,"runs":[{"text":"start here again finish","font":4,"node":7,"left":31,"right":25}]}
+        ]}"#).unwrap();
+    let page = Frame::parse(&output).unwrap();
+    let text = page
+        .items()
+        .filter_map(|i| match i {
+            Item::Text { area, .. } => Some(area),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let hits = page
+        .items()
+        .filter_map(|i| match i {
+            Item::Hit { area, .. } => Some(area),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(text.len(), hits.len());
+    assert!(text.len() >= 2);
+    for (i, (label, hit)) in text.iter().zip(hits.iter()).enumerate() {
+        let left = if i == 0 { 31 } else { 0 };
+        let right = if i == text.len() - 1 { 25 } else { 0 };
+        assert_eq!(label.x, hit.x + left);
+        assert_eq!(label.w + left + right, hit.w);
+    }
+}

@@ -51,6 +51,10 @@ struct Span {
     color: u32,
     font: u8,
     underline: bool,
+    left: u8,
+    right: u8,
+    radius: u8,
+    background: u32,
     node: u16,
     url: String,
 }

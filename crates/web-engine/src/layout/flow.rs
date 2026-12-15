@@ -10,7 +10,9 @@ struct Word {
     run: usize,
     width: i32,
     gap: i32,
-    height: i32,
+    height: u16,
+    left: u8,
+    right: u8,
     hanging: i32,
 }
 
@@ -32,8 +34,8 @@ impl Flow {
         }
         let mut result = Self::default();
         let mut gap = 0;
-        let mut total = 0;
         for (i, s) in node.runs.iter().enumerate() {
+            let start = result.words.len();
             let line = height(node, s);
             let mut word = Word {
                 begin: 0,
@@ -41,7 +43,9 @@ impl Flow {
                 run: i,
                 width: 0,
                 gap: 0,
-                height: line,
+                height: line as u16,
+                left: 0,
+                right: 0,
                 hanging: 0,
             };
             for (index, c) in s
@@ -59,9 +63,6 @@ impl Flow {
                         word.end = index;
                         word.gap = gap;
                         gap = 0;
-                        total += word.width + word.gap;
-                        result.min = result.min.max(word.width - word.hanging);
-                        result.max = result.max.max(total - word.hanging);
                         result.words.push(word);
                         word.width = 0;
                         word.hanging = 0;
@@ -73,7 +74,6 @@ impl Flow {
                             gap: 0,
                             ..word
                         });
-                        total = 0;
                         gap = 0;
                         continue;
                     }
@@ -97,6 +97,31 @@ impl Flow {
             if result.words.len() > 8192 {
                 return None;
             }
+            if s.left != 0 {
+                if let Some(first) = result.words[start..].iter_mut().find(|w| w.width != 0) {
+                    first.left = s.left;
+                    first.width += i32::from(s.left) * 64;
+                }
+            }
+            if s.right != 0 {
+                if let Some(last) = result.words[start..].iter_mut().rfind(|w| w.width != 0) {
+                    last.right = s.right;
+                    last.width += i32::from(s.right) * 64;
+                }
+            }
+        }
+        let mut total = 0;
+        for word in &result.words {
+            if word.width == 0 {
+                total = 0;
+                continue;
+            }
+            if total > 0 {
+                total += word.gap;
+            }
+            total += word.width;
+            result.min = result.min.max(word.width - word.hanging);
+            result.max = result.max.max(total - word.hanging);
         }
         Some(result)
     }
@@ -120,7 +145,11 @@ impl Flow {
             let newline = w.width == 0;
             if newline || !node.nowrap && advance > 0 && advance + gap + w.width - w.hanging > limit
             {
-                let h = if height == 0 { w.height } else { height };
+                let h = if height == 0 {
+                    i32::from(w.height)
+                } else {
+                    height
+                };
                 let row = &self.words[start..i];
                 let width = advance - row.last().map_or(0, |item| item.hanging);
                 line(row, width, top, h)?;
@@ -135,7 +164,7 @@ impl Flow {
                     advance += w.gap;
                 }
                 advance += w.width;
-                height = height.max(w.height);
+                height = height.max(i32::from(w.height));
             }
         }
         if start < self.words.len() {
@@ -235,24 +264,39 @@ impl Flow {
                         w: clip.min(8192),
                         h: height,
                     };
-                    out.push(Item::Text {
-                        area: bounds,
-                        font: s.font.min(font::LAST),
-                        color: s.color,
-                        label,
-                    })?;
-                    if s.underline {
-                        let bottom = y + (height + font::size(s.font)) / 2;
+                    if s.background >> 24 != 0 {
                         out.push(Item::Box {
-                            area: Bounds {
-                                y: bottom,
-                                w: bounds.w,
-                                h: 1,
-                                ..bounds
-                            },
-                            color: s.color,
-                            radius: 0,
+                            area: bounds,
+                            color: s.background,
+                            radius: s.radius.min(64),
                         })?;
+                    }
+                    let left = i32::from(first.left);
+                    let right = i32::from(words[i - 1].right);
+                    let ink = Bounds {
+                        x: x + left,
+                        w: (bounds.w - left).min(span_width - left - right),
+                        ..bounds
+                    };
+                    if ink.w > 0 && ink.x <= 8192 {
+                        out.push(Item::Text {
+                            area: ink,
+                            font: s.font.min(font::LAST),
+                            color: s.color,
+                            label,
+                        })?;
+                        if s.underline {
+                            let bottom = y + (height + font::size(s.font)) / 2;
+                            out.push(Item::Box {
+                                area: Bounds {
+                                    y: bottom,
+                                    h: 1,
+                                    ..ink
+                                },
+                                color: s.color,
+                                radius: 0,
+                            })?;
+                        }
                     }
                     if s.node != 0 {
                         out.push(Item::Hit {

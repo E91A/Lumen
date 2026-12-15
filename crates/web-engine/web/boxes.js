@@ -72,12 +72,16 @@
                 }
             }
         }
+        style.radius = cornerRadius(r, font);
+    }
+
+    function cornerRadius(r, font) {
         const value =
             r['border-top-left-radius'] ||
             r['border-top-right-radius'] ||
             r['border-bottom-left-radius'] ||
             r['border-bottom-right-radius'];
-        if (value) style.radius = Math.round(clamp(px(value.split(/\s/)[0], font, 128), 0, 64));
+        return value ? Math.round(clamp(px(value.split(/\s/)[0], font, 128), 0, 64)) : 0;
     }
 
     function overflowMode(value) {

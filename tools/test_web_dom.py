@@ -102,7 +102,8 @@ async function test(page) {
     const cells = frame.nodes.filter(n=>n.css?.row&&n.css.column).map(n=>[(n.runs||[]).map(r=>r.text).join('').trim(),n.css.row,n.css.column,n.css.padding,n.background]);
     const masks=frame.nodes.filter(n=>n.texture?.mask).map(n=>[n.texture.mask,n.texture.fit,n.texture.repeat,n.background]);
     const groups=frame.nodes.filter(n=>n.css?.display==='flex').map(n=>[n.css.direction,n.css.wrap,n.css.gap]);
-    return {text, groups, rows, cells, masks, vectors, anchored, waiting, draws, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const decorated=frame.nodes.flatMap(n=>n.runs||[]).filter(s=>s.background||s.left||s.right).map(s=>[s.text,s.left,s.right,s.background,s.radius]);
+    return {text, groups, rows, decorated, cells, masks, vectors, anchored, waiting, draws, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -1404,6 +1405,32 @@ class DocumentPolicy(unittest.TestCase):
                 [dict(mode="ACTIVE", mask=66, nonce="", html=html, keys=["Tab", "Enter"])]
             )[0]
             self.assertIsNone(result["anchored"])
+
+    def test_inline_padding_and_nested_labels_stay_on_the_paragraph_line(self):
+        html = """
+        <style>
+        p{padding:10px;background-color:#f0f0f0}a{padding-right:18px}
+        code{padding:0 3px;background-color:#cceeff;border-radius:4px}
+        </style>
+        <p>Visit <a href="/news">here</a> or use <a href="/docs"><code><em>API</em></code></a>.</p>
+        <div><div>Separate</div>About <code>one <b>two</b></code> now.</div>
+        """
+        result = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]
+        self.assertEqual(result["rows"][0][1], "Visit here or use API.")
+        self.assertEqual(
+            result["rows"][0][2],
+            ["", "https://example.org/news", "", "https://example.org/docs", ""],
+        )
+        self.assertEqual(
+            result["decorated"],
+            [
+                ["here", None, 18, None, None],
+                ["API", 3, 21, 0xFFCCEEFF, 4],
+                ["one ", 3, None, 0xFFCCEEFF, 4],
+                ["two", None, 3, 0xFFCCEEFF, 4],
+            ],
+        )
+        self.assertEqual(result["rows"][-1][1], "About one two now.")
 
     def test_inline_links_keep_their_hit_target_without_splitting_the_line(self):
         html = """
