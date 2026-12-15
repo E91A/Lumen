@@ -348,6 +348,17 @@ mod tests {
     }
 
     #[test]
+    fn passive_attribute_inventory_preserves_nested_and_uncertain_selectors() {
+        let css="a[missing]{a:b}a[DATA-STATE='hidden']{c:d}a:not([missing]){e:f}[open]{g:h}[other^='x']{i:j}a[lang|='fr']{k:l}";
+        assert_eq!(filter(css, "a").unwrap(), css);
+        let text = filter(css, "a\n@\n@open\n@data-state").unwrap();
+        assert_eq!(
+            text,
+            "a[DATA-STATE='hidden']{c:d}a:not([missing]){e:f}[open]{g:h}a[lang|='fr']{k:l}"
+        );
+    }
+
+    #[test]
     fn filter_ignores_nested_alternatives_and_prunes_irrelevant_siblings() {
         let css = r#".no[data-a='a,b'],#missing:where(.a,.b){p:q}.here:is(.x,:not([name="]"])),p .gone{c:d}[title='.z'] .absent{g:h}.here:hover + .there{v:w}"#;
         let output = filter(css, "div\np\n.here\n.there").unwrap();

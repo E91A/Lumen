@@ -274,13 +274,26 @@
     function pageKeys() {
         if (staticNames !== undefined) return staticNames;
         const names = new Set();
+        const attributes = page.scripts
+            ? null
+            : new Set(['@', '@open', '@checked', '@value', '@disabled', '@selected', '@style']);
         walk(document, el => {
             if (el.nodeType !== 1) return;
             names.add(el.localName);
+            if (attributes && attributes.size <= 512) {
+                for (const name in el._attributes) {
+                    if (name.length <= 96) attributes.add('@' + name);
+                    if (attributes.size > 512) break;
+                }
+            }
             if (el.id) names.add('#' + el.id);
             if (el.className) for (const name of classesOf(el)) names.add('.' + name);
         });
         staticNames = [...names].join('\n');
+        if (attributes && attributes.size <= 512 && names.size + attributes.size < 4096) {
+            const extra = [...attributes].join('\n');
+            if (extra.length + staticNames.length < 45000) staticNames += '\n' + extra;
+        }
         return staticNames;
     }
 

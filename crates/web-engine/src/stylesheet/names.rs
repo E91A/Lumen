@@ -76,6 +76,31 @@ fn unescape(source: &str, i: &mut usize, start: usize) -> Option<String> {
 }
 
 impl Names<'_> {
+    fn attribute(&self, value: &str) -> bool {
+        if !self.0.contains("@") {
+            return true;
+        }
+        let value = value.trim_start();
+        let end = value
+            .bytes()
+            .take_while(|c| ident(*c) || *c == b':')
+            .count();
+        let rest = value[end..].trim_start();
+        if end == 0
+            || end > 96
+            || !(rest.is_empty()
+                || ["=", "~=", "^=", "$=", "*="]
+                    .iter()
+                    .any(|op| rest.starts_with(op)))
+        {
+            return true;
+        }
+        let mut name = String::from("@");
+        name.push_str(&value[..end]);
+        name.make_ascii_lowercase();
+        self.0.contains(name.as_str())
+    }
+
     pub(super) fn possible(&self, selector: &str) -> bool {
         if !selector.is_ascii() || selector.contains('|') {
             return true;
@@ -101,6 +126,9 @@ impl Names<'_> {
                 let Some(next) = after_group(token, i + 1) else {
                     return true;
                 };
+                if first == b'[' && !self.attribute(&selector[i + 1..next - 1]) {
+                    return false;
+                }
                 i = next;
                 continue;
             }
