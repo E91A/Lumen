@@ -1586,7 +1586,7 @@ class DocumentPolicy(unittest.TestCase):
 
     def test_stylesheet_integrity_cross_origin_and_media_keep_their_own_rules(self):
         html = """
-        <link rel=stylesheet href=/base.css media=print>
+        <link rel=stylesheet href=/base.css media="(min-width:1100px)">
         <link rel=stylesheet href=/base.css media=screen>
         <link rel=stylesheet href=/base.css crossorigin=anonymous>
         <link rel=stylesheet href=/base.css integrity="sha256-invalid">
@@ -1596,6 +1596,41 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(page["requests"], list(serve) * 3)
         self.assertIn([63, None], page["boxes"])
         self.assertEqual(page["report"][5:7], [3, 1])
+
+    def test_skip_only_passive_stylesheets_exclusive_to_other_media(self):
+        html = """
+        <link rel=stylesheet href=/a.css media="print, only speech">
+        <link rel=stylesheet href=/b.css media="only print and (min-width: 1px)">
+        <link rel=stylesheet href=/c.css media="print, screen">
+        <link rel=stylesheet href=/d.css media="not print">
+        <p>Text</p>"""
+        serve = {
+            f"CSS https://example.org/{k}.css": f"p{{width:{i}px}}"
+            for i, k in enumerate("abcd", 60)
+        }
+        passive, active = evaluate(
+            [
+                dict(mode=mode, mask=67, nonce="", serve=serve, html=html)
+                for mode in ("READ", "ACTIVE")
+            ]
+        )
+        self.assertEqual(passive["requests"], list(serve)[2:])
+        self.assertEqual(active["requests"], list(serve))
+        for page in (passive, active):
+            self.assertIn([63, None], page["boxes"])
+
+    def test_deferred_declarations_keep_variables_order_and_shared_selectors(self):
+        html = """
+        <style>p,section{width:var(--size);--size:33px;height:7px}
+            @media print {p,section{--size:99px}}
+            section {--size:43px!important}
+        </style>
+        <p>First</p><section>Second</section>"""
+        for page in evaluate(
+            [dict(mode=mode, mask=67, nonce="", html=html) for mode in ("READ", "ACTIVE")]
+        ):
+            self.assertIn([33, 7], page["boxes"])
+            self.assertIn([43, 7], page["boxes"])
 
     def test_slow_stylesheets_show_progress_and_batch_the_rest(self):
         html = (

@@ -181,8 +181,7 @@
         return [[key, value]];
     }
 
-    function parseDeclarations(source) {
-        const result = [];
+    function parseDeclarations(source, result = []) {
         const limit = source.includes('--') ? 1536 : 128;
         for (const token of splitOutside(source, /;/).slice(0, limit)) {
             const i = token.indexOf(':');
@@ -377,8 +376,9 @@
             } else if (selector.startsWith('@layer'))
                 addStyle(value, outer, depth + 1, base, parts, group);
             else if (!selector.startsWith('@')) {
-                const declarations = parseDeclarations(value);
-                if (!declarations.length) continue;
+                if (!value.includes(':')) continue;
+                const declarations = [];
+                declarations.source = value;
                 if (base) declarations.base = base;
                 if (/^[.#][\w-]+$/.test(selector)) {
                     indexStyle(
@@ -463,7 +463,13 @@
             }
         }
 
-        for (const { rule, declarations } of matched) variables(declarations, rule.weight);
+        for (const { rule, declarations } of matched) {
+            if (declarations.source !== undefined) {
+                parseDeclarations(declarations.source, declarations);
+                declarations.source = undefined;
+            }
+            variables(declarations, rule.weight);
+        }
         if (inline) variables(inline, 2000000);
         if (!vars) vars = Object.create(null);
 

@@ -162,6 +162,7 @@
     }
 
     function queueSheet(rules, cache, el) {
+        if (offscreenMedia(el.media)) return;
         const link = linkedSheet(el);
         if (!link) return;
         const integrity = el.getAttribute('integrity') || '';

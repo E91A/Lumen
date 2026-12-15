@@ -3,8 +3,20 @@
     let styleOrder = 0;
     let lateRules = false;
 
+    function offscreenMedia(query) {
+        return (
+            !page.scripts &&
+            !!query &&
+            query
+                .split(',')
+                .every(branch => /^\s*(?:only\s+)?(?:print|speech)(?:\s+and\s+|\s*$)/i.test(branch))
+        );
+    }
+
     function postponeMedia(text, queries, depth, base) {
-        if (page.scripts || !queries.length || queries.every(activeMedia)) return false;
+        if (page.scripts || !queries.length) return false;
+        if (queries.some(offscreenMedia)) return true;
+        if (queries.every(activeMedia)) return false;
         if (dormantMedia.length >= 512 || deferredUnits + text.length > 256 * 1024) return false;
         deferredUnits += text.length;
         dormantMedia.push({ text, queries, depth, base, order: styleOrder });
