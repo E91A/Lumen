@@ -30,6 +30,7 @@ SCRIPTS = (
     "elements",
     "popovers",
     "geometry",
+    "scroll",
     "mutations",
     "selectors",
     "table",

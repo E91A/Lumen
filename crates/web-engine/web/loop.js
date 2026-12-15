@@ -311,6 +311,9 @@
                 viewport(fields[1], fields[2], fields[3]);
                 globalThis.dispatchEvent(new Event('resize'));
                 break;
+            case 'SCROLL':
+                syncScroll(fields);
+                break;
             case 'CLICK':
                 activate(
                     nodes.get(Number(fields[1])),

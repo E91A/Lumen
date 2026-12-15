@@ -1,4 +1,8 @@
-use crate::ui::{Point, Rect};
+use crate::{
+    fixed::Text,
+    ui::{Point, Rect},
+};
+use core::fmt::Write;
 use lumen_page_wire::{Bounds, Frame, Item, DOCUMENT, FIRST_REGION, FIXED, MAX_REGIONS};
 
 const BASE: usize = FIRST_REGION as usize;
@@ -283,5 +287,112 @@ impl Regions {
             layer = window.parent;
         }
         (layer == DOCUMENT).then_some(r)
+    }
+}
+
+pub(super) fn scroll_request(message: &str) -> Option<(u16, Point)> {
+    let mut args = message.split(' ');
+    let id = args.next()?.parse::<u16>().ok()?;
+    let x = args.next()?.parse::<u16>().ok()?;
+    let y = args.next()?.parse::<u32>().ok()?;
+    if args.next().is_some() || x > 8192 || y > lumen_page_wire::MAX_HEIGHT {
+        return None;
+    }
+    Some((id, Point::new(i32::from(x), y as i32)))
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub(super) struct ScrollOffsets {
+    root: Point,
+    layers: [(u16, Point); MAX_REGIONS],
+}
+
+impl ScrollOffsets {
+    pub fn update(&mut self, root: Point, regions: &Regions) -> Option<Text<384>> {
+        let mut next = Self {
+            root,
+            ..Self::default()
+        };
+        for (slot, region) in next
+            .layers
+            .iter_mut()
+            .zip(regions.iter().filter(|r| r.offset != Point::default()))
+        {
+            *slot = (region.id, region.offset);
+        }
+        if *self == next {
+            return None;
+        }
+        let mut message = Text::new();
+        write!(message, "SCROLL\t{}\t{}", root.x, root.y).ok()?;
+        for (id, offset) in next.layers.iter().take_while(|(id, _)| *id != 0) {
+            write!(message, "\t{}\t{}\t{}", id, offset.x, offset.y).ok()?;
+        }
+        *self = next;
+        Some(message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_only_changed_scroll_positions_and_released_layers() {
+        let mut regions = Regions::default();
+        let mut previous = ScrollOffsets::default();
+        assert!(previous.update(Point::default(), &regions).is_none());
+        let root = Point::new(0, 320);
+        assert_eq!(
+            previous.update(root, &regions).unwrap().as_str(),
+            "SCROLL\t0\t320"
+        );
+        regions.count = 1;
+        regions.entries[0].id = 4;
+        assert!(previous.update(root, &regions).is_none());
+        regions.entries[0].offset = Point::new(15, 1024);
+        assert_eq!(
+            previous.update(root, &regions).unwrap().as_str(),
+            "SCROLL\t0\t320\t4\t15\t1024"
+        );
+        assert!(previous.update(root, &regions).is_none());
+        assert_eq!(
+            previous.update(root, &Regions::default()).unwrap().as_str(),
+            "SCROLL\t0\t320"
+        );
+    }
+
+    #[test]
+    fn script_requests_accept_only_complete_bounded_coordinates() {
+        assert_eq!(
+            scroll_request("1 8192 120000"),
+            Some((1, Point::new(8192, 120000)))
+        );
+        for text in [
+            "1 8193 0",
+            "1 0 120001",
+            "1 0",
+            "1 0 1 0",
+            "1 -1 0",
+            "65536 0 0",
+        ] {
+            assert!(scroll_request(text).is_none());
+        }
+    }
+
+    #[test]
+    fn largest_scroll_snapshot_fits_one_message() {
+        let mut regions = Regions {
+            count: MAX_REGIONS,
+            ..Regions::default()
+        };
+        for (index, r) in regions.entries.iter_mut().enumerate() {
+            r.id = u16::MAX - index as u16;
+            r.offset = Point::new(8192, 120000);
+        }
+        let message = ScrollOffsets::default()
+            .update(Point::new(4096, 120000), &regions)
+            .unwrap();
+        assert_eq!(message.as_str().split('\t').count(), 3 + 3 * MAX_REGIONS);
     }
 }

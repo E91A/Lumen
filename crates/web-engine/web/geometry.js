@@ -36,13 +36,29 @@
 
     class DOMRect extends DOMRectReadOnly {}
 
-    function elementRect(el) {
+    function boxMetrics(el) {
         if (!el.isConnected) return null;
         const rect = port.bounds(el._id);
-        if (rect) return new DOMRect(rect[0], rect[1], rect[2], rect[3]);
+        if (rect) return rect;
         if (el === document.documentElement || el === document.body)
-            return new DOMRect(0, 0, page.width, page.height);
+            return [
+                0,
+                0,
+                page.width,
+                page.height,
+                0,
+                0,
+                page.width,
+                page.height,
+                page.width,
+                page.height,
+            ];
         return null;
+    }
+
+    function elementRect(el) {
+        const rect = boxMetrics(el);
+        return rect ? viewportRect(el, rect) : null;
     }
 
     Object.assign(Element.prototype, {
@@ -74,9 +90,8 @@
             ['scroll' + dim]: {
                 get() {
                     const size = this['client' + dim];
-                    if (this === document.documentElement)
-                        return Math.max(size, document.body['offset' + dim]);
-                    return size;
+                    const bounds = boxMetrics(this);
+                    return Math.max(size, bounds?.[dim === 'Width' ? 8 : 9] || 0);
                 },
             },
         });
@@ -85,12 +100,13 @@
         const axis = side === 'Left' ? 'x' : 'y';
         Object.defineProperty(Element.prototype, 'offset' + side, {
             get() {
-                const rect = elementRect(this);
+                const rect = boxMetrics(this);
                 if (!rect || this === document.body) return 0;
                 const origin = this.offsetParent;
+                const pos = axis === 'x' ? 0 : 1;
                 return (
-                    rect[axis] -
-                    (origin && origin !== document.body ? elementRect(origin)?.[axis] || 0 : 0)
+                    rect[pos] -
+                    (origin && origin !== document.body ? boxMetrics(origin)?.[pos] || 0 : 0)
                 );
             },
         });

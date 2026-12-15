@@ -24,7 +24,7 @@ async function test(page) {
             if(page.image&&vector)vectors.push(data);
             return page.image ? (1<<22)|(15<<11)|15:0;
         },
-        bounds: () => null,
+        bounds: id => page.rects?.[id] || page.rect || null,
         schedule() {},
         draw(text, batch) {
             const data = JSON.parse(text);
@@ -62,6 +62,13 @@ async function test(page) {
             if(!node)throw new Error('Missing click target '+key.click);
             handler('CLICK\t'+node.node);
         } else handler('KEY\t0\n'+key);
+        await new Promise(resolve=>setImmediate(resolve));
+        handler();
+    }
+    for (const step of page.steps||[]) {
+        if(step.rect)page.rect=step.rect;
+        if(step.advance)clock+=step.advance;
+        handler(step.event||'TIMER');
         await new Promise(resolve=>setImmediate(resolve));
         handler();
     }
@@ -371,6 +378,32 @@ class DocumentPolicy(unittest.TestCase):
         })()
         </script>
         """)
+
+    def test_native_scroll_keeps_fixed_boxes_and_offsets_stable(self):
+        html = """
+        <title>Waiting</title><article style="position:fixed">Heading</article><p>Body</p>
+        <script>
+        const fixed=document.querySelector('article'),p=document.querySelector('p');
+        window.addEventListener('scroll',()=>{
+            if(scrollY!==210 || pageYOffset!==210 || scrollX!==5 || document.scrollingElement.scrollTop!==210)return;
+            if(fixed.getBoundingClientRect().top!==245 || p.getBoundingClientRect().top!==35 || p.offsetTop!==245)return;
+            if(p.scrollWidth!==520 || p.scrollHeight!==940)return;
+            window.scrollBy({top:40});
+            document.title='Passed';
+        });
+        </script>
+        """
+        page = dict(
+            html=html,
+            mode="ACTIVE",
+            mask=66,
+            nonce="",
+            rect=[25, 245, 215, 120, 0, 0, 215, 120, 520, 940],
+            steps=[dict(event="SCROLL\t5\t210")],
+        )
+        r = evaluate([page])[0]
+        self.assertEqual(r["requests"], ["SCROLL 0 5 250"])
+        self.assertEqual(r["title"], "Passed", r)
 
     def test_element_siblings_ignore_intervening_text(self):
         self.check_script("""

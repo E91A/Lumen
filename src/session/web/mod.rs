@@ -210,6 +210,8 @@ impl BrowserService {
                 u8::from(view.dark)
             );
             self.worker.deliver(line.as_str().as_bytes())?;
+        } else if let Some(scroll) = desktop.web_scroll() {
+            self.worker.deliver(scroll.as_str().as_bytes())?;
         } else if let Some(event) = desktop.web_input() {
             self.activation = view.visible
                 && matches!(
@@ -302,6 +304,11 @@ impl BrowserService {
                     let bytes = request.get_mut(..len).ok_or(Failure::Protocol)?;
                     self.worker.read_into(addr, bytes)?;
                     let message = core::str::from_utf8(bytes).map_err(|_| Failure::Protocol)?;
+                    if ticket == 0 && message.starts_with("SCROLL ") {
+                        let handled = view.visible && desktop.web_scroll_to(&message[7..]);
+                        self.worker.reply(u64::from(handled));
+                        continue;
+                    }
                     if ticket == 0 && message.starts_with("REPORT ") {
                         if cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
                             network::diagnostic(message);

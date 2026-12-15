@@ -49,6 +49,7 @@ pub(super) struct Interactive {
     pub form_blocked: bool,
     pub hovered: u16,
     pub(super) regions: super::regions::Regions,
+    offsets: super::regions::ScrollOffsets,
     events: [Option<PageInput>; 32],
     count: usize,
 }
@@ -70,6 +71,7 @@ impl Default for Interactive {
             form_blocked: false,
             hovered: 0,
             regions: super::regions::Regions::default(),
+            offsets: super::regions::ScrollOffsets::default(),
             events: [None; 32],
             count: 0,
         }
@@ -77,6 +79,14 @@ impl Default for Interactive {
 }
 
 impl Interactive {
+    fn scripted(&self) -> bool {
+        self.painted
+            && matches!(
+                self.source,
+                Some(PageSource::Remote { scripts: true } | PageSource::File { scripts: true })
+            )
+    }
+
     pub fn reset(&mut self, source: Option<PageSource>) {
         *self = Self {
             source,
@@ -375,6 +385,54 @@ impl Desktop {
         r.set_history(r.location);
         self.windows.show(App::Browser);
         self.refresh();
+    }
+
+    pub fn web_scroll_to(&mut self, message: &str) -> bool {
+        let area = surface(super::super::chrome::content(
+            self.windows.window(App::Browser).bounds,
+        ));
+        let state = &mut self.reader.interactive;
+        if !state.scripted() {
+            return false;
+        }
+        let Some((id, p)) = super::regions::scroll_request(message) else {
+            return false;
+        };
+        let moved = if id == 0 {
+            if state.regions.covered() {
+                return false;
+            }
+            let origin = Point::new(
+                p.x.min((state.width - area.w).max(0)),
+                p.y.min((state.height - area.h).max(0)),
+            );
+            let changed = (state.left, self.reader.scroll) != (origin.x, origin.y);
+            state.left = origin.x;
+            self.reader.scroll = origin.y;
+            changed
+        } else {
+            let Some(r) = state.regions.get_mut(id) else {
+                return false;
+            };
+            let origin = Point::new(p.x.min(r.limit.x), p.y.min(r.limit.y));
+            let changed = r.offset != origin;
+            r.offset = origin;
+            changed
+        };
+        if moved {
+            self.damage.add(area);
+        }
+        true
+    }
+
+    pub fn web_scroll(&mut self) -> Option<crate::fixed::Text<384>> {
+        let state = &mut self.reader.interactive;
+        if !state.scripted() {
+            return None;
+        }
+        state
+            .offsets
+            .update(Point::new(state.left, self.reader.scroll), &state.regions)
     }
 
     pub fn web_input(&mut self) -> Option<PageInput> {

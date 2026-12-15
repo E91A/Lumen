@@ -250,6 +250,7 @@
                 : null);
         information.visible = needsSummary(document.body);
         if (information.visible) {
+            scrollable.clear();
             nodes.clear();
             return summaryScene();
         }
@@ -261,6 +262,7 @@
         )
             return null;
         nodes.clear();
+        scrollable.clear();
         page.tabStops = null;
         page.keepLinks =
             !page.scripts &&
@@ -348,6 +350,7 @@
                 if (c.raw['vertical-align'] !== 'top') box.middle = true;
             }
             if (page.scripts || css.overflow) box.element = el._id;
+            if (page.scripts && css.overflow?.includes(2)) scrollable.set(el._id, el);
             if (Number(c.raw.opacity) === 0) box.transparent = true;
             if (
                 (css.position === 'fixed' || el.getAttribute('role') === 'dialog') &&
