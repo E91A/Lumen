@@ -81,7 +81,10 @@ document.addEventListener('DOMContentLoaded', async function () {
         matchMedia('(height > 0fish)').matches || !matchMedia('(resolution: 96dpi)').matches) return;
     if (n !== 80 || window.svgRan || typeof __lumen !== 'undefined') return;
     const pictures=document.querySelectorAll('img');
-    if (pictures[0].naturalWidth!==3 || pictures[1].naturalHeight!==2 || pictures[2].naturalWidth!==0) return;
+    if (pictures[0].naturalWidth!==3 || pictures[1].naturalHeight!==2 ||
+        document.querySelector('img[alt=Lossless]').naturalWidth!==4 ||
+        document.querySelector('img[alt=Lossy]').naturalHeight!==4 ||
+        document.querySelector('img[alt=Unsupported]').naturalWidth!==0) return;
     try {
         await fetch('https://www.iana.org/');
         return;
