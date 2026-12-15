@@ -39,6 +39,7 @@ input { width: 250px; height: 42px; margin: 12px; }
 <noscript><div style="background:#5b37a0;height:26px">No page scripts</div></noscript>
 <div style="height:600px"><div style="width:384px;height:32px;background:radial-gradient(circle 12px at 50% 50%,#11bb88 80%,transparent),linear-gradient(to right, #d42c42 35%,#375cbf 65%)"></div></div>
 <button type="button" id="check" style="width:160px;height:40px">Check selection</button>
+<status-check hidden value="7">Test</status-check>
 <script nomodule>window.nomoduleRan=true</script>
 <template><script>window.templateRan=true</script></template>
 <script type="importmap">
@@ -64,6 +65,20 @@ const tile = document.querySelector('#swatch');
 const info = document.getElementById('info');
 const input = document.getElementById('value');
 document.addEventListener('DOMContentLoaded', async function () {
+    const stage = new DOMParser().parseFromString('<title>Detached</title><p>Ready</p>','text/html');
+    const before = document.querySelector('status-check');
+    const ready = customElements.whenDefined('status-check');
+    class Check extends HTMLElement {
+        #state = 0;
+        static get observedAttributes() { return ['value']; }
+        attributeChangedCallback(_, old, value) { this.#state = Number(value); }
+        connectedCallback() { this.result = this.#state; }
+    }
+    customElements.define('status-check',Check);
+    if (await ready !== Check || before.result !== 7 || !(before instanceof Check) ||
+        before.firstChild.data !== 'Test' || !before.matches(':defined') ||
+        stage.defaultView !== null || stage.title !== 'Detached' ||
+        document.importNode(stage.body.firstChild,true).textContent !== 'Ready') return;
     const n = await Promise.resolve(data.get('numbers').map(n => n ** 2).reduce((a,b) => a+b));
     sessionStorage.setItem('sample', n);
     localStorage.sample='local';

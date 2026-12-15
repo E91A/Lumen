@@ -518,7 +518,17 @@
     const resolvedLinks = new WeakMap();
     class Element extends Node {
         constructor(name) {
+            const def = new.target !== Element && definitionTypes.get(new.target);
+            if (def) {
+                if (def.frame) {
+                    if (def.frame.constructed) throw new TypeError('Element already constructed');
+                    def.frame.constructed = true;
+                    return def.frame.element;
+                }
+                name = def.name;
+            }
             super(1, String(name).toUpperCase());
+            if (def) definedNodes.set(this, def);
             this.localName = String(name).toLowerCase();
             this.tagName = this.nodeName;
             this._attributes = Object.create(null);
@@ -907,12 +917,14 @@
         }
 
         createElement(tag) {
-            return adoptTree(makeElement(tag), this);
+            const el = adoptTree(makeElement(tag), this);
+            return definitions.size && this === document ? upgradeElement(el) : el;
         }
 
         createElementNS(ns, tag) {
             if (String(ns) === svgNamespace) return adoptTree(makeVector(tag), this);
-            const el = this.createElement(tag);
+            if (String(ns) === htmlNamespace) return this.createElement(tag);
+            const el = adoptTree(makeElement(tag), this);
             el._ns = String(ns);
             return el;
         }

@@ -36,6 +36,7 @@ SCRIPTS = (
     "dialogs",
     "elements",
     "documents",
+    "registry",
     "popovers",
     "anchors",
     "geometry",

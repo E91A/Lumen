@@ -3,9 +3,14 @@
             super(String(message));
             this.name = String(name);
             this.code =
-                { __proto__: null, DataCloneError: 25, SecurityError: 18, QuotaExceededError: 22 }[
-                    this.name
-                ] || 0;
+                {
+                    __proto__: null,
+                    NotSupportedError: 9,
+                    SyntaxError: 12,
+                    DataCloneError: 25,
+                    SecurityError: 18,
+                    QuotaExceededError: 22,
+                }[this.name] || 0;
         }
     }
 

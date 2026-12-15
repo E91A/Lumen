@@ -1096,6 +1096,102 @@ class DocumentPolicy(unittest.TestCase):
         result = evaluate([dict(html=html, mode="ACTIVE", mask=66, nonce="")])[0]
         self.assertIn([None, 29], result["boxes"], result)
 
+    def test_custom_elements_upgrade_in_place_and_receive_lifecycle_callbacks(self):
+        self.check_script("""
+        <title>Waiting</title><article><test-counter count="1"><span>Original</span></test-counter></article>
+        <script>
+        const host=document.querySelector('article');
+        const el=host.firstElementChild, text=el.firstChild;
+        const log=[];
+        const initial=!el.matches(':defined')&&host.matches(':defined')&&
+            typeof customElements.get('test-counter')==='undefined';
+        const pending=customElements.whenDefined('test-counter');
+        const samePromise=pending===customElements.whenDefined('test-counter');
+        class Counter extends HTMLElement {
+            #start=23;
+            constructor(){ super(); log.push('new'); }
+            static get observedAttributes(){return ['count']}
+            connectedCallback(){log.push('on'+this.#start)}
+            disconnectedCallback(){log.push('off')}
+            attributeChangedCallback(name,old,current,ns){
+                log.push([name,old,current,ns].join(':'));
+            }
+        }
+        customElements.define('test-counter',Counter);
+        el.dataset.note='ignored';
+        el.setAttribute('count','2');
+        el.removeAttribute('count');
+        host.remove();
+        document.body.appendChild(host);
+        const first=log.join('|');
+        const created=document.createElement('TEST-COUNTER');
+        const direct=new Counter();
+        const clone=el.cloneNode(true);
+        pending.then(type=>{
+            if(initial&&samePromise&&type===Counter&&customElements.get('test-counter')===Counter&&
+                customElements.getName(type)==='test-counter'&&el.matches('test-counter:defined')&&
+                host.firstElementChild===el&&el.firstChild===text&&text.textContent==='Original'&&
+                [el,created,direct,clone].every(item=>item instanceof Counter&&
+                    item.localName==='test-counter'&&item.ownerDocument===document)&&
+                first==='new|count::1:|on23|count:1:2:|count:2::|off|on23'&&clone.firstChild!==text&&
+                clone.textContent==='Original')document.title='Passed';
+        });
+        </script>""")
+
+    def test_registration_respects_inactive_documents_and_upgrades_detached_subtrees(self):
+        self.check_script("""
+        <title>Waiting</title><p>Active page</p><script>
+        const inert=new DOMParser().parseFromString('<sample-card>Title</sample-card>','text/html');
+        const card=inert.body.firstChild;
+        const box=document.createDocumentFragment();
+        const item=box.appendChild(document.createElement('sample-card'));
+        const log=[];
+        class Card extends HTMLElement {
+            constructor(){super();log.push('new');}
+            connectedCallback(){log.push('on')}
+            disconnectedCallback(){log.push('off')}
+            adoptedCallback(from,to){log.push(from===document&&to===inert?'out':'in')}
+        }
+        customElements.define('sample-card',Card);
+        customElements.upgrade(inert);
+        const inactive=!(item instanceof Card)&&!(card instanceof Card)&&log.length===0;
+        customElements.upgrade(box);
+        customElements.upgrade(box);
+        const detached=item instanceof Card && log.join(' ')==='new';
+        document.body.appendChild(box);
+        document.body.append(card);
+        inert.adoptNode(item);
+        document.body.appendChild(item);
+        const foreign=document.createElementNS('http://www.w3.org/2000/svg','sample-card');
+        if(inactive&&detached&&card instanceof Card&&card.textContent==='Title'&&
+           !(foreign instanceof Card)&&log.join(' ')==='new on new on off out in on')
+            document.title='Passed';
+        </script>""")
+
+    def test_custom_element_registration_rejects_bad_names_duplicates_and_constructor_retries(self):
+        self.check_script("""
+        <title>Waiting</title><p>Definitions</p><bad-widget></bad-widget><good-item></good-item><script>
+        const errors=[];
+        const good=document.querySelector('good-item');
+        const bad=document.querySelector('bad-widget');
+        let failures=0;
+        class Valid extends HTMLElement {}
+        class Invalid extends HTMLElement { constructor(){super();failures++;throw new Error('test')} }
+        customElements.define('bad-widget',Invalid);
+        customElements.upgrade(bad);
+        document.body.appendChild(bad);
+        customElements.define('good-item',Valid);
+        for(const [name,type] of [['noHyphen',Valid],['font-face',Invalid],['-first',Valid],
+            ['a-B',Valid],['good-item',class extends HTMLElement{}],['other-name',Valid],['x-bad',{}]]){
+            try{customElements.define(name,type)}catch(e){errors.push(e.name)}
+        }
+        customElements.whenDefined('invalid').catch(error=>{
+            if(error.name==='SyntaxError'&&failures===1 && !bad.matches(':defined') &&good instanceof Valid&&
+                errors.join(',')==='SyntaxError,SyntaxError,SyntaxError,SyntaxError,NotSupportedError,NotSupportedError,TypeError')
+                document.title='Passed';
+        });
+        </script>""")
+
     def test_separate_html_documents_adopt_and_import_subtrees(self):
         self.check_script("""
         <title>Waiting</title><p>Active page</p>

@@ -6,16 +6,22 @@
 
     function adoptTree(root, owner) {
         if (!document || nodeDocument(root) === owner) return root;
+        const previous = nodeDocument(root);
+        const adopted = definitions.size ? [] : null;
         const stack = [root];
         let count = 0;
         while (stack.length) {
             if (++count > LIMIT.nodes + textLeaves) throw new RangeError('Node adoption limit');
             const node = stack.pop();
+            if (adopted && definedNodes.get(node)?.adoptedCallback) adopted.push(node);
             if (owner === document) detachedOwners.delete(node);
             else detachedOwners.set(node, owner);
             if (node.localName === 'template' && node.content) stack.push(node.content);
             for (const child of node.childNodes) stack.push(child);
         }
+        if (adopted)
+            for (const node of adopted)
+                customReaction(node, definedNodes.get(node).adoptedCallback, previous, owner);
         return root;
     }
 
@@ -40,6 +46,7 @@
         if (invalidNonces.has(source)) invalidNonces.add(copy);
         if (invalidAssets.has(source)) invalidAssets.add(copy);
         if (deep) for (const n of source.childNodes) copy.appendChild(copySubtree(n, owner, true));
+        if (definitions.size && owner === document && copy.nodeType === 1) upgradeElement(copy);
         return copy;
     }
 

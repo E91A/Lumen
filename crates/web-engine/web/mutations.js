@@ -131,6 +131,7 @@
         )
             styleKeysChanged();
         if (type === 'attributes') {
+            if (definitions.size) customAttribute(target, name, previous);
             if (pendingAttributes.size && target.hasAttribute(name)) activateData(target, name);
             if (
                 target.localName === 'img' &&
@@ -156,6 +157,7 @@
             if (el?.localName === 'script') connectedScript(el);
             for (const child of removed)
                 if (child.nodeType === 1) {
+                    if (definitions.size) disconnectElements(child);
                     if (child.localName === 'link') detachSheet(child);
                     if (child.localName === 'style' || child.localName === 'link')
                         page.sheetsChanged = true;
@@ -174,6 +176,7 @@
 
     function inserted(el) {
         if (el.nodeType !== 1) return;
+        if (definitions.size) upgradeElement(el);
         concealNonce(el);
         if (pendingAttributes.size) for (const name in el._attributes) activateData(el, name);
         switch (el.localName) {

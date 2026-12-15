@@ -180,9 +180,12 @@
                     arg = pseudo[2];
                 let score = 100;
                 switch (key) {
+                    case 'defined':
+                        tests.push(isDefined);
+                        break;
                     case 'root':
                         index = 'html';
-                        tests.push(e => e === document.documentElement);
+                        tests.push(e => e === nodeDocument(e).documentElement);
                         break;
                     case 'modal':
                         tests.push(e => modalStack.includes(e));
