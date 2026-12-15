@@ -41,7 +41,7 @@ With the same 128 MiB TCG configuration and no audio or network adapter, the act
 - The desktop keeps packed wallpaper rows, indexed artwork and shared glyphs. It redraws damaged rectangles. A small machine can decode just the visible area.
 - An EXE commits its image and initial stack. Its private heap and stack grow in pages as needed. Closing a program returns its allocation.
 - Browser navigation starts an isolated process. Read-only executable pages can be shared after the loader verifies the relocated image. A page grows its display buffer on demand.
-- The native network client uses a 512 KiB control heap while enabled. The extra 5.5 MiB transfer heap is acquired for a request and returned after the TLS channel goes idle. Turning web access off releases both.
+- The native network client uses a 512 KiB control heap while enabled. The client checks the address and tracker rules before reserving another 5.5 MiB for a transfer. It releases that space after the TLS channel goes idle. Turning web access off releases both.
 - A large compressed stylesheet is scanned with a 32 KiB sliding window. The selected rules, the compressed input and the DOM have separate limits. The window size describes the decompressor only.
 
 ## Reproduce
