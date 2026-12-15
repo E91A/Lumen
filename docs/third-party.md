@@ -17,3 +17,9 @@ The page process uses a packed table of 2,231 [HTML names and values](https://ht
 The [1Hosts Lite snapshot](https://github.com/badmojr/1Hosts/blob/7a4588e87bcf7e86e0b8169d391b8422bd3c5d36/Lite/domains.wildcards) is dated September 3, 2026. Its upstream SHA-256 is `6d6e4a087e501696b2996b888fd220590335b6bfc2ee375046abe74b95b45d9f`. The [bundled list](../assets/privacy/1hosts-lite.txt) contains 102,241 domain names. Its SHA-256 is `74ae2648c64ba700feabcd179b0babb97401811e215d2270f99eb29d4f6893b9`. We removed the header, empty lines and 18 names with underscores that the HTTPS client cannot resolve. Attribution and the [MPL 2.0 license](../assets/privacy/1hosts-MPL-2.0.txt) accompany the source and release. See the [upstream credits](https://badmojr.github.io/1Hosts/-data/lists/assets.txt) and [issue tracker](https://github.com/badmojr/1Hosts/issues).
 
 The network crate compiles this list and Lumen’s supplemental service names into a read-only index. No browsing data is sent to the list publisher.
+
+## File signatures
+
+The [ESET Malware Indicators of Compromise](https://github.com/eset/malware-ioc/tree/1889c1d8eecdf4cf2b4e936a380d5d8ceceda281) snapshot is dated December 1, 2026. We checked the 152 `samples.sha256` files against that revision, removed blank lines, normalized the 6,187 hashes to lowercase, sorted them and removed duplicates. The [result](../assets/security/eset-sha256.txt) contains 6,158 hashes with SHA-256 `3fe242fbdb81af0be0c78e73631f589423f44d9d28f335396a7afd5dbe721d15`. The [BSD 2-Clause license](../assets/security/eset-BSD-2-Clause.txt) accompanies both the source and release. There are no malware samples in the project.
+
+The build packs this list into 197,056 bytes. Lumen searches it locally without contacting the publisher or uploading any user file or digest.

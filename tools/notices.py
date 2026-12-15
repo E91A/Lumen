@@ -115,6 +115,10 @@ def render():
         "Copyright (c) 2001-2024 Python Software Foundation; All Rights Reserved",
         "The build sorts the HTML5 name table and converts its values to indexed UTF-8 bytes for the Lumen page process.",
         (UPSTREAM / "Python-3.13-LICENSE.txt").read_text(encoding="utf-8").strip(),
+        "ESET Malware Indicators of Compromise, 2026-12-01",
+        "https://github.com/eset/malware-ioc/tree/1889c1d8eecdf4cf2b4e936a380d5d8ceceda281",
+        "The ESET sample SHA-256 lists were normalized, sorted, deduplicated and compiled into a local file index.",
+        (ROOT / "assets/security/eset-BSD-2-Clause.txt").read_text(encoding="utf-8").strip(),
         "1Hosts (Lite) by badmojr, 2026-09-03",
         "https://github.com/badmojr/1Hosts/blob/7a4588e87bcf7e86e0b8169d391b8422bd3c5d36/Lite/domains.wildcards",
         "Credits and copyright https://badmojr.github.io/1Hosts/-data/lists/assets.txt",
@@ -142,7 +146,7 @@ def render():
                 raise ValueError(f"Empty license file for {pkg['name']}")
             docs.extend([path.name, body])
     print(
-        f"Collected license texts for {len(packages)} Cargo packages, QuickJS-NG, HTML character data, 1Hosts Lite and three fonts."
+        f"Collected license texts for {len(packages)} Cargo packages, QuickJS-NG, HTML character data, ESET file indicators, 1Hosts Lite and three fonts."
     )
     return "\n\n".join(docs).replace("\r\n", "\n") + "\n"
 
