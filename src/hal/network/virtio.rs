@@ -51,7 +51,7 @@ impl Virtio {
             return None;
         }
         let mut device = Transport::start(card, regs, MAC, 0)?;
-        let mac = device.configuration::<6>()?;
+        let mac = device.configuration(|config| config.bytes::<6>())?;
         if mac == [0; 6] || mac[0] & 1 != 0 || (!native && mac != GUEST) {
             return None;
         }

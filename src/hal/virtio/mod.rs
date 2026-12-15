@@ -22,6 +22,23 @@ pub struct Transport {
     ready: bool,
 }
 
+pub struct Configuration<'a>(&'a Transport);
+
+impl Configuration<'_> {
+    pub fn bytes<const N: usize>(&self) -> Option<[u8; N]> {
+        let base = self.0.layout.configuration(N)?;
+        Some(core::array::from_fn(|i| self.0.regs.read8(base + i)))
+    }
+
+    pub fn dword(&self, offset: usize) -> Option<u32> {
+        if !offset.is_multiple_of(4) {
+            return None;
+        }
+        let base = self.0.layout.configuration(offset.checked_add(4)?)?;
+        Some(self.0.regs.read32(base + offset))
+    }
+}
+
 impl Transport {
     pub fn start(card: Function, regs: Registers, required: u32, optional: u32) -> Option<Self> {
         let layout = Layout::read(card.virtio_bar()?, |r| card.config32(r))?;
@@ -66,16 +83,15 @@ impl Transport {
         self.features & flag == flag
     }
 
-    pub fn configuration<const N: usize>(&self) -> Option<[u8; N]> {
-        let start = self.layout.configuration(N)?;
+    pub fn configuration<T>(&self, read: impl Fn(&Configuration<'_>) -> Option<T>) -> Option<T> {
         let generation = self.layout.common + 21;
         for _ in 0..8 {
             let before = self.regs.read8(generation);
             fence(Ordering::Acquire);
-            let bytes = core::array::from_fn(|i| self.regs.read8(start + i));
+            let value = read(&Configuration(self));
             fence(Ordering::Acquire);
             if before == self.regs.read8(generation) {
-                return Some(bytes);
+                return value;
             }
         }
         None

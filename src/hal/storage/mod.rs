@@ -1,24 +1,29 @@
 mod ahci;
 mod ata;
 mod busmaster;
+mod ide;
 mod nvme;
-use super::{arena::Arena, usb};
+mod virtio;
+use super::{arena::Arena, pci::Bus, usb};
 pub use ahci::Hba;
+use lumen::{
+    fixed::Text,
+    storage::{self, Device, Result, CHUNK, SECTOR},
+};
 pub use nvme::Controller as NvmeRegisters;
 
 #[derive(Default)]
 pub struct Controllers {
     pub sata: Option<Hba>,
     pub nvme: Option<NvmeRegisters>,
+    pub block: Option<super::virtio::Registers>,
 }
-mod ide;
-use super::pci::Bus;
-use lumen::{
-    fixed::Text,
-    storage::{self, Device, Result, CHUNK, SECTOR},
-};
 
-fn wait_flush(mut completed: impl FnMut() -> bool) -> bool {
+fn wait_flush(completed: impl FnMut() -> bool) -> bool {
+    wait_io(90, completed)
+}
+
+fn wait_io(seconds: u64, mut completed: impl FnMut() -> bool) -> bool {
     use crate::arch::{idle, timer};
     let start = timer::ticks();
     for _ in 0..2048 {
@@ -27,7 +32,7 @@ fn wait_flush(mut completed: impl FnMut() -> bool) -> bool {
         }
         core::hint::spin_loop();
     }
-    while timer::ticks().wrapping_sub(start) < 90 * timer::HZ {
+    while timer::ticks().wrapping_sub(start) < seconds * timer::HZ {
         idle();
         if completed() {
             return true;
@@ -40,6 +45,7 @@ enum Backend {
     Ide(ide::Ide),
     Sata(ahci::Sata),
     Nvme(nvme::Nvme),
+    Virtio(virtio::Disk),
     Usb(usb::Reader),
 }
 
@@ -56,6 +62,14 @@ impl Device for Drive {
         self.blocks
     }
 
+    fn read_only(&self) -> bool {
+        match &self.backend {
+            Backend::Virtio(d) => d.read_only(),
+            Backend::Usb(_) => true,
+            _ => false,
+        }
+    }
+
     fn read(&mut self, mut lba: u64, data: &mut [u8]) -> Result<()> {
         storage::transfer(self.blocks, lba, data.len())?;
         for piece in data.chunks_mut(CHUNK) {
@@ -63,6 +77,7 @@ impl Device for Drive {
                 Backend::Ide(channel) => channel.read(lba, piece)?,
                 Backend::Sata(d) => d.read(lba, piece)?,
                 Backend::Nvme(d) => d.read(lba, piece)?,
+                Backend::Virtio(d) => d.read(lba, piece)?,
                 Backend::Usb(d) => d.read(lba, piece)?,
             }
             lba += (piece.len() / SECTOR) as u64;
@@ -77,6 +92,7 @@ impl Device for Drive {
                 Backend::Ide(channel) => channel.write(lba, piece)?,
                 Backend::Sata(d) => d.write(lba, piece)?,
                 Backend::Nvme(d) => d.write(lba, piece)?,
+                Backend::Virtio(d) => d.write(lba, piece)?,
                 Backend::Usb(_) => return Err(storage::Error::Unsupported),
             }
             lba += (piece.len() / SECTOR) as u64;
@@ -89,6 +105,7 @@ impl Device for Drive {
             Backend::Ide(channel) => channel.flush(),
             Backend::Sata(d) => d.flush(),
             Backend::Nvme(d) => d.flush(),
+            Backend::Virtio(d) => d.flush(),
             Backend::Usb(_) => Err(storage::Error::Unsupported),
         }
     }
@@ -117,6 +134,19 @@ pub fn discover(bus: &Bus, controllers: &mut Controllers, arena: &mut Arena) -> 
         if let Some(slot) = drives.iter_mut().find(|d| d.is_none()) {
             if let Some(disk) = nvme::Nvme::detect(pci, regs, arena) {
                 crate::log!("DRIVE bus={} blocks={}", disk.name, disk.blocks);
+                *slot = Some(disk);
+            }
+        }
+    }
+    if let (Some(pci), Some(regs)) = (bus.block, controllers.block.take()) {
+        if let Some(slot) = drives.iter_mut().find(|d| d.is_none()) {
+            if let Some(disk) = virtio::Disk::detect(pci, regs, arena) {
+                crate::log!(
+                    "DRIVE bus={} blocks={} read_only={}",
+                    disk.name,
+                    disk.blocks,
+                    disk.read_only()
+                );
                 *slot = Some(disk);
             }
         }

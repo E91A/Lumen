@@ -202,6 +202,7 @@ pub struct Bus {
     pub ide: Option<Function>,
     pub ahci: Option<Function>,
     pub nvme: Option<Function>,
+    pub block: Option<Function>,
     pub xhci: Option<Function>,
 }
 
@@ -233,6 +234,7 @@ impl Bus {
                         (1, 8) if (f.config32(8) >> 8) as u8 == 2 && bus.nvme.is_none() => {
                             bus.nvme = Some(f)
                         }
+                        (1, _) if f.is_virtio_disk() && bus.block.is_none() => bus.block = Some(f),
                         (1, 1) => {
                             let mode = (f.config32(8) >> 8) as u8;
                             if f.config32(4) & 1 != 0 {

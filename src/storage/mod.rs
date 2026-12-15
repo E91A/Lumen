@@ -37,6 +37,10 @@ pub type Result<T> = core::result::Result<T, Error>;
 pub trait Device {
     fn sectors(&self) -> u64;
 
+    fn read_only(&self) -> bool {
+        false
+    }
+
     fn read(&mut self, lba: u64, data: &mut [u8]) -> Result<()>;
 
     fn write(&mut self, lba: u64, data: &[u8]) -> Result<()>;

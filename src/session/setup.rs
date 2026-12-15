@@ -219,7 +219,7 @@ fn find(drives: &mut Drives, record: &Record) -> Option<Drive> {
             return None;
         }
     }
-    drives[matched?].take()
+    drives[matched?].take().filter(|disk| !disk.read_only())
 }
 
 pub(super) fn lock(

@@ -15,6 +15,9 @@ fn occupied(data: &[u8]) -> bool {
 }
 
 pub fn candidate(d: &mut impl Device) -> Result<()> {
+    if d.read_only() {
+        return Err(Error::Unsupported);
+    }
     let total = d.sectors();
     if total < MIN_SECTORS {
         return Err(Error::Size);
@@ -148,6 +151,37 @@ pub fn recognize(d: &mut impl Device, record: &Record) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn read_only_media_cannot_be_install_targets() {
+        struct Locked;
+
+        impl Device for Locked {
+            fn sectors(&self) -> u64 {
+                MIN_SECTORS
+            }
+
+            fn read_only(&self) -> bool {
+                true
+            }
+
+            fn read(&mut self, _: u64, _: &mut [u8]) -> Result<()> {
+                panic!()
+            }
+
+            fn write(&mut self, _: u64, _: &[u8]) -> Result<()> {
+                panic!()
+            }
+
+            fn flush(&mut self) -> Result<()> {
+                panic!()
+            }
+        }
+
+        assert_eq!(candidate(&mut Locked), Err(Error::Unsupported));
+    }
+
     #[test]
     fn blank_scan_catches_unaligned_words_and_short_tails() {
         let mut bytes = [0u8; 521];

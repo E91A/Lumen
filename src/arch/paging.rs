@@ -209,7 +209,7 @@ impl KernelMap {
         let v = boot.video;
         let aperture = display.mapped_bytes();
         root.identity(&mut pool, v.address, aperture, DATA);
-        let mut reserved = [None; 7];
+        let mut reserved = [None; 8];
         let mut map_registers = |address: Option<usize>, size: usize| {
             let base = address?;
 
@@ -261,7 +261,12 @@ impl KernelMap {
             .map(|base| crate::hal::storage::Hba::from_mapping(base));
         let nvme = map_registers(bus.nvme.and_then(|f| f.nvme_base()), 8192)
             .map(|base| crate::hal::storage::NvmeRegisters::from_mapping(base));
-        let storage = crate::hal::storage::Controllers { sata, nvme };
+        let block = map_registers(
+            bus.block.and_then(|card| card.virtio_registers()),
+            lumen::devices::pci::VIRTIO_BYTES,
+        )
+        .map(|base| crate::hal::virtio::Registers::from_mapping(base));
+        let storage = crate::hal::storage::Controllers { sata, nvme, block };
         let usb = map_registers(
             bus.xhci.and_then(|f| f.xhci_base()),
             crate::hal::usb::APERTURE,
