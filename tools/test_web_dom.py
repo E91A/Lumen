@@ -1513,6 +1513,23 @@ document.querySelector('main').appendChild(icon);
             [0xB3FFFFFF, 0xFFFFA500, 0xFFFF0000, 0xFFFFA500, 0xFF000080],
         )
 
+    def test_shared_theme_properties_preserve_cascade_and_inline_scope(self):
+        palette = "".join(f"--swatch{i}:navy;" for i in range(600))
+        html = (
+            "<style>.surface{" + palette + "--x:red;--locked:teal!important}"
+            ".tone{--x:green;--locked:blue}.surface span{display:block;color:var(--x)}.base{color:var(--swatch599)}"
+            ".surface .key{color:var(--locked)}</style>"
+            "<div class='surface tone'><span>A</span><span class='key'>B</span>"
+            "<div class='surface base'>C</div><span style='--x:orange'>D</span>"
+            "<span style='--x:initial;color:var(--x, purple)'>E</span><span>F</span></div>"
+        )
+        for mode in ("READ", "ACTIVE"):
+            page = evaluate([dict(mode=mode, mask=3, nonce="", html=html)])[0]
+            self.assertEqual(
+                [ink for ink, _ in page["paints"]],
+                [0xFF008000, 0xFF008080, 0xFF000080, 0xFFFFA500, 0xFF800080, 0xFF008000],
+            )
+
     def test_inheritance_uses_computed_color_and_preserves_explicit_mixes(self):
         html = """
         <style>

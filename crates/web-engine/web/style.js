@@ -444,7 +444,6 @@
         let inheritsInk = true;
         const raw = Object.create(null),
             scores = Object.create(null);
-        let vars = parent?.vars ?? null;
         const base = parent?.raw || normal;
         for (const key of inherited) if (base[key] != null) raw[key] = base[key];
         const dir = el.getAttribute('dir');
@@ -454,33 +453,10 @@
         const inline =
             page.inlineStyle && !page.noStyle && el._inline ? Object.entries(el._inline) : null;
 
-        function variables(declarations, weight) {
-            for (const [key, value] of declarations) {
-                if (!key.startsWith('--')) continue;
-                const score = weight + (/\s*!important\s*$/i.test(value) ? 5000000 : 0);
-                if ((scores[key] ?? -3) <= score) {
-                    if (!vars || vars === parent?.vars) vars = Object.create(vars);
-                    const v = value.replace(/\s*!important\s*$/i, '');
-                    if (/^(inherit|unset)$/i.test(v)) delete vars[key];
-                    else vars[key] = /^initial$/i.test(v) ? null : v;
-                    scores[key] = score;
-                }
-            }
-        }
-
-        for (const { rule, declarations } of matched) {
-            if (declarations.source !== undefined) {
-                parseDeclarations(declarations.source, declarations);
-                declarations.source = undefined;
-            }
-            variables(declarations, rule.weight);
-        }
-        if (inline) variables(inline, 2000000);
-        if (!vars) vars = Object.create(null);
+        const vars = customScope(parent?.vars ?? null, matched, inline);
 
         function apply(declarations, weight) {
             for (const [key, value] of declarations) {
-                if (key.startsWith('--')) continue;
                 const important = /\s*!important\s*$/i.test(value);
                 const score = weight + (important ? 5000000 : 0);
                 const v = value.replace(/\s*!important\s*$/i, '');

@@ -24,7 +24,9 @@
         function getPropertyValue(name) {
             name = String(name);
             const c = readStyle(el);
-            return name.startsWith('--') ? (c.vars[name] ?? '') : (c.raw[name.toLowerCase()] ?? '');
+            return name.startsWith('--')
+                ? (customValue(c.vars, name) ?? '')
+                : (c.raw[name.toLowerCase()] ?? '');
         }
 
         const properties = () => Object.keys(readStyle(el).raw);

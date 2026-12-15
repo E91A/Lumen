@@ -25,8 +25,9 @@
             const name = text.slice(open + 4, comma < 0 ? end - 1 : comma).trim();
             if (!/^--[-\w]+$/.test(name)) return null;
             let token = null;
-            if (state.vars[name] != null && !state.seen.has(name)) {
-                const value = String(state.vars[name]);
+            const property = customValue(state.vars, name);
+            if (property != null && !state.seen.has(name)) {
+                const value = String(property);
                 if (!value.includes('var(')) token = value;
                 else {
                     state.seen.add(name);

@@ -48,6 +48,7 @@ SCRIPTS = (
     "html",
     "calc",
     "colors",
+    "custom",
     "values",
     "supports",
     "media",
