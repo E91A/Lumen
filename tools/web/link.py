@@ -9,7 +9,12 @@ LENGTH = struct.Struct("!I")
 FRAGMENT = 1400
 MAX_REQUEST = 512
 MAX_FRAME = 1514
-CARDS = ("e1000", "rtl8139")
+DRIVERS = {
+    "e1000": "Intel 82540EM",
+    "rtl8139": "Realtek RTL8139",
+    "virtio-net-pci": "Virtio Ethernet",
+}
+CARDS = tuple(DRIVERS)
 
 def devices(name, card):
     if card not in CARDS:

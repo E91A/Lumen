@@ -2,7 +2,7 @@ import argparse
 import time
 from vm import Guest
 from web.bridge import Gateway
-from web.link import CARDS
+from web.link import CARDS, DRIVERS
 from web.reader import Reader
 from web.https import fetch
 
@@ -24,9 +24,7 @@ def check(live=False, transport="serial"):
     gateway = Gateway(loader)
     with Guest(web=gateway, transport=transport) as g:
         g.wait("DESKTOP ready", timeout=90)
-        driver = {"e1000": "Intel 82540EM", "rtl8139": "Realtek RTL8139", "serial": "Serial"}[
-            transport
-        ]
+        driver = "Serial" if transport == "serial" else DRIVERS[transport]
         g.wait("READER transport=" + driver, timeout=3)
         g.wait("READER response=status", timeout=16)
         try:

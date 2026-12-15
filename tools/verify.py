@@ -9,6 +9,7 @@ import time
 from guard import image_digest
 from distribution import source_digest
 from optical import ISO
+from web.link import CARDS
 from paths import INSTALLER as IMAGE, OUT, ROOT, TARGET
 
 def commands(options):
@@ -113,7 +114,7 @@ def commands(options):
             yield f"Modes {card}", python("hardware_test", "--sound", "hda", "--graphics", card)
         for card in ("hda", "ich6", "ac97"):
             yield f"App sound {card}", python("audio_test", "--sound", card)
-        for card in ("e1000", "rtl8139", "serial"):
+        for card in (*CARDS, "serial"):
             yield f"Private link {card}", python("browser_test", "--transport", card)
     if options.full or options.live:
         yield (

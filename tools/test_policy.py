@@ -35,6 +35,9 @@ class BootChoiceTests(unittest.TestCase):
     def test_automatic_adapter_never_enables_host_tools_or_overrides_offline(self):
         self.assertEqual(launch.network_options(), (False, "e1000"))
         self.assertEqual(launch.network_options(native_network="rtl8139"), (False, "rtl8139"))
+        self.assertEqual(
+            launch.network_options(native_network="virtio-net-pci"), (False, "virtio-net-pci")
+        )
         self.assertEqual(launch.network_options(windows_tools=True), (True, None))
         self.assertEqual(launch.network_options(offline=True), (False, None))
         self.assertEqual(launch.network_options(True, True, "rtl8139"), (False, None))
