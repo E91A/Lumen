@@ -148,6 +148,7 @@
         if (page.scripts) {
             installHistory();
             installStorage();
+            installIntl();
         } else define('location', page.location);
         document = new Document();
         define('document', document);

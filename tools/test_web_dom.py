@@ -13,7 +13,7 @@ const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 async function test(page) {
     const requests = [], vectors=[];
     let frame, report, clock = 10, pending = [], draws = 0;
-    const context = vm.createContext({});
+    const context = vm.createContext({Intl:undefined});
     const evaluate = source => vm.runInContext(source, context, {timeout: 2000});
     context.__lumen = {
         execute: evaluate,
@@ -572,6 +572,58 @@ class DocumentPolicy(unittest.TestCase):
             b.setAttribute('lang','fr');
             if(!b.isEqualNode(a))document.title='Passed';
         }
+        </script>
+        """)
+
+    def test_numeric_locales_currency_rounding_and_plural_selection(self):
+        self.check_script("""
+        <title>Waiting</title><article>Amounts</article>
+        <script>
+        const money=Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR'}).format;
+        const percent=new Intl.NumberFormat('en-US',{style:'percent',maximumFractionDigits:2});
+        const round=Intl.NumberFormat('en',{minimumFractionDigits:2,maximumFractionDigits:2});
+        const amount=1234567890123456789n;
+        if(money(1450.25)==='1\\u202f450,25\\u00a0€'&&percent.format(0.1234)==='12.34%'&&
+           percent.formatToParts(.2).at(-1).type==='percentSign'&&
+           amount.toLocaleString('en-US')==='1,234,567,890,123,456,789'&&
+           round.format(9.999)==='10.00'&&round.format(.005)==='0.01'&&round.format(1.005)==='1.01'&&
+           round.format(.0000001)==='0.00'&&round.format(-0)==='-0.00'&&
+           new Intl.PluralRules('en-US',{type:'ordinal'}).select(23)==='few'&&
+           new Intl.PluralRules('fr').select(0)==='one'&&new Intl.PluralRules('fr').select(2)==='other'&&
+           new Intl.PluralRules('en').select(0)==='other')document.title='Passed';
+        </script>
+        """)
+
+    def test_gregorian_dates_utc_and_locale_fallback(self):
+        self.check_script("""
+        <title>Waiting</title><article>Dates</article>
+        <script>
+        const date=new Date(Date.UTC(2024,1,29,18,4,3));
+        const french=new Intl.DateTimeFormat('fr-FR',{dateStyle:'full',timeZone:'UTC'});
+        const clock=Intl.DateTimeFormat('en-GB',{timeStyle:'medium',timeZone:'Etc/UTC'});
+        const opts=clock.resolvedOptions();
+        let failures=0;
+        try{new Intl.DateTimeFormat('en',{timeZone:'Not/AZone'})}catch(e){if(e instanceof RangeError)failures++}
+        try{new Intl.NumberFormat('en',{maximumFractionDigits:-1})}catch(e){if(e instanceof RangeError)failures++}
+        try{Intl.getCanonicalLocales(['en_US'])}catch(e){if(e instanceof RangeError)failures++}
+        if(failures===3 && opts.timeZone==='UTC' && opts.hour12===false &&
+           date.toLocaleDateString('en-US')==='2/29/2024'&&clock.format(date)==='18:04:03'&&
+           french.format(date)==='jeudi 29 février 2024' && french.formatToParts(date)[0].type==='weekday' &&
+           new Intl.Locale('fr-fr').region==='FR' && Intl.getCanonicalLocales(['EN-us','en-US']).join()==='en-US'&&
+           Intl.DateTimeFormat.supportedLocalesOf(['de','fr','en']).join()==='fr,en')document.title='Passed';
+        </script>
+        """)
+
+    def test_localized_lists_relative_times_and_display_names(self):
+        self.check_script("""
+        <title>Waiting</title><article>Labels</article>
+        <script>
+        const names=new Intl.DisplayNames('fr',{type:'region'});
+        const times=new Intl.RelativeTimeFormat('en-US',{numeric:'auto'});
+        if(names.of('GB')==='Royaume-Uni' && names.of('EE')==='EE'&&
+           times.format(-1,'day')==='yesterday'&&times.format(-2,'weeks')==='2 weeks ago'&&
+           new Intl.ListFormat('fr').format(['A','B','C'])==='A, B et C'&&
+           new Intl.ListFormat('en').format(['A','B','C'])==='A, B, and C')document.title='Passed';
         </script>
         """)
 
