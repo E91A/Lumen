@@ -395,3 +395,48 @@ fn interactive_damage() {
     assert!((1..38_000).contains(&browser));
     assert!((1..660_000).contains(&notes));
 }
+
+#[test]
+fn checking_a_file_cannot_start_a_program_or_open_html() {
+    use crate::{
+        compat::guard::Scan,
+        storage::{explorer::Request, files::Kind},
+    };
+    let clock = Clock::default();
+    let mut ctx = snapshot(&clock);
+    let mut d = Desktop::new(Rect::new(0, 0, 1280, 800), Profile::default());
+    key(&mut d, &ctx, Key::Char('e'), true);
+    for kind in [Kind::Text, Kind::Html, Kind::Executable, Kind::Other] {
+        let item = Item::Stored(2, kind);
+        d.browse(Browse::Menu(item), &ctx);
+        key(&mut d, &ctx, Key::Char('i'), true);
+        assert!(matches!(
+            d.command(),
+            Some(Command::Media(Request::Check(2)))
+        ));
+        ctx.media.scan = Some((2, Scan::file(b"test")));
+        d.media_ready(2, kind, false);
+        assert_eq!(Desktop::preview_action(item, &ctx), Action::Dismiss);
+        key(&mut d, &ctx, Key::Enter, false);
+        assert!(matches!(d.overlay, Overlay::None));
+        assert!(d.command().is_none());
+        key(&mut d, &ctx, Key::Char('i'), true);
+        assert!(matches!(
+            d.command(),
+            Some(Command::Media(Request::Check(2)))
+        ));
+        ctx.media.scan = None;
+    }
+    assert!(matches!(
+        Desktop::preview_action(Item::Stored(2, Kind::Html), &ctx),
+        Action::File(_)
+    ));
+    for item in [
+        Item::Stored(0, Kind::Folder),
+        Item::Stored(0, Kind::Volume),
+        Item::Saved(0),
+        Item::Note(0),
+    ] {
+        assert!(item.scan_index().is_none());
+    }
+}

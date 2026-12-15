@@ -91,6 +91,7 @@ def commands(options):
         for name, script in (
             ("Input and notes", "interact"),
             ("File manager", "files_test"),
+            ("Offline file scanning", "file_scan_test"),
             ("Windows executables from disk", "volume_test"),
             ("Win32 GUI from disk", "window_test"),
             ("Win32 graphical stopwatch", "stopwatch_test"),
