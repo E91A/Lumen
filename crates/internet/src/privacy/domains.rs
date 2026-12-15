@@ -70,8 +70,12 @@ fn contains(target: &[u8]) -> bool {
 }
 
 pub(super) fn blocked(host: &str) -> bool {
-    if host.len() > 253 {
-        return true;
+    rule(host).is_some()
+}
+
+pub(super) fn rule(host: &str) -> Option<&str> {
+    if host.len() > 253 || !host.is_ascii() {
+        return Some("Invalid domain");
     }
     let mut reversed = [0u8; 253];
     for (slot, source) in reversed.iter_mut().zip(host.bytes().rev()) {
@@ -80,14 +84,14 @@ pub(super) fn blocked(host: &str) -> bool {
     let mut size = host.len();
     while size > 0 {
         if contains(&reversed[..size]) {
-            return true;
+            return Some(&host[host.len() - size..]);
         }
         let Some(boundary) = reversed[..size].iter().rposition(|&b| b == b'.') else {
             break;
         };
         size = boundary;
     }
-    false
+    None
 }
 
 #[cfg(test)]

@@ -485,7 +485,7 @@ impl Desktop {
         if r.access == super::Access::Connecting {
             r.access = super::Access::Ready;
         }
-        r.trackers = 0;
+        r.trackers = super::protection::Summary::default();
         r.location = super::Address::from_str_lossy("lumen://file");
         r.entry = super::Entry::new(r.location);
         r.interactive

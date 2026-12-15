@@ -230,6 +230,11 @@ impl Browser {
                 "Connecting…"
             };
             v.c.label(bounds, label, Font::Medium, t.body);
+        } else if self.warning.as_str() == "Tracking protection blocked this address."
+            && self.native
+            && self.online()
+        {
+            self.denied(v, bounds);
         } else if !self.warning.is_empty() {
             let reason = self.warning.as_str();
             let title = if reason == "Loading stopped." {
@@ -353,6 +358,12 @@ impl Browser {
         let status = target.filter(|_| !self.interactive.form_blocked).unwrap_or(
             if self.interactive.form_blocked {
                 "Search here is unavailable. Try Ctrl + L."
+            } else if !self.warning.is_empty() {
+                if self.trackers.total > 0 {
+                    "View the shield for details"
+                } else {
+                    "Page unavailable"
+                }
             } else if self.location.as_str().starts_with("lumen://") {
                 "On this computer"
             } else if self.interactive.painted {

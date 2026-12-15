@@ -40,7 +40,7 @@ impl Browser {
     }
 
     pub(super) fn toggle_controls(&mut self) {
-        if self.interactive.controls.take().is_none() && self.has_controls() {
+        if self.interactive.controls.take().is_none() && self.site() {
             self.entry = super::Entry::new(self.location);
             self.interactive.send(super::PageInput::Blur);
             self.interactive.controls = Some(Setting::Close);
@@ -53,11 +53,7 @@ impl Browser {
     }
 
     pub(super) fn control_key(&mut self, stroke: Stroke, area: Rect) -> Option<Rect> {
-        if stroke.ctrl
-            && !stroke.alt
-            && matches!(stroke.key, Key::Char('i' | 'I'))
-            && self.has_controls()
-        {
+        if stroke.ctrl && !stroke.alt && matches!(stroke.key, Key::Char('i' | 'I')) && self.site() {
             self.toggle_controls();
             return Some(area);
         }
@@ -71,6 +67,10 @@ impl Browser {
                 Key::Escape => self.interactive.controls = None,
                 Key::Enter | Key::Char(' ') => self.act(current.action(), area),
                 Key::Tab | Key::Up | Key::Down => {
+                    if !self.has_controls() {
+                        self.interactive.controls = Some(Setting::Close);
+                        return Some(area);
+                    }
                     let backward = stroke.key == Key::Up || stroke.key == Key::Tab && stroke.shift;
                     let scripts =
                         matches!(self.interactive.source, Some(PageSource::Remote { .. }));
@@ -101,13 +101,18 @@ impl Browser {
             return;
         }
         let count;
-        let label = if self.trackers > 0 {
-            count = crate::text!(40, "{} blocked", self.trackers);
+        let label = if self.trackers.total > 0 {
+            count = crate::text!(40, "{} blocked", self.trackers.total);
             count.as_str()
         } else {
             "Tracker filter on"
         };
         let x = foot.w - 22 - Font::SmallBold.width(label);
+        let hit = foot.at(x - 31, 5, foot.w - x + 17, 28);
+        let hot = v.bind(hit, Action::Web(Web::Site));
+        if hot {
+            v.c.round(hit, 6, t.hover);
+        }
         v.c.symbol(Symbol::Shield, foot.at(x - 23, 0, 18, foot.h), 16, t.good);
         v.c.text(
             foot.x + x,
@@ -152,10 +157,15 @@ impl Browser {
         let Some(focus) = self.interactive.controls else {
             return;
         };
-        if !self.has_controls() {
+        if !self.site() {
             return;
         }
-        let panel = area.at(area.w - 362, area.h - 271, 345, 222);
+        let permissions = self.has_controls();
+        let base = if permissions { 222 } else { 98 };
+        let rules = self.trackers.visible(area.h - base - 57);
+        let extra = rules.height();
+        let height = base + extra;
+        let panel = area.at(area.w - 362, area.h - 49 - height, 345, height);
         let t = v.theme;
         v.bind(area, Action::Web(Web::Site));
         v.c.shadow(panel, 10);
@@ -163,7 +173,17 @@ impl Browser {
         v.bind(panel, Action::Focus);
         let x = panel.x + 18;
         let y = panel.y;
-        v.c.text(x, y + 15, "Site controls", Font::Medium, t.ink);
+        v.c.text(
+            x,
+            y + 15,
+            if permissions {
+                "Site controls"
+            } else {
+                "Privacy"
+            },
+            Font::Medium,
+            t.ink,
+        );
         v.tool(
             panel.at(302, 9, 30, 30),
             Action::Web(Web::Site),
@@ -179,13 +199,18 @@ impl Browser {
             Font::Bold,
             t.ink,
         );
-        let detail = match self.trackers {
+        let detail = match self.trackers.total {
             0 => crate::text!(60, "No requests blocked on this visit"),
             1 => crate::text!(60, "1 request blocked on this visit"),
             n => crate::text!(60, "{} requests blocked on this visit", n),
         };
         v.c.text(x + 29, y + 65, detail.as_str(), Font::Small, t.muted);
-        v.c.fill(panel.at(17, 94, 311, 1), t.line);
+        rules.draw(v, panel);
+        if !permissions {
+            return;
+        }
+        let y = y + extra;
+        v.c.fill(panel.at(17, 94 + extra, 311, 1), t.line);
         let scripts = match self.interactive.source {
             Some(PageSource::Remote { scripts }) => Some(if scripts {
                 "Stop scripts"
@@ -206,7 +231,7 @@ impl Browser {
             (144, "External files", Setting::External, external),
         ] {
             v.c.text(x, y + dy + 7, label, Font::Body, t.ink);
-            let r = panel.at(193, dy, 134, 31);
+            let r = panel.at(193, dy + extra, 134, 31);
             if let Some(action) = control {
                 if focus == setting {
                     v.c.round(r.inset(-2), 8, t.accent);
@@ -257,7 +282,7 @@ mod tests {
     #[test]
     fn site_controls_never_submit_input_or_change_tracking() {
         let mut b = site(false, true);
-        b.trackers = 3;
+        b.trackers.total = 3;
         let rev = b.interactive.revision;
         assert_eq!(key(&mut b, Key::Char('i'), true, false), Some(WINDOW));
         assert_eq!(b.interactive.controls, Some(Setting::Close));
@@ -289,8 +314,27 @@ mod tests {
             b.interactive.source,
             Some(PageSource::Remote { scripts: false })
         );
-        assert_eq!(b.trackers, 3);
+        assert_eq!(b.trackers.total, 3);
         assert!(b.request.is_none());
+    }
+
+    #[test]
+    fn blocked_navigation_has_a_keyboard_accessible_read_only_report() {
+        let mut b = site(false, true);
+        b.interactive.reset(None);
+        b.warn("Tracking protection blocked this address.");
+        b.trackers =
+            super::super::protection::Summary::new(1, [("doubleclick.net", 1)].into_iter());
+        assert_eq!(key(&mut b, Key::Char('i'), true, false), Some(WINDOW));
+        assert_eq!(b.interactive.controls, Some(Setting::Close));
+        key(&mut b, Key::Tab, false, false);
+        assert_eq!(b.interactive.controls, Some(Setting::Close));
+        key(&mut b, Key::Enter, false, false);
+        assert_eq!(b.interactive.controls, None);
+        assert!(b.request.is_none());
+        b.act(Web::Home, WINDOW);
+        assert_eq!(b.trackers.total, 0);
+        assert_eq!(key(&mut b, Key::Char('i'), true, false), None);
     }
 
     #[test]

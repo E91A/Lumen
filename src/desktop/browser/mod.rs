@@ -11,6 +11,7 @@ mod interactive;
 use interactive::Interactive;
 pub use interactive::{PageInput, PageSource, Viewport};
 mod page;
+mod protection;
 mod regions;
 mod scroll;
 
@@ -56,7 +57,7 @@ pub struct Browser {
     location: Address,
     entry: Entry,
     access: Access,
-    trackers: u16,
+    trackers: protection::Summary,
     native: bool,
     link: Text<40>,
     waiting: bool,
@@ -80,7 +81,7 @@ impl Default for Browser {
             location: home,
             entry: Entry::new(home),
             access: Access::Unavailable,
-            trackers: 0,
+            trackers: protection::Summary::default(),
             native: false,
             link: Text::from_str_lossy("Offline"),
             waiting: false,
@@ -163,7 +164,7 @@ impl Browser {
             self.interactive.reset(None);
             self.page.clear();
         }
-        self.trackers = 0;
+        self.trackers = protection::Summary::default();
         self.reading = Reading::Original;
         self.location = address;
         self.entry = Entry::new(address);
@@ -437,18 +438,26 @@ impl Desktop {
         true
     }
 
-    pub fn web_tracker_count(&mut self, count: u16) -> bool {
-        if self.reader.trackers != count && self.reader.location.as_str().starts_with("https://") {
-            self.reader.trackers = count;
+    pub fn web_tracker_report<'a>(
+        &mut self,
+        count: u16,
+        rules: impl Iterator<Item = (&'a str, u16)>,
+    ) -> bool {
+        if self.reader.trackers.total != count
+            && self.reader.location.as_str().starts_with("https://")
+        {
+            self.reader.trackers = protection::Summary::new(count, rules);
             let window = self.windows.window(App::Browser);
             if window.open {
                 let area = super::chrome::content(window.bounds);
-                self.damage
-                    .add(if self.reader.interactive.controls.is_some() {
+                self.damage.add(
+                    if self.reader.interactive.controls.is_some() || !self.reader.warning.is_empty()
+                    {
                         area
                     } else {
                         footer(area)
-                    });
+                    },
+                );
             }
             return true;
         }

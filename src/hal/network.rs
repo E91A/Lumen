@@ -166,8 +166,8 @@ impl Network {
         Some(network)
     }
 
-    pub fn blocked(&self) -> u16 {
-        self.client.as_ref().map_or(0, Client::blocked)
+    pub fn tracker_report(&self) -> Option<&lumen_internet::BlockReport> {
+        self.client.as_ref().map(Client::tracker_report)
     }
 
     pub fn heap_kib(&self) -> usize {

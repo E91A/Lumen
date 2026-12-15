@@ -1,4 +1,7 @@
 mod domains;
+mod report;
+pub use report::BlockReport;
+use report::Rule;
 
 use crate::{address::Url, resource::Kind, Result};
 use alloc::string::String;
@@ -48,7 +51,7 @@ fn campaign(field: &str) -> bool {
         .any(|id| id.as_bytes() == &name[..length])
 }
 
-fn tracker_path(host: &str, path: &str) -> bool {
+fn tracker_path(host: &str, path: &str) -> Option<&'static str> {
     let mut decoded = [0u8; crate::address::STYLE_URL];
     let count = lower_ascii(path, &mut decoded);
     let mut size = 0;
@@ -80,18 +83,20 @@ fn tracker_path(host: &str, path: &str) -> bool {
     let body = &decoded[..size];
     let route = body.strip_suffix(b"/").unwrap_or(body);
     let name = route.rsplit(|&c| c == b'/').next().unwrap_or_default();
-    ENDPOINTS.lines().any(|id| id.as_bytes() == name)
-        || matches!(
-            route,
-            b"cdn-cgi/rum"
-                | b"cdn-cgi/rum.js"
-                | b"gtag/js"
-                | b"g/collect"
-                | b"analytics/collect"
-                | b"api/analytics/collect"
-                | b"api/telemetry"
-        )
-        || (route == b"tr" && (host == "facebook.com" || host.ends_with(".facebook.com")))
+    if let Some(rule) = ENDPOINTS.lines().find(|id| id.as_bytes() == name) {
+        return Some(rule);
+    }
+    match route {
+        b"cdn-cgi/rum" | b"cdn-cgi/rum.js" => Some("Cloudflare analytics"),
+        b"gtag/js" => Some("Google tag"),
+        b"g/collect" => Some("Google Analytics"),
+        b"analytics/collect" | b"api/analytics/collect" => Some("Analytics endpoint"),
+        b"api/telemetry" => Some("Telemetry endpoint"),
+        b"tr" if host == "facebook.com" || host.ends_with(".facebook.com") => {
+            Some("Facebook pixel")
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn guard_host(host: &str) -> Result<()> {
@@ -103,16 +108,22 @@ pub(super) fn guard_host(host: &str) -> Result<()> {
 }
 
 pub(super) fn guard(url: &mut Url, kind: Kind) -> Result<()> {
-    guard_host(&url.host)?;
+    screen(url, kind).map_err(|_| BLOCKED)
+}
+
+fn screen(url: &mut Url, kind: Kind) -> core::result::Result<(), Rule> {
+    if let Some(domain) = domains::rule(&url.host) {
+        return Err(Rule::named(domain));
+    }
     let (path, query) = url.path.split_once('?').unwrap_or((&url.path, ""));
-    if tracker_path(&url.host, path) {
-        return Err(BLOCKED);
+    if let Some(endpoint) = tracker_path(&url.host, path) {
+        return Err(Rule::named(endpoint));
     }
     if query.is_empty() || !query.split('&').any(campaign) {
         return Ok(());
     }
     if kind != Kind::Document {
-        return Err(BLOCKED);
+        return Err(Rule::named("Campaign identifier"));
     }
     let mut clean = String::with_capacity(url.path.len());
     clean.push_str(path);

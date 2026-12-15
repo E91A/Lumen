@@ -10,7 +10,7 @@ mod ethernet;
 mod http;
 mod policy;
 mod privacy;
-pub use privacy::BLOCKED as TRACKER_BLOCKED;
+pub use privacy::{BlockReport, BLOCKED as TRACKER_BLOCKED};
 mod resource;
 mod stack;
 mod tls;
@@ -191,7 +191,7 @@ impl<'a> Packet<'a> {
 }
 
 pub struct Client {
-    blocked: u16,
+    report: BlockReport,
     fresh: Option<FreshImage>,
     assets: AssetPolicy,
     payload: Vec<u8>,
@@ -216,7 +216,7 @@ impl Client {
         Some(Self {
             assets: AssetPolicy::default(),
             fresh: None,
-            blocked: 0,
+            report: BlockReport::default(),
             payload: Vec::new(),
             mac,
             stack: None,
@@ -250,7 +250,11 @@ impl Client {
     }
 
     pub fn blocked(&self) -> u16 {
-        self.blocked
+        self.report.total()
+    }
+
+    pub fn tracker_report(&self) -> &BlockReport {
+        &self.report
     }
 
     pub fn resource(
@@ -299,10 +303,7 @@ impl Client {
         origin: Option<String>,
     ) -> Result<()> {
         let stack = self.stack.as_mut().ok_or("Turn on web access first.")?;
-        if let Err(message) = privacy::guard(&mut url, kind) {
-            self.blocked = self.blocked.saturating_add(1);
-            return Err(message);
-        }
+        self.report.guard(&mut url, kind)?;
         let time = utc
             .filter(|t| *t >= 1_704_067_200)
             .ok_or("Check the hardware clock.")?;
@@ -359,7 +360,7 @@ impl Client {
         match message {
             "HELLO" => (),
             "OFF" => {
-                self.blocked = 0;
+                self.report = BlockReport::default();
                 self.visit = None;
                 self.idle = None;
                 self.stack = None;
@@ -371,7 +372,7 @@ impl Client {
             "ON" => (),
             _ => {
                 self.cancel();
-                self.blocked = 0;
+                self.report = BlockReport::default();
                 let url = message
                     .strip_prefix("GET ")
                     .and_then(Url::parse)
@@ -425,7 +426,8 @@ impl Client {
             }
             Err(reason) => {
                 if reason == privacy::BLOCKED {
-                    self.blocked = self.blocked.saturating_add(1);
+                    self.report
+                        .indirect(matches!(visit.phase, Phase::Reading(_)));
                 }
                 (format!("ERROR\t{reason}"), false)
             }
@@ -591,7 +593,16 @@ mod tests {
             Some(8)
         ));
         assert_eq!(c.blocked(), 2);
+        assert_eq!(
+            c.tracker_report().rules().nth(1),
+            Some(("Telemetry endpoint", 1))
+        );
         assert_eq!(nic.0, sent);
+        open(&mut c, &mut nic, "https://www.example.org/fresh");
+        assert_eq!(c.blocked(), 0);
+        assert_eq!(c.tracker_report().rules().next(), None);
+        c.request("OFF", 34, None, None, &mut nic);
+        assert_eq!(c.tracker_report().total(), 0);
     }
 
     #[test]
