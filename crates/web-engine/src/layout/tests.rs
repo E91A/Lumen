@@ -731,3 +731,31 @@ fn separate_icon_instances_can_use_the_same_alpha_channel() {
     assert_eq!(&instances[1][..4], &[0xff, 0, 0, 0xff]);
     assert!(instances.iter().all(|rgba| rgba[7] == 0));
 }
+
+#[test]
+fn proportional_flex_panels_leave_room_for_the_caption() {
+    let source=br#"{"width":840,"height":420,"nodes":[
+        {},
+        {"css":{"display":"flex","direction":"row-reverse","size":[514,null],"gap":[16,16]}},
+        {"parent":1,"element":2,"css":{"display":"flex","direction":"column","grow":1,"shrink":1,"basis":"50%"}},
+        {"parent":2,"runs":[{"text":"Read the latest news here."}]},
+        {"parent":1,"element":4,"css":{"size":["100%","100%"],"max":["100%",null],"aspect":1.7778,"basis":"50%","position":"relative"}},
+        {"parent":4,"element":5,"css":{"size":["100%","100%"],"max":["100%",null],"aspect":1.7778,"basis":"50%"},"runs":[{"text":"Image preview"}]}
+    ]}"#;
+    let mut stream = Stream::default();
+    stream.finish(source, &Pictures::default()).unwrap();
+    let media = stream.bounds(4).unwrap();
+    let caption = stream.bounds(2).unwrap();
+    assert_eq!((media.x, media.w, caption.x, caption.w), (0, 249, 265, 249));
+    assert_eq!(stream.bounds(5).unwrap().w, 249);
+    assert_eq!(media.h, 140);
+    let constrained = core::str::from_utf8(source).unwrap().replace(
+        r#""position":"relative""#,
+        r#""position":"relative","min":[300,null]"#,
+    );
+    stream
+        .finish(constrained.as_bytes(), &Pictures::default())
+        .unwrap();
+    assert_eq!(stream.bounds(4).unwrap().w, 300);
+    assert_eq!(stream.bounds(2).unwrap().w, 198);
+}

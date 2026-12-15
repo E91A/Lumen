@@ -193,6 +193,26 @@ impl Css {
         self.size.first().and_then(Length::number)
     }
 
+    pub fn proportional_panel(&self, parent: &Self) -> bool {
+        parent.row()
+            && self.aspect.is_some()
+            && !matches!(self.position.as_str(), "fixed" | "absolute")
+            && matches!(parent.size.get(1), None | Some(Length::Auto))
+            && matches!((self.width(),self.basis.number()),(Some((width,true)),Some((basis,true))) if basis<width)
+            && self.overflow[0] == 0
+    }
+
+    pub fn auto_minimum(&self, content: f32) -> Option<f32> {
+        if !matches!(self.min.first(), None | Some(Length::Auto)) {
+            return None;
+        }
+        Some(if self.content_box {
+            content
+        } else {
+            self.preferred(content)
+        })
+    }
+
     pub fn natural_basis(&self) -> bool {
         matches!(self.size.first(), None | Some(Length::Auto))
             && matches!(self.basis, Length::Auto)

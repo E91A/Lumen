@@ -268,8 +268,16 @@ fn layout(
     let preferred = intrinsic::measure(nodes, &flows);
     for (i, node) in nodes.iter().enumerate() {
         let mut style = node.css.taffy(&mut tree.math);
-        if let Some(width) = preferred.get(i).and_then(|hint| hint.basis) {
-            style.flex_basis = length(width);
+        if let Some(hint) = preferred.get(i) {
+            if hint.proportional {
+                style.size.width = auto();
+            }
+            if let Some(width) = hint.basis {
+                style.flex_basis = length(width)
+            }
+            if let Some(width) = hint.minimum_width {
+                style.min_size.width = length(width)
+            }
         }
         if i == 0 {
             style.size.width = length(scene.width as f32);
