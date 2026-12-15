@@ -224,16 +224,16 @@
             if (e.localName === 'svg') updateVector(e);
         }
 
-        if (page.scripts || page.stylesDirty || page.statesDirty) {
+        if (page.stylesDirty || page.statesDirty) {
             const full = page.scripts || page.stylesDirty;
+            page.statesDirty = false;
+            page.stylesDirty = false;
             if (full || document.documentElement._sensitive) page.rootFont = 16;
             if (full || document.documentElement._reactive) {
                 if (full) move = null;
                 visit(document.documentElement, null, 0, full);
             }
             changes.clear();
-            page.statesDirty = false;
-            page.stylesDirty = false;
         }
         page.modal = page.scripts
             ? document.querySelectorAll('[aria-modal="true"]').filter(rendered).at(-1)
@@ -452,7 +452,7 @@
     function draw() {
         if (!page.dirty || page.waitForStyle) return;
         refreshSheets();
-        if ((page.scripts || page.stylesDirty) && lastId > 512) port.collect();
+        if (page.stylesDirty && lastId > 512) port.collect();
         page.dirty = false;
         const el = page.edit;
         page.edit = null;

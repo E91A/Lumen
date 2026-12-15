@@ -15,12 +15,12 @@
             setProperty(name, value, priority) {
                 name = propertyName(name);
                 values[name] = String(value) + (priority === 'important' ? ' !important' : '');
-                dirty();
+                if (el.isConnected) invalidateStyle();
             },
             removeProperty(name) {
                 const previous = values[name] || '';
                 delete values[name];
-                dirty();
+                if (el.isConnected) invalidateStyle();
                 return previous;
             },
             getPropertyValue(name) {
@@ -34,7 +34,7 @@
             set cssText(s) {
                 for (const k in values) delete values[k];
                 for (const [k, v] of parseDeclarations(String(s))) values[k] = v;
-                dirty();
+                if (el.isConnected) invalidateStyle();
             },
         };
         el._inline = values;

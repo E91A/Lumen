@@ -64,7 +64,8 @@
         if (!page.parsed) return;
         ++page.version;
         if (type === 'childList') page.pictureCount = 0;
-        dirty();
+        if (page.scripts && target.isConnected) invalidateStyle();
+        else dirty();
         for (const observer of observers) {
             if (observer._records.length >= 128) continue;
             let interested = false,
@@ -136,12 +137,12 @@
             if (el?.localName === 'script') connectedScript(el);
             for (const child of removed)
                 if (child.nodeType === 1) {
-                    if (child.localName === 'link') releaseSheet(child);
+                    if (child.localName === 'link') detachSheet(child);
                     if (child.localName === 'style' || child.localName === 'link')
                         page.sheetsChanged = true;
                     if (child.childNodes.length && child.querySelector('style,link')) {
                         page.sheetsChanged = true;
-                        for (const link of child.querySelectorAll('link')) releaseSheet(link);
+                        for (const link of child.querySelectorAll('link')) detachSheet(link);
                     }
                 }
             for (const child of added)

@@ -11,6 +11,11 @@
         packedSheets.delete(el);
     }
 
+    function detachSheet(el) {
+        releaseSheet(el);
+        sheets.delete(el);
+    }
+
     function sheetText(el, source) {
         releaseSheet(el);
         if (typeof source === 'string') return source;
@@ -155,8 +160,7 @@
         }
         const next = linkedSheet(el);
         if (!next) {
-            releaseSheet(el);
-            sheets.delete(el);
+            detachSheet(el);
             return;
         }
         const old = sheets.get(el);

@@ -190,6 +190,11 @@
     const interactions = { hover: false, focus: false, checked: false };
     const changes = new Set();
 
+    function invalidateStyle() {
+        page.stylesDirty = true;
+        dirty();
+    }
+
     function restyle(...elements) {
         if (!page.scripts)
             for (let e of elements) {

@@ -311,6 +311,43 @@ class DocumentPolicy(unittest.TestCase):
             self.assertEqual(result["requests"], ["CSS https://example.org/main.css"])
             self.assertIn([128, None], result["boxes"])
 
+    def test_scripted_repaints_refresh_styles_and_inserted_nodes(self):
+        html = """
+        <style>.wide {width: 223px} .replaced {width: 173px}</style>
+        <button>Change</button>
+        <div id="a">One</div><div id="b">Two</div>
+        <script>
+        document.querySelector("button").onclick = () => {
+            document.getElementById("a").style.width = "237px";
+            document.getElementById("b").className = "wide";
+            const node = document.createElement('p');
+            node.className = 'replaced';
+            node.textContent = 'New';
+            document.body.appendChild(node);
+        };
+        </script>
+        """
+        page = dict(mode="ACTIVE", mask=66, nonce="", html=html, keys=["Tab", "Enter"])
+        result = evaluate([page])[0]
+        self.assertNotIn("New", result["before"])
+        self.assertIn("New", result["text"])
+        for width in (237, 223, 173):
+            self.assertIn([width, None], result["boxes"])
+
+    def test_inline_style_only_repaints(self):
+        html = """
+        <button>Change</button><div id="box">Box</div>
+        <script>
+        document.querySelector("button").onclick = () => {
+            document.getElementById("box").style.width = "250px";
+        };
+        </script>
+        """
+        result = evaluate(
+            [dict(mode="ACTIVE", mask=66, nonce="", html=html, keys=["Tab", "Enter"])]
+        )[0]
+        self.assertIn([250, None], result["boxes"])
+
     def test_stray_quotes_inside_vectors_do_not_consume_the_following_document(self):
         html = """
         <header><svg class="icon"" width="16"><circle r="5" /></svg>
