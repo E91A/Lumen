@@ -64,7 +64,6 @@
             this.nodeName = name;
             this.parentNode = null;
             this.childNodes = leaf ? noChildren : [];
-            if (!leaf) nodes.set(lastId, this);
         }
 
         get ownerDocument() {

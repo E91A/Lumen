@@ -54,7 +54,11 @@ async function test(page) {
     }
     const before = (frame?.nodes||[]).flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
     for (const key of page.keys||[]) {
-        handler('KEY\t0\n'+key);
+        if (typeof key==='object' && key.click) {
+            const node=frame.nodes.find(b=>b.node&&b.runs?.some(r=>r.text===key.click));
+            if(!node)throw new Error('Missing click target '+key.click);
+            handler('CLICK\t'+node.node);
+        } else handler('KEY\t0\n'+key);
         await new Promise(resolve=>setImmediate(resolve));
         handler();
     }
@@ -318,6 +322,30 @@ class DocumentPolicy(unittest.TestCase):
             if(current.color==='blue' && current.width==='24px')document.title='Passed';
             </script>"""
         )
+
+    def test_replacing_a_focused_control_refreshes_click_targets(self):
+        html = """
+        <title>Waiting</title><p>Focus</p><button id=first>One</button>
+        <script>
+        const old=document.getElementById('first');
+        old.addEventListener('click',()=>{
+            const next=document.createElement('button');
+            next.textContent='Two';
+            next.addEventListener('click',()=>{
+                if(document.activeElement===next&&!old.isConnected)document.title='Passed';
+            });
+            old.remove();
+            document.body.appendChild(next);
+        });
+        </script>
+        """
+        page = dict(
+            mode="ACTIVE", mask=66, nonce="", html=html, keys=[{"click": "One"}, {"click": "Two"}]
+        )
+        result = evaluate([page])[0]
+        self.assertEqual(result["title"], "Passed")
+        self.assertNotIn("One", result["text"])
+        self.assertIn("Two", result["text"])
 
     def test_live_computed_values_refresh_after_ancestor_changes(self):
         self.check_script("""

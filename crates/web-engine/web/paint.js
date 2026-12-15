@@ -7,15 +7,19 @@
         if (e.disabled || e._computed?.raw['pointer-events'] === 'none') return {};
         if (e.localName === 'a' && e.hasAttribute('href')) {
             const url = e.href;
-            return url ? { node: e._id, url: localFragment(url) === null ? url : undefined } : {};
+            if (!url) return {};
+            nodes.set(e._id, e);
+            return { node: e._id, url: localFragment(url) === null ? url : undefined };
         }
         if (
             interactive.has(e.localName) ||
             listens(e) ||
             e.hasAttribute('tabindex') ||
             ['button', 'link', 'switch', 'checkbox', 'radio', 'tab'].includes(e.getAttribute('role'))
-        )
+        ) {
+            nodes.set(e._id, e);
             return { node: e._id };
+        }
         return {};
     }
 
@@ -242,7 +246,10 @@
             ? document.querySelectorAll('[aria-modal="true"]').filter(rendered).at(-1)
             : null;
         information.visible = needsSummary(document.body);
-        if (information.visible) return summaryScene();
+        if (information.visible) {
+            nodes.clear();
+            return summaryScene();
+        }
         if (
             move &&
             move === document.activeElement &&
@@ -250,6 +257,7 @@
             port.draw(stringify({ jump: move._id }))
         )
             return null;
+        nodes.clear();
         page.tabStops = null;
         page.keepLinks =
             !page.scripts &&
@@ -459,6 +467,16 @@
         if (!page.dirty || page.waitForStyle) return;
         styleReads = null;
         refreshSheets();
+        if (page.scripts && page.stylesDirty) {
+            nodes.clear();
+            if (!document.activeElement?.isConnected) document.activeElement = document.body;
+            if (!page.hovered?.isConnected) page.hovered = null;
+            page.modal = null;
+            if (lastId > 512)
+                walk(document, e => {
+                    if (e.nodeType === 1 && e._computed) e._computed = undefined;
+                });
+        }
         if (page.stylesDirty && lastId > 512) port.collect();
         page.dirty = false;
         const el = page.edit;
