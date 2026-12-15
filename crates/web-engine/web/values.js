@@ -190,19 +190,26 @@
                 if (repeat) {
                     const [times, list] = splitOutside(repeat[1], /,/);
                     if (!list) continue;
-                    const count = /^auto-(fill|fit)$/.test(times)
-                        ? Math.floor(
-                              page.width / Math.max(100, parseFloat(list.match(/\d+px/)?.[0]) || 200)
-                          )
-                        : Number(times);
-                    for (let i = 0; i < clamp(count, 1, 24); i++) add(list, nesting + 1);
+                    if (/^auto-(fill|fit)$/.test(times)) {
+                        if (nesting || result.some(t => t.repeat)) continue;
+                        const start = result.length;
+                        add(list, nesting + 1);
+                        if (start < result.length)
+                            result[start].repeat = {
+                                fit: times === 'auto-fit',
+                                count: result.length - start,
+                            };
+                    } else if (/^\d+$/.test(times)) {
+                        const count = clamp(Number(times), 1, 24);
+                        for (let i = 0; i < count; i++) add(list, nesting + 1);
+                    }
                     continue;
                 }
                 const range = /^minmax\((.*)\)$/.exec(part);
                 const [a, b] = range ? splitOutside(range[1], /,/) : [part, part];
-                const min = unit(a, font);
+                const min = layoutUnit(a, font);
                 if (b?.endsWith('fr')) result.push({ min, fr: clamp(parseFloat(b), 0, 100) });
-                else result.push({ min, max: unit(b, font) });
+                else result.push({ min, max: layoutUnit(b, font) });
             }
         }
 

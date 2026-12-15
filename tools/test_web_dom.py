@@ -46,7 +46,8 @@ async function test(page) {
     }
     const text = frame.nodes.flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
     const boxes = frame.nodes.filter(n=> n.css?.size).map(n=>n.css.size);
-    return {text, first, report, requests, boxes, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const grids = frame.nodes.filter(n => n.css?.columns).map(n => n.css.columns);
+    return {text, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -260,6 +261,20 @@ class DocumentPolicy(unittest.TestCase):
         )
         self.assertIn([20, 49], sizes)
         self.assertEqual(len(sizes), 3)
+
+    def test_grid_repeat_retains_automatic_groups(self):
+        html = """
+        <style>
+        .grid {display:grid;grid-template-columns:repeat(auto-fill, minmax(200px, 1fr))}
+        .mixed {display:grid;grid-template-columns:40px repeat(auto-fit, 30px 60px)}
+        </style>
+        <div class=grid><div>A</div><div>B</div></div>
+        <div class=mixed><div>C</div><div>D</div></div>
+        """
+        grid, mixed = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]["grids"]
+        self.assertEqual(grid, [{"min": 200, "fr": 1, "repeat": {"fit": False, "count": 1}}])
+        self.assertEqual([track["min"] for track in mixed], [40, 30, 60])
+        self.assertEqual(mixed[1]["repeat"], {"fit": True, "count": 2})
 
     def test_inserted_script_nonce(self):
         cases = [

@@ -2,6 +2,7 @@ mod background;
 mod field;
 mod flow;
 mod font;
+mod grid;
 mod intrinsic;
 mod layers;
 mod math;

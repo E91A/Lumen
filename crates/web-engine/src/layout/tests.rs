@@ -375,3 +375,44 @@ fn captions_wrap_within_constrained_intrinsic_image_columns() {
     assert!(stream.bounds(31).unwrap().h >= 40);
     assert_eq!(Frame::parse(&data).unwrap().width, 448);
 }
+
+#[test]
+fn auto_repeated_tracks_fit_the_grid_content_box() {
+    let source=br#"{"width":960,"height":420,"nodes":[
+        {},
+        {"css":{"display":"grid","size":[664,null],"padding":[0,12,0,12],"gap":[16,20],"columns":[{"min":200,"fr":1,"repeat":{"fit":false,"count":1}}]}},
+        {"parent":1,"element":21,"css":{"size":[null,24]}},
+        {"parent":1,"element":22,"css":{"size":[null,24]}},
+        {"parent":1,"element":23,"css":{"size":[null,24]}},
+        {"parent":1,"element":24,"css":{"size":[null,24]}},
+        {"css":{"display":"grid","size":[640,null],"columns":[{"min":200,"fr":1,"repeat":{"fit":true,"count":1}}]}},
+        {"parent":6,"element":25,"css":{"size":[null,28]}},
+        {"parent":6,"element":26,"css":{"size":[null,28]}}
+    ]}"#;
+    let mut stream = Stream::default();
+    let data = stream.finish(source, &Pictures::default()).unwrap();
+    let first = stream.bounds(21).unwrap();
+    let third = stream.bounds(23).unwrap();
+    let fourth = stream.bounds(24).unwrap();
+    assert_eq!((first.x, first.w), (12, 200));
+    assert_eq!((third.x, third.y), (452, first.y));
+    assert_eq!((fourth.x, fourth.y), (first.x, first.y + 40));
+    assert_eq!(stream.bounds(25).unwrap().w, 320);
+    assert_eq!(stream.bounds(26).unwrap().x, 320);
+    assert_eq!(Frame::parse(&data).unwrap().width, 960);
+}
+
+#[test]
+fn repeated_one_pixel_tracks_have_a_hard_upper_bound() {
+    let source=br#"{"width":1024,"height":420,"nodes":[
+        {},
+        {"css":{"display":"grid","size":[1024,320],"columns":[{"min":1,"fr":1,"repeat":{"fit":false,"count":1}}],"rows":[{"min":0,"fr":1,"repeat":{"fit":false,"count":1}}]}},
+        {"parent":1,"element":21},
+        {"parent":1,"element":22}
+    ]}"#;
+    let mut stream = Stream::default();
+    stream.finish(source, &Pictures::default()).unwrap();
+    assert_eq!(stream.bounds(21).unwrap().w, 32);
+    assert_eq!(stream.bounds(22).unwrap().x, 32);
+    assert_eq!(stream.bounds(22).unwrap().h, 10);
+}

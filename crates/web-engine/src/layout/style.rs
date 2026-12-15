@@ -1,4 +1,7 @@
-use super::math::{Calculations, Step};
+use super::{
+    grid::{self, Track},
+    math::{Calculations, Step},
+};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use serde::Deserialize;
 use taffy::{prelude::*, style::Overflow};
@@ -39,7 +42,7 @@ impl Length {
         }
     }
 
-    fn optional<'a>(
+    pub(super) fn optional<'a>(
         &'a self,
         math: &mut Calculations<'a>,
         nonnegative: bool,
@@ -138,32 +141,6 @@ pub(super) struct Css {
     column: Vec<i16>,
     row: Vec<i16>,
     aspect: Option<f32>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Track {
-    min: Length,
-    max: Length,
-    fr: Option<f32>,
-}
-
-fn track(track: &Track) -> TrackSizingFunction {
-    let min = match track.min.number() {
-        Some((v, true)) => percent(v.max(0.)),
-        Some((v, false)) => length(v.max(0.)),
-        _ => auto(),
-    };
-    let max = if let Some(n) = track.fr {
-        fr(n.clamp(0., 100.))
-    } else {
-        match track.max.number() {
-            Some((v, true)) => percent(v.max(0.)),
-            Some((v, false)) => length(v.max(0.)),
-            _ => auto(),
-        }
-    };
-    minmax(min, max)
 }
 
 fn placement(values: &[i16]) -> Line<GridPlacement> {
@@ -335,18 +312,8 @@ impl Css {
             align_content: content(&self.align_content),
             justify_content: content(&self.justify),
             justify_items: items(&self.justify_items),
-            grid_template_columns: self
-                .columns
-                .iter()
-                .take(32)
-                .map(|v| GridTemplateComponent::Single(track(v)))
-                .collect(),
-            grid_template_rows: self
-                .rows
-                .iter()
-                .take(32)
-                .map(|v| GridTemplateComponent::Single(track(v)))
-                .collect(),
+            grid_template_columns: grid::template(&self.columns, math),
+            grid_template_rows: grid::template(&self.rows, math),
             grid_column: placement(&self.column),
             grid_row: placement(&self.row),
             ..Style::DEFAULT

@@ -1,3 +1,4 @@
+use super::style::Length;
 use alloc::vec::Vec;
 use serde::Deserialize;
 use taffy::CalcHandle;
@@ -21,27 +22,53 @@ pub(super) enum Step {
     Apply(Operator),
 }
 
+enum Formula<'a> {
+    Expression(&'a [Step], bool),
+    TrackMinimum(&'a Length),
+}
+
 #[derive(Default)]
 pub(super) struct Calculations<'a> {
-    entries: Vec<(&'a [Step], bool)>,
+    entries: Vec<Formula<'a>>,
 }
 
 impl<'a> Calculations<'a> {
     pub fn register(&mut self, steps: &'a [Step], nonnegative: bool) -> CalcHandle {
-        self.entries.push((steps, nonnegative));
+        self.insert(Formula::Expression(steps, nonnegative))
+    }
+
+    pub fn track_minimum(&mut self, length: &'a Length) -> CalcHandle {
+        self.insert(Formula::TrackMinimum(length))
+    }
+
+    fn insert(&mut self, formula: Formula<'a>) -> CalcHandle {
+        self.entries.push(formula);
         CalcHandle::from_bits((self.entries.len() as u64) << 3)
     }
 
     pub fn resolve(&self, handle: CalcHandle, basis: f32) -> f32 {
         let index = (handle.to_bits() >> 3) as usize;
-        let Some(&(steps, nonnegative)) = self.entries.get(index.wrapping_sub(1)) else {
-            return 0.;
-        };
-        let result = evaluate(steps, basis).unwrap_or(0.);
-        if nonnegative {
-            result.max(0.)
-        } else {
-            result
+        match self.entries.get(index.wrapping_sub(1)) {
+            Some(Formula::Expression(steps, nonnegative)) => {
+                let value = evaluate(steps, basis).unwrap_or(0.);
+                if *nonnegative {
+                    value.max(0.)
+                } else {
+                    value
+                }
+            }
+            Some(Formula::TrackMinimum(length)) => {
+                let width = match length {
+                    Length::Math { calc } => evaluate(calc, basis).unwrap_or(0.),
+                    _ => match length.number() {
+                        Some((n, true)) => n * basis,
+                        Some((n, false)) => n,
+                        _ => 0.,
+                    },
+                };
+                width.max(1.).max(basis / super::grid::LIMIT as f32)
+            }
+            None => 0.,
         }
     }
 }
