@@ -39,9 +39,10 @@ input { width: 250px; height: 42px; margin: 12px; }
 <img alt="Unsupported" width="72" height="48" src="data:image/png;base64,YmFk">
 </div>
 <noscript><div style="background:#5b37a0;height:26px">No page scripts</div></noscript>
-<div style="height:600px"><div style="width:384px;height:32px;background:radial-gradient(circle 12px at 50% 50%,#11bb88 80%,transparent),linear-gradient(to right, #d42c42 35%,#375cbf 65%)"></div></div>
+<div style="height:600px"><template shadowrootmode="closed">
+<style>div{width:384px;height:32px;background:radial-gradient(circle 12px at 50% 50%,#11bb88 80%,transparent),linear-gradient(to right, #d42c42 35%,#375cbf 65%)}</style><div></div></template></div>
 <button type="button" id="check" style="width:160px;height:40px">Check selection</button>
-<status-check hidden value="7">Test</status-check>
+<status-check hidden value="7"><template shadowrootmode="open"><slot></slot></template>Test</status-check>
 <script nomodule>window.nomoduleRan=true</script>
 <template><script>window.templateRan=true</script></template>
 <script type="importmap">
@@ -72,6 +73,8 @@ document.addEventListener('DOMContentLoaded', async function () {
     marker.innerHTML = referencesSource;
     if (marker.textContent !== referencesValue) return;
     const before = document.querySelector('status-check');
+    const original = before.shadowRoot;
+    if (!original || original.querySelector('slot').assignedNodes()[0] !== before.firstChild) return;
     const ready = customElements.whenDefined('status-check');
     class Check extends HTMLElement {
         #state = 0;
@@ -87,6 +90,7 @@ document.addEventListener('DOMContentLoaded', async function () {
     customElements.define('status-check',Check);
     if (await ready !== Check || before.result !== 7 || !(before instanceof Check) ||
         before.firstChild.data !== 'Test' || !before.matches(':defined') ||
+        before.shadowRoot !== original || original.querySelectorAll('slot').length !== 1 ||
         stage.defaultView !== null || stage.title !== 'Detached' ||
         document.importNode(stage.body.firstChild,true).textContent !== 'Ready') return;
     const inner = before.shadowRoot.getElementById('component');
@@ -453,7 +457,7 @@ def local(g, p, total):
                     f"Image or noscript paint at {point} expected {expected}, got {actual}"
                 )
     print(
-        "PASS  isolated PNG alpha, JPEG, lossless and lossy WebP, GIF, inline SVG and inverted nested sprite crop, gradient layers, invalid image fallback and noscript paint",
+        "PASS  isolated PNG alpha, JPEG, lossless and lossy WebP, GIF, inline SVG and inverted nested sprite crop, gradient layers inside a closed declarative shadow root, invalid image fallback and noscript paint",
         flush=True,
     )
     p.click(895, 649)

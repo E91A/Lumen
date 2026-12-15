@@ -1177,6 +1177,139 @@ class DocumentPolicy(unittest.TestCase):
            document.activeElement===outer&&open.activeElement===origin)document.title='Passed';
         </script>""")
 
+    def test_declarative_shadow_hosts_keep_style_scopes_and_slot_assignments(self):
+        html = r"""
+        <title>Waiting</title><style>p{width:93px}</style>
+        <article id=card><template shadowrootmode=OPEN>
+        <style>:host{display:block;width:381px}p{width:176px}::slotted(.title){height:34px}</style>
+        <p id=inside>Card body</p><slot name=heading>Unassigned</slot><slot>Empty slot</slot>
+        <div id=nested><template shadowrootmode=open><p>Deep content</p></template></div>
+        </template><div class=title slot=heading>Chosen</div>Footer<span slot=unused>Unused</span></article>
+        <p id=outside>Outside</p>
+        <script>
+        const card=document.getElementById('card'), root=card.shadowRoot,inner=root.getElementById('inside');
+        if(root.mode==='open'&&inner.isConnected&&root.querySelector('slot').assignedNodes()[0]===card.firstElementChild&&
+           root.getElementById('nested').shadowRoot.host.id==='nested'&&root.styleSheets.length===1&&
+           !card.querySelector('template')&&!document.getElementById('inside')&&
+           getComputedStyle(inner).width==='176px'&&getComputedStyle(card).width==='381px'&&
+           getComputedStyle(card.firstElementChild).height==='34px')document.title='Passed';
+        </script>"""
+        case = dict(mode="ACTIVE", mask=67, nonce="", serve={}, html=html)
+        active, quiet, restricted = evaluate(
+            [case, dict(case, mode="READ"), dict(case, mode="READ", mask=1)]
+        )
+        self.assertEqual(active["title"], "Passed", active)
+        for page in [active, quiet, restricted]:
+            self.assertEqual(page["requests"], [])
+            for value in ["Card body", "Chosen", "Footer", "Deep content", "Outside"]:
+                self.assertIn(value, page["text"])
+            for value in ["Unused", "Unassigned", "Empty slot"]:
+                self.assertNotIn(value, page["text"])
+        for page in [active, quiet]:
+            for size in [[381, None], [176, None], [93, None], [None, 34]]:
+                self.assertIn(size, page["boxes"], page)
+        self.assertNotIn([176, None], restricted["boxes"])
+
+    def test_declarative_shadow_parsing_excludes_fragments_and_inert_templates(self):
+        html = r"""
+        <title>Waiting</title>
+        <div id=host><template shadowrootmode=closed>
+            <p id=hidden>Closed content</p><script src="/inactive.js"></script>
+            <script>window.unwanted=true</script>
+        </template><template shadowrootmode=open id=duplicate><p>Duplicate root</p></template></div>
+        <article><template id=bad shadowrootmode=no><p>Invalid mode</p></template></article>
+        <template id=source><div><template shadowrootmode=open><p>Not connected</p></template></div></template>
+        <script>
+        const host=document.getElementById('host'),duplicate=document.getElementById('duplicate');
+        const el=document.createElement('div');
+        el.innerHTML='<template shadowrootmode=open><b>Fragment</b></template>';
+        const detached=new DOMParser().parseFromString('<div><template shadowrootmode=open><p>A</p></template></div>','text/html');
+        const source=document.getElementById('source').content.firstElementChild;
+        const bad=document.getElementById('bad');
+        if(!window.unwanted&&!host.shadowRoot&&!document.getElementById('hidden')&&duplicate.shadowRootMode==='open'&&
+           duplicate.content.firstElementChild.textContent==='Duplicate root'&&!el.shadowRoot&&el.firstElementChild.shadowRootMode==='open'&&
+           !detached.querySelector('div').shadowRoot&&!source.shadowRoot&&source.firstElementChild.localName==='template'&&
+           bad.shadowRootMode===''&&bad.content.firstElementChild.textContent==='Invalid mode')document.title='Passed';
+        </script>"""
+        result = evaluate([dict(mode="ACTIVE", mask=127, nonce="", html=html, serve={})])[0]
+        self.assertEqual(result["title"], "Passed", result)
+        self.assertIn("Closed content", result["text"])
+        self.assertEqual(result["requests"], [])
+        for value in ["Duplicate root", "Invalid mode", "Not connected"]:
+            self.assertNotIn(value, result["text"])
+
+    def test_shadow_template_boundaries_keep_embedded_document_markup_inert(self):
+        html = r"""
+        <title>Waiting</title><article id=card><template shadowrootmode=open>
+        <meta http-equiv=content-security-policy content="default-src 'none'">
+        </article><html lang="xx"><head><title>Embedded</title></head><body id=embedded>
+        <script src="/inactive.js"></script><script>window.unwanted=true</script>
+        <p>Card body</p></body></html></template></article>
+        <template/><script>window.unwanted=true</script></template>
+        <script>
+        const card=document.getElementById('card');
+        if(!window.unwanted&&card.shadowRoot.querySelector('p').textContent==='Card body'&&
+           !document.body.id&&!document.documentElement.hasAttribute('lang'))document.title='Passed';
+        </script>"""
+        case = dict(mode="ACTIVE", mask=127, nonce="", html=html, serve={})
+        deep = (
+            "<div>" * 48
+            + '<template><script src="/inert.js"></script><script>document.title="Wrong"</script></template>'
+        )
+        visible, capped = evaluate([case, dict(case, html=deep)])
+        self.assertEqual(visible["title"], "Passed", visible)
+        self.assertIn("Card body", visible["text"])
+        self.assertEqual(visible["requests"], [])
+        self.assertNotEqual(capped["title"], "Wrong", capped)
+        self.assertEqual(capped["requests"], [])
+
+    def test_declarative_shadow_metadata_stays_out_of_document_preview(self):
+        html = """
+        <title>News</title><meta name="description" content="Document description">
+        <article><template shadowrootmode=closed>
+        <meta name="description" content="Component description">
+        <script type=application/ld+json>{"@type":"Article","articleBody":"Template content"}</script>
+        </template></article>"""
+        case = dict(mode="ACTIVE", mask=67, nonce="", html=html, steps=[dict(advance=2000)])
+        result = evaluate([case])[0]
+        self.assertEqual(result["title"], "Page summary", result)
+        self.assertIn("Document description", result["text"])
+        self.assertNotIn("Component description", result["text"])
+        self.assertNotIn("Template content", result["text"])
+
+    def test_declarative_shadow_can_be_claimed_once_by_the_matching_mode(self):
+        html = r"""
+        <title>Waiting</title>
+        <demo-card><template shadowrootmode=open><b>Original</b></template></demo-card>
+        <script>
+        const host=document.querySelector('demo-card'),before=host.shadowRoot,old=before.firstElementChild;
+        let wrong=false,twice=false;
+        try{host.attachShadow({mode:'closed'})}catch(e){wrong=e.name==='NotSupportedError'}
+        const current=host.attachShadow({mode:'open'});
+        try{host.attachShadow({mode:'open'})}catch(e){twice=e.name==='NotSupportedError'}
+        if(wrong&&twice&&before===current&&!current.firstChild&&!old.isConnected&&old.parentNode===null){
+            current.innerHTML='<p>Hydrated content</p>';
+            document.title='Passed';
+        }
+        </script>"""
+        page = evaluate([dict(mode="ACTIVE", mask=67, nonce="", serve={}, html=html)])[0]
+        self.assertEqual(page["title"], "Passed", page)
+        self.assertIn("Hydrated content", page["text"])
+        self.assertNotIn("Original", page["text"])
+
+    def test_declarative_shadow_links_share_a_request_without_leaking_styles(self):
+        html = """
+        <article><template shadowrootmode=open><link rel=stylesheet href=/card.css><p>One</p></template></article>
+        <section><template shadowrootmode=closed><link rel=stylesheet href=/card.css><p>Two</p></template></section>
+        <p>Global</p>"""
+        serve = {"CSS https://example.org/card.css": "p{width:181px}"}
+        params = dict(mode="READ", mask=3, nonce="", html=html, serve=serve)
+        normal, blocked = evaluate([params, dict(params, mask=2)])
+        self.assertEqual(normal["requests"], list(serve))
+        self.assertEqual(normal["boxes"].count([181, None]), 2, normal)
+        self.assertEqual(blocked["requests"], [])
+        self.assertNotIn([181, None], blocked["boxes"])
+
     def test_shadow_hosts_render_named_and_default_slots_with_encapsulated_styles(self):
         html = r"""
         <title>Waiting</title><style>.name{width:93px} p{width:201px}</style>
