@@ -67,7 +67,8 @@ async function test(page) {
     const text = frame.nodes.flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
     const boxes = frame.nodes.filter(n=> n.css?.size).map(n=>n.css.size);
     const grids = frame.nodes.filter(n => n.css?.columns).map(n => n.css.columns);
-    return {text, waiting, draws, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const rows = frame.nodes.filter(n => n.runs?.length).map(n => [n.align,n.runs.map(r=>r.text).join(''),n.runs.map(r=>r.url||'')]);
+    return {text, rows, waiting, draws, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -310,6 +311,17 @@ class DocumentPolicy(unittest.TestCase):
             )[0]
             self.assertEqual(result["requests"], ["CSS https://example.org/main.css"])
             self.assertIn([128, None], result["boxes"])
+
+    def test_inline_links_keep_their_hit_target_without_splitting_the_line(self):
+        html = """
+        <center>First <a href="/news">link</a> last<p align=right>Right</p>
+        <p align=left>Left</p><p style="text-align:right" align=left>Override</p></center>
+        """
+        result = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]
+        rows = result["rows"]
+        self.assertEqual(rows[0][:2], ["center", "First link last"])
+        self.assertEqual(rows[0][2], ["", "https://example.org/news", ""])
+        self.assertEqual([row[0] for row in rows[1:]], ["right", "left", "right"])
 
     def test_scripted_repaints_refresh_styles_and_inserted_nodes(self):
         html = """

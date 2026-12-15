@@ -48,6 +48,7 @@
     });
     const ua = [
         ['body', { margin: '8px' }],
+        ['center', { 'text-align': 'center' }],
         ['p, blockquote, pre, ul, ol, dl', { margin: '1em 0' }],
         ['blockquote, ul, ol', { 'padding-left': '2em' }],
         ['h1', { margin: '.67em 0', 'font-size': '2em', 'font-weight': 'bold' }],
@@ -330,13 +331,17 @@
             )
                 matched.push(entry);
         }
+        const align = el.getAttribute('align')?.toLowerCase();
         let table, key;
         if (cache && parent && !el._inline) {
             table = cache.get(parent);
             if (!table) cache.set(parent, (table = new Map()));
             key =
                 el.localName +
+                ':' +
                 (el.getAttribute('dir') || '') +
+                ':' +
+                (align || '') +
                 (el.localName === 'input' ? ':' + el.type.toLowerCase() : '') +
                 ' ' +
                 matched.map(entry => entry.order).join(' ');
@@ -387,6 +392,12 @@
         if (defaults[el.localName]) for (const props of defaults[el.localName]) apply(props, -2);
         if (el.localName === 'input' && ['submit', 'button', 'reset'].includes(el.type.toLowerCase()))
             apply(buttonDefaults, -2);
+        if (
+            align &&
+            /^(?:center|left|right|justify)$/.test(align) &&
+            /^(?:p|div|h[1-6]|table|tr|th|td|caption|thead|tbody|tfoot)$/.test(el.localName)
+        )
+            raw['text-align'] = align;
         for (const { rule, declarations } of matched) apply(declarations, rule.weight);
         if (inline) apply(inline, 2000000);
         const font = clamp(px(raw['font-size'], parent?.font || 16) || parent?.font || 16, 10, 64);

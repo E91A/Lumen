@@ -19,7 +19,7 @@
         return {};
     }
 
-    function runsFor(root, base) {
+    function runsFor(root, base, initial = {}) {
         const runs = [];
 
         function push(text, c, action = {}) {
@@ -103,7 +103,7 @@
             }
         };
         if (root.nodeType === 3) push(root.data, base);
-        else add(root, base, {}, 0);
+        else add(root, base, initial, 0);
         return runs;
     }
 
@@ -350,8 +350,9 @@
                 c.raw['pointer-events'] !== 'none'
             )
                 box.shield = true;
+            if (graphic) imageMetrics(el, box);
             if (
-                c.raw.display === 'inline-block' &&
+                (c.raw.display === 'inline-block' || (graphic && c.raw.display === 'inline')) &&
                 el.parentElement?._computed?.raw['text-align'] === 'center' &&
                 css.size?.[0] != null &&
                 !/grid|flex/.test(el.parentElement._computed.raw.display)
@@ -360,7 +361,6 @@
                 if (!m[1] && !m[3]) box.css = { ...css, margin: [m[0], null, m[2], null] };
             }
             if (el.localName === 'input' && el.type.toLowerCase() === 'password') password = true;
-            if (graphic) imageMetrics(el, box);
             if (c.raw['background-image']) backgroundImage(el, c, box);
             imageFilter(c, box);
             if (c.background) box.background = c.background;
@@ -410,8 +410,8 @@
             for (const child of el.childNodes) {
                 if (child.nodeType === 3 && !closedDetails(el)) pending.push(...runsFor(child, c));
                 else if (child._computed) {
-                    if (!container && inline(child) && !target(child).node)
-                        pending.push(...runsFor(child, child._computed));
+                    if (!container && inline(child))
+                        pending.push(...runsFor(child, child._computed, target(child)));
                     else {
                         flush();
                         add(child, index, depth + 1);
