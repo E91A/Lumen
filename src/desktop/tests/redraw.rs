@@ -31,7 +31,7 @@ impl Scene {
             if clip.empty() {
                 continue;
             }
-            if !desktop.covers(rect) {
+            for clip in clip.outside(desktop.wallpaper_cover(rect)) {
                 for y in clip.y..clip.bottom() {
                     let from = y as usize * w + clip.x as usize;
                     let range = from..from + clip.w as usize;

@@ -13,7 +13,7 @@ pub struct Display {
     video: Video,
     driver: Driver,
     buffer: &'static mut [u32],
-    wallpaper: &'static mut [u8],
+    wallpaper: &'static mut [u32],
     current: Option<usize>,
     pointer: Option<Point>,
     pub counters: Counters,
@@ -23,7 +23,7 @@ impl Display {
     pub fn new(video: Video, driver: Driver, arena: &mut Arena) -> Self {
         let count = video.width * video.height;
         let buffer = arena.frame(count).expect("display buffer");
-        let wallpaper = Self::cache(count, arena);
+        let wallpaper = Self::cache(arena);
         Self {
             video,
             driver,
@@ -35,22 +35,16 @@ impl Display {
         }
     }
 
-    fn cache(count: usize, arena: &mut Arena) -> &'static mut [u8] {
+    fn cache(arena: &mut Arena) -> &'static mut [u32] {
         if arena.cache_wallpaper() {
-            if let Some(size) = count
-                .checked_mul(3)
-                .and_then(|n| n.checked_next_multiple_of(super::arena::PAGE))
-            {
-                if let Some(frame) = arena.scratch(size) {
-                    return frame;
-                }
-            }
+            arena.frame(wallpaper::CACHE_WORDS).unwrap_or_default()
+        } else {
+            &mut []
         }
-        &mut []
     }
 
     pub fn drop_cache(&mut self, arena: &mut Arena) {
-        arena.release(core::mem::take(&mut self.wallpaper));
+        arena.release_pixels(core::mem::take(&mut self.wallpaper));
     }
 
     pub fn change_mode(&mut self, mode: lumen::devices::Resolution, arena: &mut Arena) -> bool {
@@ -67,15 +61,15 @@ impl Display {
         }) else {
             return false;
         };
-        let wallpaper = Self::cache(width * height, arena);
 
         let Some(video) = self.driver.apply(mode, self.video) else {
             arena.release_pixels(buffer);
-            arena.release(wallpaper);
             return false;
         };
         arena.release_pixels(core::mem::replace(&mut self.buffer, buffer));
-        arena.release(core::mem::replace(&mut self.wallpaper, wallpaper));
+        if self.wallpaper.is_empty() {
+            self.wallpaper = Self::cache(arena);
+        }
         self.video = video;
         self.current = None;
         self.pointer = None;
@@ -90,7 +84,7 @@ impl Display {
         &mut self,
         damage: Rect,
         wall: usize,
-        opaque: bool,
+        cover: Rect,
         paint: impl FnOnce(&mut Canvas<'_>),
     ) -> Rect {
         let bounds = self.bounds();
@@ -99,46 +93,24 @@ impl Display {
         let mut area = damage.intersect(bounds);
         let changed = self.current != Some(wall);
         if changed {
-            wallpaper::background(
+            wallpaper::prepare(
                 &mut Canvas::new(&mut self.buffer[..stride * h], stride, h, bounds),
                 bounds,
                 wall,
+                self.wallpaper,
             );
-            if !self.wallpaper.is_empty() {
-                wallpaper::store(
-                    &self.buffer[..stride * h],
-                    &mut self.wallpaper[..stride * h * 3],
-                );
-            }
             self.current = Some(wall);
             area = bounds;
-        }
-        if area.empty() {
+        } else if area.empty() {
             return area;
-        }
-
-        if !changed && (!opaque || area != damage) {
-            if self.wallpaper.is_empty() {
-                wallpaper::background(
-                    &mut Canvas::new(&mut self.buffer[..stride * h], stride, h, area),
+        } else {
+            for visible in area.outside(cover) {
+                wallpaper::restore(
+                    &mut Canvas::new(&mut self.buffer[..stride * h], stride, h, visible),
                     bounds,
                     wall,
+                    self.wallpaper,
                 );
-            } else if area.w == stride as i32 {
-                let range = area.y as usize * stride..area.bottom() as usize * stride;
-                wallpaper::restore(
-                    &self.wallpaper[range.start * 3..range.end * 3],
-                    &mut self.buffer[range],
-                );
-            } else {
-                for y in area.y..area.bottom() {
-                    let from = y as usize * stride + area.x as usize;
-                    let to = from + area.w as usize;
-                    wallpaper::restore(
-                        &self.wallpaper[from * 3..to * 3],
-                        &mut self.buffer[from..to],
-                    );
-                }
             }
         }
         paint(&mut Canvas::new(

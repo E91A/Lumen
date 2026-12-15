@@ -1,6 +1,9 @@
-use super::{Canvas, Rect};
+mod cache;
 
-const WALLS: [&[u8]; 3] = [
+use super::{Canvas, Rect};
+pub use cache::{prepare, restore, CACHE_WORDS};
+
+static WALLS: [&[u8]; 3] = [
     include_bytes!("../../assets/generated/wall0.rows"),
     include_bytes!("../../assets/generated/wall1.rows"),
     include_bytes!("../../assets/generated/wall2.rows"),
@@ -24,9 +27,7 @@ fn read(bytes: &[u8], offset: usize) -> usize {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize
 }
 
-fn decode(source: &[u8], y: usize, output: &mut [u32; W]) {
-    let mut at = read(source, TABLE + 4 * y);
-    let mut rgb = 0;
+fn decode_span(source: &[u8], mut at: usize, mut rgb: u32, output: &mut [u32]) -> (usize, u32) {
     for out in output {
         let pos = DATA + (at >> 3);
         let bits = u64::from_le_bytes(source[pos..pos + 8].try_into().unwrap()) >> (at & 7);
@@ -49,21 +50,12 @@ fn decode(source: &[u8], y: usize, output: &mut [u32; W]) {
         rgb = (rgb + delta) & 0x0ff3_fcff;
         *out = ((rgb >> 4) & 0xff0000) | ((rgb >> 2) & 0xff00) | (rgb & 255);
     }
+    (at, rgb)
+}
+
+fn decode(source: &[u8], y: usize, output: &mut [u32; W]) {
+    let (at, _) = decode_span(source, read(source, TABLE + 4 * y), 0, output);
     debug_assert_eq!(at, read(source, TABLE + 4 * (y + 1)));
-}
-
-pub fn store(row: &[u32], cache: &mut [u8]) {
-    assert_eq!(row.len() * 3, cache.len());
-    for (p, rgb) in row.iter().zip(cache.chunks_exact_mut(3)) {
-        rgb.copy_from_slice(&p.to_le_bytes()[..3]);
-    }
-}
-
-pub fn restore(cache: &[u8], row: &mut [u32]) {
-    assert_eq!(row.len() * 3, cache.len());
-    for (rgb, p) in cache.chunks_exact(3).zip(row) {
-        *p = u32::from_le_bytes([rgb[0], rgb[1], rgb[2], 0]);
-    }
 }
 
 pub fn background(c: &mut Canvas<'_>, rect: Rect, index: usize) {
@@ -74,6 +66,10 @@ pub fn background(c: &mut Canvas<'_>, rect: Rect, index: usize) {
 }
 
 pub fn draw(c: &mut Canvas<'_>, rect: Rect, index: usize) {
+    draw_indexed(c, rect, index, &mut []);
+}
+
+fn draw_indexed(c: &mut Canvas<'_>, rect: Rect, index: usize, marks: &mut [u32]) {
     let area = c.clip.intersect(rect);
     if area.empty() {
         return;
@@ -96,7 +92,11 @@ pub fn draw(c: &mut Canvas<'_>, rect: Rect, index: usize) {
         } else {
             let src = top * H / h;
             if src != previous {
-                decode(WALLS[id], src, &mut row);
+                if marks.is_empty() {
+                    decode(WALLS[id], src, &mut row);
+                } else {
+                    cache::index_row(WALLS[id], src, &mut row, marks);
+                }
                 previous = src;
             }
             if w == W {
@@ -113,23 +113,6 @@ pub fn draw(c: &mut Canvas<'_>, rect: Rect, index: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn opaque_cache_is_exact_for_unaligned_partial_rows() {
-        let src = [
-            0x123456, 0x778899, 0xffeeee, 0x0000fe, 0x123456, 0xaabbcc, 0x007788,
-        ];
-        let mut bytes = [0; 21];
-        store(&src, &mut bytes);
-        for begin in 0..=src.len() {
-            for end in begin..=src.len() {
-                let mut dst = [0; 7];
-                restore(&bytes[3 * begin..3 * end], &mut dst[begin..end]);
-                assert_eq!(&dst[begin..end], &src[begin..end]);
-                assert!(dst[..begin].iter().chain(&dst[end..]).all(|n| *n == 0));
-            }
-        }
-    }
 
     #[test]
     fn full_size_assets_are_lossless_for_every_row() {

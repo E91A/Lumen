@@ -47,7 +47,7 @@ impl<'a> Screen<'a> {
         let bounds = self.display.bounds();
         let box_to_paint = self.dirty;
         let area = if !box_to_paint.empty() {
-            self.display.compose(box_to_paint, 0, false, |c| {
+            self.display.compose(box_to_paint, 0, Rect::default(), |c| {
                 self.form.draw(c, bounds, self.pointer)
             })
         } else {

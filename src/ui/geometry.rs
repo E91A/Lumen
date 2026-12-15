@@ -70,6 +70,22 @@ impl Rect {
         )
     }
 
+    pub fn outside(self, cover: Self) -> impl Iterator<Item = Self> {
+        let cut = self.intersect(cover);
+        let empty = Self::default();
+        let parts = if cut.empty() {
+            [self, empty, empty, empty]
+        } else {
+            [
+                Self::new(self.x, self.y, self.w, cut.y - self.y),
+                Self::new(self.x, cut.bottom(), self.w, self.bottom() - cut.bottom()),
+                Self::new(self.x, cut.y, cut.x - self.x, cut.h),
+                Self::new(cut.right(), cut.y, self.right() - cut.right(), cut.h),
+            ]
+        };
+        parts.into_iter().filter(|r| !r.empty())
+    }
+
     pub fn union(self, other: Self) -> Self {
         if self.empty() {
             return other;
@@ -91,6 +107,29 @@ impl Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtraction_only_paints_each_uncovered_pixel_once() {
+        let area = Rect::new(0, 0, 9, 7);
+        for y in -6..12 {
+            for x in -12..12 {
+                for w in [0, 2, 7, 18] {
+                    let cover = Rect::new(x, y, w, 8);
+                    let parts = area.outside(cover).collect::<std::vec::Vec<_>>();
+                    for row in 0..7 {
+                        for col in 0..9 {
+                            let p = Point::new(col, row);
+                            assert_eq!(
+                                parts.iter().filter(|r| r.contains(p)).count(),
+                                usize::from(!cover.contains(p))
+                            );
+                        }
+                    }
+                    assert!(parts.iter().all(|r| area.intersect(*r) == *r && !r.empty()));
+                }
+            }
+        }
+    }
 
     #[test]
     fn edges_match_between_hit_testing_and_clipping() {

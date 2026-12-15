@@ -173,9 +173,11 @@ impl System {
             let wall = desktop.profile.preferences.wallpaper as usize;
             let mut painted = lumen::ui::Damage::default();
             for &rect in damage.rectangles() {
-                let area = self.display.compose(rect, wall, desktop.covers(rect), |c| {
-                    desktop.draw(c, regions, &ctx)
-                });
+                let area = self
+                    .display
+                    .compose(rect, wall, desktop.wallpaper_cover(rect), |c| {
+                        desktop.draw(c, regions, &ctx)
+                    });
                 painted.add(area);
                 if area == self.display.bounds() {
                     break;

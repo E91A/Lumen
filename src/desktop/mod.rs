@@ -139,6 +139,15 @@ impl Desktop {
         }
     }
 
+    pub fn wallpaper_cover(&self, damage: Rect) -> Rect {
+        if self.covers(damage) {
+            return damage;
+        }
+        self.active().map_or_else(Rect::default, |app| {
+            self.windows.window(app).bounds.inset(11)
+        })
+    }
+
     pub fn covers(&self, rect: Rect) -> bool {
         let Some(app) = self.active() else {
             return false;
