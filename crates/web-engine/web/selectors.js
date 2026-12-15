@@ -210,10 +210,10 @@
                         tests.push(e => !e.childNodes.length);
                         break;
                     case 'enabled':
-                        tests.push(e => !e.disabled);
+                        tests.push(e => canDisable(e) && !controlDisabled(e));
                         break;
                     case 'disabled':
-                        tests.push(e => e.disabled);
+                        tests.push(e => canDisable(e) && controlDisabled(e));
                         break;
                     case 'checked':
                         tests.push(e => (e.localName === 'option' ? e.selected : e.checked));

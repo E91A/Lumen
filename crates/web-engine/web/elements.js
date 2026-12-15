@@ -56,8 +56,7 @@
         }
     }
 
-    function liveCollection(read) {
-        const cache = new HTMLCollection();
+    function liveCollection(read, cache = new HTMLCollection()) {
         let version = -1;
         return new Proxy(cache, {
             get(target, key) {
@@ -67,7 +66,12 @@
                     for (const item of all) cache.push(item);
                     version = page.version;
                 }
-                if (typeof key === 'string' && !(key in target) && !/^\d+$/.test(key))
+                if (
+                    target instanceof HTMLCollection &&
+                    typeof key === 'string' &&
+                    !(key in target) &&
+                    !/^\d+$/.test(key)
+                )
                     return target.namedItem(key) || undefined;
                 return target[key];
             },
@@ -106,14 +110,18 @@
     class HTMLCanvasElement extends Element {}
     class HTMLLabelElement extends Element {
         get control() {
-            if (!this.hasAttribute('for')) return this.querySelector('input,button,select,textarea');
-            const element = this.ownerDocument.getElementById(this.htmlFor);
-            return element && ['input', 'button', 'select', 'textarea'].includes(element.localName)
-                ? element
-                : null;
+            return labeledControl(this);
         }
     }
-    class HTMLInputElement extends Element {}
+    class HTMLInputElement extends Element {
+        get indeterminate() {
+            return !!this._indeterminate;
+        }
+
+        set indeterminate(value) {
+            this._indeterminate = !!value;
+        }
+    }
     const svgNamespace = 'http://www.w3.org/2000/svg';
     class SVGElement extends Element {
         constructor(name) {

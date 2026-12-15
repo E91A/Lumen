@@ -39,54 +39,6 @@
         dirty();
     }
 
-    function activate(e, at, byKey = false, trusted = false) {
-        if (!e || !e.isConnected || e.disabled) return;
-        if (trusted && activeDialog() && !activeDialog().contains(e)) return;
-        if (trusted && openPopovers.size) dismissPopovers(e, 'outside');
-        focus(e, byKey);
-        if (at !== undefined && editable(e)) selectRange(e, at, at);
-        if (
-            !e.dispatchEvent(
-                new MouseEvent('click', { composed: true, bubbles: true, cancelable: true })
-            )
-        )
-            return;
-        if (trusted && e.localName === 'a') revealFragment(localFragment(e.href));
-        if (trusted && e.localName === 'button' && e.id === 'search') submitHome();
-        if (e.localName === 'input' && ['checkbox', 'radio'].includes(e.type)) {
-            if (e.type === 'radio') {
-                for (const other of document.querySelectorAll('input[type="radio"]'))
-                    if (other.name === e.name) other.checked = other === e;
-            } else e.checked = !e.checked;
-            e.dispatchEvent(new Event('input', { bubbles: true }));
-            e.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-        if (
-            trusted &&
-            e.localName === 'select' &&
-            e.isConnected &&
-            !e.disabled &&
-            e.options.length &&
-            e === focusTarget
-        )
-            beginPicker(e);
-        const details = e.parentElement;
-        if (
-            e.localName === 'summary' &&
-            details?.localName === 'details' &&
-            details.children.find(n => n.localName === 'summary') === e
-        ) {
-            details.open = !details.open;
-            const name = details.getAttribute('name');
-            if (details.open && name)
-                for (const other of document.querySelectorAll('details[open]'))
-                    if (other !== details && other.getAttribute('name') === name) other.open = false;
-            page.stylesDirty = true;
-        }
-        if (!invokePopover(e) && submitButton(e)) submitForm(e, trusted);
-        dirty();
-    }
-
     function viewport(width, height, dark) {
         mediaCache.clear();
         page.stylesDirty = true;

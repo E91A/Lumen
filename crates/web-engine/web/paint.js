@@ -10,6 +10,7 @@
         }
         if (
             interactive.has(e.localName) ||
+            (e.localName === 'label' && (e.hasAttribute('for') || labeledControl(e))) ||
             listens(e) ||
             e.hasAttribute('tabindex') ||
             ['button', 'link', 'switch', 'checkbox', 'radio', 'tab'].includes(e.getAttribute('role'))

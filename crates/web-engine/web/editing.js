@@ -38,7 +38,7 @@
     function editable(e) {
         return (
             !!e &&
-            !e.disabled &&
+            !controlDisabled(e) &&
             !e.readOnly &&
             (e.localName === 'textarea' ||
                 (e.localName === 'input' &&
@@ -94,7 +94,7 @@
                     if (
                         n.nodeType !== 1 ||
                         !n._computed ||
-                        n.disabled ||
+                        controlDisabled(n) ||
                         (page.drawn && !page.drawn[n._id])
                     )
                         return;

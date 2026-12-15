@@ -84,6 +84,7 @@ SCRIPTS = (
     "picker",
     "picker_view",
     "editing",
+    "activation",
     "summary",
     "rows",
     "runs",

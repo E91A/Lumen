@@ -23,7 +23,7 @@
                 for (const el of form.elements) {
                     const type = el.type.toLowerCase(),
                         name = el.name;
-                    if (!name || el.disabled || el.closest('fieldset[disabled],datalist')) continue;
+                    if (!name || controlDisabled(el) || el.closest('datalist')) continue;
                     if (['password', 'file', 'image', 'reset', 'button'].includes(type)) continue;
                     if ((el.localName === 'button' || type === 'submit') && el !== submitter) continue;
                     if (type === 'radio' || type === 'checkbox') {
@@ -66,7 +66,7 @@
     function submitButton(e) {
         const type = e.type.toLowerCase();
         return (
-            !e.disabled &&
+            !controlDisabled(e) &&
             ((e.localName === 'button' && (!type || type === 'submit')) ||
                 (e.localName === 'input' && type === 'submit'))
         );
@@ -114,7 +114,7 @@
         const params = new URLSearchParams();
         let query = null;
         for (const element of controls) {
-            if (element.disabled || element.form !== form) continue;
+            if (controlDisabled(element) || element.form !== form) continue;
             const name = element.name;
             const type = element.type.toLowerCase();
             if (element.localName === 'button' || type === 'submit') continue;
