@@ -26,7 +26,12 @@ async function test(page) {
             const match=/^(sha256|sha384|sha512)-([\w+/_-]+=*)$/.exec(token);
             return !!match && typeof text==='string' && createHash(match[1]).update(text,'utf8').digest('base64')===match[2].replace(/-/g,'+').replace(/_/g,'/');
         },
-        module(name,url,sources){
+        dependencies(text){
+            if(text!==page.expectedModule)throw new Error('Unverified dependency list');
+            return page.imports||[];
+        },
+        module(name,url,sources,links){
+            if(page.expectedImport && (!Object.hasOwn(sources,page.expectedImport)||!Object.values(links[name]).includes(page.expectedImport)))throw new Error('Dependency missing');
             if(!page.expectedModule || sources[name]!==page.expectedModule)throw new Error('Unverified module');
             return evaluate(sources[name]);
         },
@@ -2356,6 +2361,103 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(result["title"], "Signed", result)
         self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
         self.assertEqual(result["requests"], [])
+
+    def test_external_module_uses_the_script_broker_and_validates_integrity(self):
+        src = "https://cdn.example.org/module.js"
+        module = "document.title='Loaded';"
+        request = "XSCRIPT " + src
+        proof = "sha256-" + base64.b64encode(hashlib.sha256(module.encode()).digest()).decode()
+        html = f"""<title>Waiting</title><p>Demo</p>
+        <script type=module crossorigin=anonymous src="{src}" integrity="{proof}"></script>"""
+        page = dict(
+            html=html,
+            mode="ACTIVE",
+            mask=64,
+            nonce="",
+            external=True,
+            allowExternal=True,
+            serve={request: module},
+            expectedModule=module,
+        )
+        good, tampered, duplicate, disabled, credentials, fragment, parameters, offline, denied = (
+            evaluate(
+                [
+                    page,
+                    dict(page, serve={request: module + " "}, expectedModule=module + " "),
+                    dict(page, html=html + html[html.index("<script") :]),
+                    dict(page, external=False),
+                    dict(page, html=html.replace("anonymous", "use-credentials")),
+                    dict(page, html=html.replace(src, src + "#a")),
+                    dict(page, html=html.replace(src, src + "?id=x")),
+                    dict(page, mode="READ"),
+                    dict(page, denied=[request]),
+                ]
+            )
+        )
+        for result in (good, duplicate):
+            self.assertEqual(result["requests"], [request])
+            self.assertEqual(result["title"], "Loaded", result)
+        for result in (disabled, credentials, fragment, parameters, offline):
+            self.assertEqual(result["requests"], [])
+            self.assertEqual(result["title"], "Waiting", result)
+        for result in (tampered, denied):
+            self.assertEqual(result["requests"], [request])
+            self.assertEqual(result["title"], "Waiting", result)
+
+    def test_external_module_imports_must_return_to_the_broker_without_changing_cdn(self):
+        root = "https://cdn.example.org/app/main.js"
+        child = "https://cdn.example.org/lib/child.js"
+        module = "document.title='import ready';"
+        html = f'<title>Waiting</title><p>Demo</p><script type=module src="{root}"></script>'
+        page = dict(
+            html=html,
+            mode="ACTIVE",
+            mask=64,
+            nonce="",
+            external=True,
+            allowExternal=True,
+            serve={"XSCRIPT " + root: module, "XSCRIPT " + child: "void 0"},
+            expectedModule=module,
+            imports=["../lib/child.js"],
+            expectedImport=child,
+        )
+        good, blocked, other, query, local, disabled = evaluate(
+            [
+                page,
+                dict(page, denied=["XSCRIPT " + child]),
+                dict(page, imports=["https://other.example.org/lib.js"]),
+                dict(page, imports=["./child.js?track=1"]),
+                dict(page, imports=["https://example.org/same.js"]),
+                dict(page, allowExternal=False),
+            ]
+        )
+        self.assertEqual(good["title"], "import ready", good)
+        self.assertEqual(good["requests"], ["XSCRIPT " + root, "XSCRIPT " + child])
+        self.assertEqual(blocked["requests"], good["requests"])
+        self.assertEqual(blocked["title"], "Waiting")
+        for result in (other, query, local):
+            self.assertEqual(result["requests"], ["XSCRIPT " + root])
+            self.assertEqual(result["title"], "Waiting")
+        self.assertEqual(disabled["requests"], [])
+
+    def test_rejected_oversized_module_leaves_room_for_the_next_module(self):
+        html = """<title>Waiting</title><p>Demo</p><script type=module src='/large.js'></script>
+        <script type=module src='/small.js'></script>"""
+        module = "document.title='Small';"
+        page = dict(
+            mode="ACTIVE",
+            mask=32,
+            nonce="",
+            html=html,
+            expectedModule=module,
+            serve={
+                "SCRIPT https://example.org/large.js": "x" * (512 * 1024 + 1),
+                "SCRIPT https://example.org/small.js": module,
+            },
+        )
+        result = evaluate([page])[0]
+        self.assertEqual(result["title"], "Small", result)
+        self.assertEqual(result["report"][0], 1)
 
     def test_module_executes_the_same_source_that_passed_its_hash(self):
         source = "document.title='Original';"

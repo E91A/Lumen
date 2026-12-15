@@ -3,7 +3,7 @@
 
 #define MAX_MODULES 16u
 #define MAX_NAME 4096u
-#define MAX_SOURCE (160u * 1024u)
+#define MAX_SOURCE (512u * 1024u)
 
 typedef struct {
     JSContext *owner;

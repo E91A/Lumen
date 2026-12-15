@@ -18,37 +18,66 @@
         }
     }
 
-    function moduleURL(request, base, mapped = true) {
+    function moduleURL(request, base, mapped = true, element = null) {
         if (request.length > 4096 || /[\u0000-\u001f\u007f\\]/.test(request))
             throw new TypeError('Invalid module URL');
         if (mapped && Object.hasOwn(importNames, request))
             return moduleURL(importNames[request], page.location.href, false);
-        if (dataScript.test(request)) return request;
+        if (element && String(element.crossOrigin).toLowerCase() === 'use-credentials')
+            throw new TypeError('Credentialed modules are unavailable');
+        if (dataScript.test(request)) {
+            if (!page.dataScripts && !(element && matchesNonce(element)))
+                throw new TypeError('Data modules are disabled');
+            return request;
+        }
         if (page.local || !/^(?:\.\.?\/|\/|https:\/\/)/i.test(request))
             throw new TypeError('The module is unavailable');
         const url = new URL(request, base);
-        if (url.protocol !== 'https:' || url.origin !== page.location.origin)
-            throw new TypeError('The module must have the same origin');
+        if (url.protocol !== 'https:') throw new TypeError('HTTPS is required for modules');
+        if (url.origin === page.location.origin) {
+            if (!permitNetwork('SCRIPT')) throw new TypeError('The page cannot load this module');
+        } else if (
+            !page.protected ||
+            !page.external ||
+            url.search ||
+            url.hash ||
+            (!element && URL.parse(base)?.origin !== url.origin)
+        ) {
+            throw new TypeError('The module origin is unavailable');
+        }
         return url.href;
     }
 
-    function getModule(url) {
+    function getModule(url, element) {
         if (moduleText.has(url)) return moduleText.get(url);
         if (!page.scripts || moduleText.size >= 16) throw new RangeError('Module count exceeded');
-        const source = resource('SCRIPT', url);
-        const pending = source.then(text => {
+        const pending = resource('SCRIPT', url, element, '').then(text => {
+            if (text.length > 512 * 1024 || text.length > 768 * 1024 - moduleSize)
+                throw new RangeError('Module size exceeded');
             moduleSize += text.length;
-            if (moduleSize > 240 * 1024) throw new RangeError('Module size exceeded');
             return text;
         });
         moduleText.set(url, pending);
         return pending;
     }
 
-    async function runModule({ src, text, index, integrity }) {
+    function prepareModule(el, src) {
+        if (src === null) return null;
+        try {
+            const url = moduleURL(src, page.location.href, false, el);
+            getModule(url, el).catch(() => {});
+            return url;
+        } catch {
+            return '';
+        }
+    }
+
+    async function runModule({ src, text, index, integrity, href }) {
         const external = src !== null;
-        const url = external ? moduleURL(src, page.location.href, false) : page.location.href;
+        const url = external ? href : page.location.href;
+        if (!url) throw new TypeError('The module URL was denied');
         const root = external ? url : 'lumen:module-' + index;
+        const source = external ? checkedSource(await getModule(url), integrity) : text;
         if (moduleRan.has(root)) return;
         const sources = Object.create(null);
         const links = Object.create(null);
@@ -70,7 +99,6 @@
             }
         }
 
-        const source = external ? checkedSource(await getModule(url), integrity) : text;
         await collect(root, url, source, 0);
         await port.module(root, url, sources, links);
         for (const name of Object.keys(sources)) moduleRan.add(name);
@@ -114,7 +142,17 @@
             return;
         }
         if (type === 'module') {
-            scripts.push({ el, src, text, module: true, integrity, defer: true, index: scriptCount++ });
+            const href = prepareModule(el, src);
+            scripts.push({
+                el,
+                src,
+                href,
+                text,
+                module: true,
+                integrity,
+                defer: true,
+                index: scriptCount++,
+            });
             return;
         }
         if (
