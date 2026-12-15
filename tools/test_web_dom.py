@@ -1994,6 +1994,92 @@ class DocumentPolicy(unittest.TestCase):
         self.assertNotIn("Large", r["before"])
         self.assertIn("Large", r["text"])
 
+    def test_nested_style_rules_keep_the_parent_scope_and_source_order(self):
+        html = r"""
+        <title>Waiting</title><style>
+        .section, #special {
+            width:301px;
+            &.primary {width:302px}
+            > .direct{height:45px}
+            .item{width:63px;&.enabled{width:99px}}
+            & .hide{display:none}
+            @media (max-width:1px){display:none}
+            @supports (display:grid) { .badge{height:19px} }
+            @supports (display:unsupported){display:none}
+            height:201px;
+        }
+        .section .item {width:34px}
+        .wrap{width:180px; &{width:221px} width:210px}
+        </style>
+        <div class="section primary"><div class=direct>Immediate</div>
+        <div class=wrap><div class=direct>Nested</div><div class=hide>Hidden text</div></div>
+        <p class="item enabled">Enabled item</p><p class=item>Other item</p>
+        <p class=badge>Badge</p></div><div id=special>Other root</div>
+        <div class=hide>Visible text</div>
+        <script>
+        const width=s=>getComputedStyle(document.querySelector(s)).width;
+        const height=s=>getComputedStyle(document.querySelector(s)).height;
+        if(width('.section')==='302px'&&width('.wrap')==='210px'&&height('.wrap .direct')!=='45px'&&
+           height('.section')==='201px'&&width('p.item.enabled')==='99px'&&width('p.item:not(.enabled)')==='63px')
+           document.title='Passed';
+        </script>"""
+        case = dict(mode="ACTIVE", mask=67, nonce="", html=html)
+        active, passive = evaluate([case, dict(case, mode="READ")])
+        self.assertEqual(active["title"], "Passed", active)
+        for page in [active, passive]:
+            self.assertIn("Visible text", page["text"])
+            self.assertNotIn("Hidden text", page["text"])
+            self.assertEqual(page["boxes"].count([None, 45]), 1)
+            for box in [[302, 201], [301, 201], [210, None], [63, None], [99, None], [None, 19]]:
+                self.assertIn(box, page["boxes"], page)
+
+    def test_nested_style_media_and_shadow_selectors_follow_resize(self):
+        html = """
+        <style>.row { display:block;
+            @media (min-width:900px){ & .small{display:none} }
+            @media (max-width:899px){ .wide{display:none} }
+        }</style>
+        <div class=row><p class=small>Compact</p><p class=wide>Expanded</p></div>
+        <div class=fold><template shadowrootmode=closed>
+            <style>:host(.fold){ & > .inner{display:none} }</style>
+            <p class=inner>Private hidden row</p><p>Component</p></template></div>
+        <p class=inner>Outer row</p>"""
+        case = dict(mode="READ", mask=2, nonce="", html=html)
+        small, large = evaluate([case, dict(case, steps=[dict(event="RESIZE\t960\t525\t0")])])
+        for page in [small, large]:
+            self.assertIn("Outer row", page["text"])
+            self.assertIn("Component", page["text"])
+            self.assertNotIn("Private hidden row", page["text"])
+        self.assertIn("Compact", small["text"])
+        self.assertNotIn("Expanded", small["text"])
+        self.assertNotIn("Compact", large["text"])
+        self.assertIn("Expanded", large["text"])
+
+    def test_nested_style_limits_and_quoted_braces_do_not_swallow_siblings(self):
+        base = r"""<style>
+        .target {font-family:"escaped }{ and ; quotes";--label:'{}';
+          &.off {display:none} width:183px}
+        .outside{height:37px}</style>
+        <div class=target>Value</div><div class=outside>Final</div>"""
+        many = "".join(".a%d{display:none}" % i for i in range(610))
+        deep = ".a{" * 8 + "display:none;" + "}" * 8
+        case = dict(mode="READ", mask=2, nonce="", html=base)
+        normal, capped, nested = evaluate(
+            [
+                case,
+                dict(case, html=base.replace(".outside{", ".target{" + many + "}.outside{")),
+                dict(case, html=base.replace(".outside{", ".target{" + deep + "}.outside{")),
+            ]
+        )
+        for page in [normal, capped, nested]:
+            self.assertIn("Final", page["text"])
+            self.assertIn("Value", page["text"])
+            self.assertIn([None, 37], page["boxes"])
+            self.assertIn([183, None], page["boxes"])
+        self.assertFalse(normal["partial"])
+        self.assertTrue(capped["partial"])
+        self.assertTrue(nested["partial"])
+
     def test_inactive_media_do_not_crowd_out_visible_rules(self):
         other = "".join(f".focus{{margin:{i}px}}" for i in range(810))
         html = f"""<style>@media print{{{other}}}.late{{display:none}}</style>

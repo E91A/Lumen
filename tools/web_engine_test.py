@@ -18,10 +18,13 @@ PAGE = b"""<!DOCTYPE html>
 :root { --ink: #912048 }
 body { margin: 0; background: #f7f8fb; }
 main { display: grid; grid-template-columns: 2fr 1fr; gap: 12px }
-#swatch { height: 110px; background: var(--ink) }
+#swatch {
+    height: 110px;
+    background: var(--ink);
+    @media (min-width: 700px) { &.ready { background: rgb(7,109,66) } }
+    &.entered { background: #2464be }
+}
 #info { padding: 18px; font-size: 15px }
-@media (min-width: 700px) { #swatch.ready { background: rgb(7,109,66) } }
-#swatch.entered { background: #2464be }
 input { width: 250px; height: 42px; margin: 12px; }
 </style></head>
 <body><main><div id="swatch"></div><div id="info">Scripts are off</div></main>
@@ -504,7 +507,7 @@ def local(g, p, total):
         flush=True,
     )
     print(
-        "PASS  CSS Grid, cascade, event, promise, timer, animation frame, typed input and local network denial",
+        "PASS  CSS Grid, nested media and state rules, cascade, event, promise, timer, animation frame, typed input and local network denial",
         flush=True,
     )
     print(
