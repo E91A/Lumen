@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
+from browser_benchmark import reach_field
 from web.actions import ACTIONS, EXAMPLES, interact
 from web.cases import CASES, Visit
 from web.report import render
@@ -9,6 +10,23 @@ from PIL import Image
 from io import BytesIO
 
 class Measurements(unittest.TestCase):
+    def test_benchmark_respects_automatic_text_focus(self):
+        guest = Mock()
+        guest.log.return_value = (
+            "WEB frame=1 bytes=125 size=1024x450 editing=false worker_kib=2412\n"
+            "WEB frame=2 bytes=211 size=1024x450 editing=true worker_kib=2668\n"
+            "WEB assets js=3 missing=0\n"
+        )
+        with patch("browser_benchmark.measure") as press:
+            self.assertEqual(reach_field(guest, 4), ([], 2668))
+            press.assert_not_called()
+            guest.log.return_value += (
+                "WEB frame=3 bytes=302 size=1024x450 editing=false worker_kib=2668\n"
+            )
+            press.side_effect = [(25, False, 2668), (18, True, 2924)]
+            self.assertEqual(reach_field(guest, 4), ([25, 18], 2924))
+            self.assertEqual(press.call_count, 2)
+
     def test_wait_for_static_retry_without_counting_cancelled_resources_as_pending(self):
         first = (
             "READER response=page\nWEB permissions script=true external=true\nWEB start\n"
@@ -35,6 +53,20 @@ class Measurements(unittest.TestCase):
         self.assertEqual(result["assets"], dict(js=0, css=3))
         self.assertEqual(result["frames"], 2)
         self.assertFalse(result["timed_out"])
+
+    def test_software_emulation_can_focus_the_input_after_reporting_assets(self):
+        early = "WEB start\nWEB frame=1\nWEB surface=content text=15\nWEB assets js=4 css=3\n"
+        ready = early + "WEB frame=2 editing=true\nWEB surface=content text=200\n"
+        guest = Mock(accel="tcg")
+        guest.log.side_effect = [early, early, ready, ready, ready]
+        with (
+            patch("web.measure.time.sleep"),
+            patch("web.measure.time.monotonic", side_effect=[0.1, 2.1, 3.8, 5.5, 8.9]),
+        ):
+            result, _ = observe(guest, 0, 0)
+        self.assertEqual(result["frames"], 2)
+        self.assertEqual(result["first_ms"], 100)
+        self.assertEqual(result["elapsed_ms"], 8900)
 
     def test_wait_for_the_asset_report_after_a_long_layout_pass(self):
         first = "WEB start\nWEB frame=1\nWEB surface=content text=15\n"

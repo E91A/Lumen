@@ -9,6 +9,9 @@ from guard import image_digest
 from optical import ISO
 from paths import OUT
 from vm import Guest
+from web.measure import observe
+
+FRAME = re.compile(r"WEB frame=(\d+) .*? editing=(true|false) worker_kib=(\d+)\n")
 
 def measure(guest, *keys, first=False, timeout=15):
     mark = len(guest.log())
@@ -17,7 +20,7 @@ def measure(guest, *keys, first=False, timeout=15):
     guest.execute("send-key", keys=sequence, **{"hold-time": 25})
     while (time.perf_counter_ns() - start) < timeout * 1_000_000_000:
         events = guest.log()[mark:]
-        match = re.search(r"WEB frame=(\d+) .*? editing=(true|false) worker_kib=(\d+)\n", events)
+        match = FRAME.search(events)
         if any(s in events for s in ("WEB page stopped", "KERNEL PANIC", "READER response=error")):
             raise RuntimeError(events[-850:])
         if match and (not first or match[1] == "1"):
@@ -29,6 +32,11 @@ def measure(guest, *keys, first=False, timeout=15):
     raise TimeoutError("No matching frame. Build with --trace-apps.\n" + guest.log()[-650:])
 
 def reach_field(guest, count):
+    log = guest.log()
+    last = log.rfind("WEB frame=")
+    latest = FRAME.match(log, last) if last >= 0 else None
+    if latest and latest[2] == "true":
+        return [], int(latest[3])
     samples = []
     for _ in range(count):
         elapsed, editing, size = measure(guest, "tab")
@@ -41,17 +49,12 @@ def open_site(g):
     g.move(399 - 1153, 274 - 655)
     g.key("ctrl", "l")
     g.type_text("www.wikipedia.org")
-    load, _, size = measure(g, "ret", first=True, timeout=55)
-
     mark = len(g.log())
-    end = time.monotonic() + 18
-    idle = time.monotonic()
-    while time.monotonic() < end and time.monotonic() - idle < 1.8:
-        log = g.log()
-        if "WEB " in log[mark:]:
-            mark = len(log)
-            idle = time.monotonic()
-        time.sleep(0.04)
+    start = time.monotonic()
+    load, _, size = measure(g, "ret", first=True, timeout=55)
+    state, _ = observe(g, mark, start)
+    if state["timed_out"] or state["state"] not in ("content", "partial"):
+        raise RuntimeError("The live page did not reach an interactive view")
     return load, size
 
 def trial(accel, live):
@@ -77,7 +80,8 @@ def trial(accel, live):
             typing.append(duration)
         result.update(
             tab_ms=times,
-            tab_median_ms=median(times),
+            automatic_focus=not times,
+            tab_median_ms=median(times) if times else None,
             typing_ms=typing,
             typing_median_ms=median(typing),
             final_worker_kib=size,

@@ -71,6 +71,7 @@ def observe(guest, mark, start, timeout=70):
     first = None
     content = None
     changed = start
+    quiet = 5.0 if guest.accel == "tcg" else 1.6
     count = 0
     while True:
         events = guest.log()[mark:]
@@ -105,7 +106,7 @@ def observe(guest, mark, start, timeout=70):
             ("WEB start" in current or marker) and "WEB assets " not in current
         ) or current.count("NETWORK resource") > current.count("WEB subresource=")
         visual = last(r"WEB surface=([a-z]+)", current)
-        settling = 4.0 if visual in ("loading", "summary") else 1.6
+        settling = max(4.0, quiet) if visual in ("loading", "summary") else quiet
         if first is not None and not pending and now - max(changed, first) > settling:
             break
         if now - start >= timeout:
