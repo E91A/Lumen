@@ -74,7 +74,7 @@
         if (layer.length > 2048) return null;
         const match = /^(linear|radial)-gradient\(([\s\S]+)\)$/i.exec(layer);
         if (!match) return null;
-        const parts = splitOutside(match[2].toLowerCase(), /,/);
+        const parts = splitOutside(match[2].toLowerCase(), ',');
         if (parts.length < 2 || parts.length > 9) return null;
         const first = splitOutside(parts[0], /\s/);
         const leading = color(first[0], -1, style.ink) === -1;
@@ -92,7 +92,7 @@
 
     function backgroundGradients(style, box) {
         if (style.gradients === undefined) {
-            const layers = splitOutside(style.raw['background-image'], /,/).slice(0, 8);
+            const layers = splitOutside(style.raw['background-image'], ',').slice(0, 8);
             const result = [];
             for (const [index, layer] of layers.entries()) {
                 const item = gradientLayer(layer, style);

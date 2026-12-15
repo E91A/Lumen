@@ -37,7 +37,7 @@
 
     function scopedRules(group, selector, declarations, media, parts) {
         const scope = group.scope;
-        for (const raw of splitOutside(selector, /,/).slice(0, 32)) {
+        for (const raw of splitOutside(selector, ',').slice(0, 32)) {
             const match = scopeSelector(scope, raw);
             if (!match) continue;
             const { bucket, source, guard, direct } = match;

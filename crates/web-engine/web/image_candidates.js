@@ -1,7 +1,7 @@
     function sourceWidth(element) {
         const sizes = element.getAttribute('sizes');
         if (!sizes || sizes.length > 1024) return page.width;
-        for (const size of splitOutside(sizes, /,/).slice(0, 16)) {
+        for (const size of splitOutside(sizes, ',').slice(0, 16)) {
             const parts = splitOutside(size, /\s/);
             const length = parts.pop()?.toLowerCase();
             if (!length || length.includes('%') || (parts.length && !mediaMatches(parts.join(' '))))

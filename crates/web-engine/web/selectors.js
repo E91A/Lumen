@@ -54,6 +54,7 @@
     }
 
     function splitOutside(s, separator, combinators = false) {
+        const literal = typeof separator === 'string';
         if (!/[\\"'()[\]]/.test(s))
             return s
                 .split(combinators ? /([>+~])|\s/ : separator)
@@ -84,7 +85,7 @@
                 if (i > start) parts.push(s.slice(start, i).trim());
                 parts.push(c);
                 start = i + 1;
-            } else if (depth === 0 && separator.test(c)) {
+            } else if (depth === 0 && (literal ? c === separator : separator.test(c))) {
                 if (i > start) parts.push(s.slice(start, i).trim());
                 start = i + 1;
             }
@@ -288,7 +289,7 @@
 
     function selectors(input, depth = 0, cache = null) {
         const result = [];
-        for (const raw of splitOutside(String(input), /,/).slice(0, 32)) {
+        for (const raw of splitOutside(String(input), ',').slice(0, 32)) {
             if (raw.length > 384) continue;
             const parts = [];
             let relation = ' ',

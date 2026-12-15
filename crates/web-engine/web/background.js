@@ -4,8 +4,8 @@
             sizes = [],
             repeats = [];
         let ink = 'transparent';
-        for (const layer of splitOutside(value, /,/).slice(0, 8)) {
-            const parts = splitOutside(layer, /\//);
+        for (const layer of splitOutside(value, ',').slice(0, 8)) {
+            const parts = splitOutside(layer, '/');
             let image = 'none',
                 repeat = 'repeat';
             const position = [],
@@ -68,7 +68,7 @@
         function layer(name, fallback) {
             const value = style.raw[prefix + name];
             if (!value) return fallback;
-            const parts = splitOutside(value, /,/);
+            const parts = splitOutside(value, ',');
             return parts[index % parts.length] || fallback;
         }
 
@@ -119,7 +119,7 @@
         )
             backgroundGradients(style, box);
         if (!page.images || !/url\(/i.test(value)) return;
-        const layers = splitOutside(value, /,/);
+        const layers = splitOutside(value, ',');
         let count = 0;
         for (let index = 0; index < Math.min(8, layers.length) && count < 3; index++) {
             const url = backgroundSource(layers[index], style.imageBase);

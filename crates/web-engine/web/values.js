@@ -121,7 +121,7 @@
                 if (result.length >= 32) return;
                 const repeat = /^repeat\((.*)\)$/.exec(part);
                 if (repeat) {
-                    const [times, list] = splitOutside(repeat[1], /,/);
+                    const [times, list] = splitOutside(repeat[1], ',');
                     if (!list) continue;
                     if (/^auto-(fill|fit)$/.test(times)) {
                         if (nesting || result.some(t => t.repeat)) continue;
@@ -139,7 +139,7 @@
                     continue;
                 }
                 const range = /^minmax\((.*)\)$/.exec(part);
-                const [a, b] = range ? splitOutside(range[1], /,/) : [part, part];
+                const [a, b] = range ? splitOutside(range[1], ',') : [part, part];
                 const min = layoutUnit(a, font);
                 if (b?.endsWith('fr')) result.push({ min, fr: clamp(parseFloat(b), 0, 100) });
                 else result.push({ min, max: layoutUnit(b, font) });

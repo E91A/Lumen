@@ -244,9 +244,9 @@
     }
 
     function colorChannels(space, text) {
-        const comma = splitOutside(text, /,/);
+        const comma = splitOutside(text, ',');
         if (comma.length === 1) {
-            const [channels, alpha, extra] = splitOutside(text, /\//);
+            const [channels, alpha, extra] = splitOutside(text, '/');
             if (!channels || extra || text.endsWith('/') || text.startsWith('/')) return null;
             const values = splitOutside(channels, /\s/);
             if (values.length !== 3) return null;
@@ -301,7 +301,7 @@
 
     function mixColors(text, current, depth) {
         if (depth >= 4) return null;
-        const parts = splitOutside(text, /,/);
+        const parts = splitOutside(text, ',');
         if (parts.length !== 3 || !/^in\s+srgb$/.test(parts[0]) || text.endsWith(',')) return null;
         const side = s => {
             const words = splitOutside(s, /\s/);

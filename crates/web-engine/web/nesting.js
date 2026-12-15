@@ -1,4 +1,6 @@
     function cssBlockEnd(text, start) {
+        const first = text.indexOf('}', start + 1);
+        if (first < 0 || !/[\\{"']/.test(text.slice(start + 1, first))) return first;
         let braces = 1,
             quote = '';
         for (let i = start + 1; i < text.length; i++) {
@@ -21,8 +23,8 @@
             page.incomplete = true;
             return '';
         }
-        const parents = splitOutside(parent, /,/);
-        const children = splitOutside(child, /,/);
+        const parents = splitOutside(parent, ',');
+        const children = splitOutside(child, ',');
         if (!parents.length || !children.length) return '';
         if (parents.length > 32 || children.length > 32) {
             page.incomplete = true;

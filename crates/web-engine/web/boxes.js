@@ -110,7 +110,7 @@
         } else {
             const match = /^translate(x|y|3d)?\((.*)\)$/i.exec(transform);
             if (!match) return;
-            const parts = splitOutside(match[2], /,/);
+            const parts = splitOutside(match[2], ',');
             const kind = match[1]?.toLowerCase();
             dx = kind === 'y' ? 0 : (unit(parts[0], font) ?? 0);
             dy = unit(parts[kind === 'y' ? 0 : 1], font) ?? 0;

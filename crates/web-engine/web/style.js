@@ -185,7 +185,7 @@
 
     function parseDeclarations(source, result = []) {
         const limit = source.includes('--') ? 1536 : 128;
-        for (const token of splitOutside(source, /;/).slice(0, limit)) {
+        for (const token of splitOutside(source, ';').slice(0, limit)) {
             const i = token.indexOf(':');
             if (i <= 0) continue;
             const name = token.slice(0, i).trim();
@@ -531,9 +531,8 @@
 
         function apply(declarations, weight) {
             for (const [key, value] of declarations) {
-                const important = /\s*!important\s*$/i.test(value);
-                const score = weight + (important ? 5000000 : 0);
-                const v = value.replace(/\s*!important\s*$/i, '');
+                const v = propertyValue(value);
+                const score = weight + (v === value ? 0 : 5000000);
                 for (const [name, val] of expand(key, resolveVars(v, vars), raw.direction === 'rtl')) {
                     if (val == null || (scores[name] ?? -3) > score) continue;
                     if (name === 'color') inheritsInk = val === 'inherit' || val === 'unset';

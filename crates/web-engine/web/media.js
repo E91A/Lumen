@@ -89,7 +89,7 @@
     }
 
     function mediaMatches(query) {
-        return splitOutside(String(query).toLowerCase(), /,/).some(q => {
+        return splitOutside(String(query).toLowerCase(), ',').some(q => {
             const negate = q.startsWith('not ');
             const body = negate ? q.slice(4).trim() : q;
             const result = body.split(/\s+and\s+/).every(part => {

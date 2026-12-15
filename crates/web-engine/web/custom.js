@@ -1,5 +1,12 @@
     const inheritedProperty = Symbol('inherited');
 
+    function propertyValue(value) {
+        const index = value.lastIndexOf('!');
+        return index >= 0 && /^!important\s*$/i.test(value.slice(index))
+            ? value.slice(0, index).trimEnd()
+            : value;
+    }
+
     function splitProperties(declarations) {
         let custom = null,
             kept = 0;
@@ -10,7 +17,7 @@
                 continue;
             }
             custom ??= Object.create(null);
-            const value = token.replace(/\s*!important\s*$/i, '');
+            const value = propertyValue(token);
             const priority = value === token ? 0 : 5000000;
             if ((custom[key]?.priority ?? 0) > priority) continue;
             const literal = /^(inherit|unset)$/i.test(value)
