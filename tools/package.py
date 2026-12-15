@@ -29,6 +29,7 @@ SCREENS = (
     "win32-window",
     "stopwatch",
     "security",
+    "scan-program",
     "settings",
     "ntfs-files",
     "tinycc-version-library-64",

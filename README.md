@@ -38,6 +38,8 @@ Lumen encrypts an installed profile's notes, preferences and explicitly saved pr
 
 ## Use your own Windows programs
 
+To check a file before opening it, select it on a drive in **Files** and use **Ctrl + I** or **Scan file**. Lumen compares files up to 4 MiB with a local signature list. A file with no match can still be unsafe. [How the check works](docs/security.md#file-checks-and-antivirus).
+
 Attach a separate test drive containing trusted files before boot. Open Files and press **Ctrl + D**. Browse a supported FAT32, exFAT or NTFS volume. Press Space to inspect a file or Enter to open it. Review any private DLLs and choose **Run once**. On an installed system, **Save to Programs** keeps an encrypted copy independent of the source disk. The external drive is read-only to Files.
 
 ![An installed program library](docs/screens/saved-programs.png)
