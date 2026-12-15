@@ -1,0 +1,16 @@
+analytics.js
+analytics.min.js
+beacon.gif
+collect.gif
+fbevents.js
+ga.js
+gtm.js
+matomo.js
+matomo.php
+piwik.js
+piwik.php
+pixel.gif
+pixel.png
+track.gif
+tracking.gif
+tracking.js

@@ -4,6 +4,8 @@ import re
 import socket
 from urllib.parse import urlsplit, urlunsplit
 
+from . import privacy
+
 MAX_URL = 480
 MAX_RESPONSE = 384 * 1024
 MAX_PAGE = 12 * 1024
@@ -53,10 +55,13 @@ def parse(raw: str) -> Target:
     path = split.path or "/"
     if path.startswith("//"):
         raise Blocked("Ambiguous request path.")
-    url = urlunsplit(("https", host, path, split.query, ""))
+    if privacy.blocked(host) or privacy.beacon(host, path):
+        raise Blocked("Tracking protection blocked this address.")
+    query = privacy.clean_query(split.query)
+    url = urlunsplit(("https", host, path, query, ""))
     if len(url) > MAX_URL:
         raise Blocked("Address is too long.")
-    return Target(host, path + ("?" + split.query if split.query else ""), url)
+    return Target(host, path + ("?" + query if query else ""), url)
 
 def resolve(host: str) -> tuple[int, str]:
     addresses = []

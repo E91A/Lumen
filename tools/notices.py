@@ -110,6 +110,11 @@ def render():
         "https://github.com/quickjs-ng/quickjs/releases/tag/v" + web_engine.VERSION,
         "Upstream amalgamation built with ECMAScript Atomics disabled for the Lumen page process.",
         *engine_notices(),
+        "1Hosts (Lite) by badmojr, 2026-09-03",
+        "https://github.com/badmojr/1Hosts/blob/7a4588e87bcf7e86e0b8169d391b8422bd3c5d36/Lite/domains.wildcards",
+        "Credits and copyright https://badmojr.github.io/1Hosts/-data/lists/assets.txt",
+        "The domain list in assets/privacy/1hosts-lite.txt is available under the Mozilla Public License, version 2.0. This source file omits the header, blank lines and 18 entries with underscores. A compressed index is compiled into Lumen. Report issues at https://github.com/badmojr/1Hosts/issues.",
+        (ROOT / "assets/privacy/1hosts-MPL-2.0.txt").read_text(encoding="utf-8").strip(),
     ]
     for font in ("Inter", "JetBrainsMono", "Unifont"):
         docs.extend(
@@ -132,7 +137,7 @@ def render():
                 raise ValueError(f"Empty license file for {pkg['name']}")
             docs.extend([path.name, body])
     print(
-        f"Collected license texts for {len(packages)} Cargo packages, QuickJS-NG and three fonts."
+        f"Collected license texts for {len(packages)} Cargo packages, QuickJS-NG, 1Hosts Lite and three fonts."
     )
     return "\n\n".join(docs).replace("\r\n", "\n") + "\n"
 

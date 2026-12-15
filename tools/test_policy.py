@@ -153,6 +153,31 @@ class PrivateLinkTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), b"")
 
 class ReaderTests(unittest.TestCase):
+    def test_tracker_filter_precedes_host_network_requests(self):
+        for addr in [
+            "https://sub.doubleclick.net/start",
+            "https://foo.org/a/../g/collect",
+            "https://facebook.com/tr/?id=123",
+            "https://example.org/pixel%2egif",
+            "https://www.googletagmanager.com/a",
+        ]:
+            with self.assertRaisesRegex(Blocked, "Tracking protection"):
+                parse(addr)
+        with patch("web.bridge.fetch") as load:
+            gateway = Gateway(loader=load, link=lambda: "wifi")
+            gateway.request(b"ON")
+            with self.assertRaisesRegex(Blocked, "Tracking protection"):
+                gateway.request(b"GET https://www.google-analytics.com/")
+            load.assert_not_called()
+        allowed = parse(
+            "https://example.org/docs?utm_campaign=news&x=a%26b&FBCLID=z&id=1&%67clid=a"
+        )
+        self.assertEqual(allowed.url, "https://example.org/docs?x=a%26b&id=1")
+        self.assertEqual(allowed.path, "/docs?x=a%26b&id=1")
+        self.assertEqual(
+            parse("https://lite.duckduckgo.com/lite/?q=gtm.js").path, "/lite/?q=gtm.js"
+        )
+
     def test_adjacent_identical_headings_are_collapsed(self):
         doc = Reader("https://example.org/").render(
             b"<title>Title</title><h1>Title</h1><p>Body</p>", "text/html"

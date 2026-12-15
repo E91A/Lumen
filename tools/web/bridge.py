@@ -8,7 +8,7 @@ import time
 
 from . import link
 from .https import fetch
-from .policy import Blocked, MAX_PAGE
+from .policy import Blocked, MAX_PAGE, parse
 from .uplink import route_kind
 
 MAGIC = link.MAGIC
@@ -68,7 +68,7 @@ class Gateway:
         if now - self.last < 0.4:
             raise Blocked("Please wait before opening another page.")
         self.last = now
-        return self.loader(request[4:])
+        return self.loader(parse(request[4:]).url)
 
     def reply(self, data):
         try:

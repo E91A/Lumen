@@ -9,6 +9,8 @@ mod document;
 mod ethernet;
 mod http;
 mod policy;
+mod privacy;
+pub use privacy::BLOCKED as TRACKER_BLOCKED;
 mod resource;
 mod stack;
 mod tls;
@@ -59,6 +61,23 @@ struct Visit {
 }
 
 impl Visit {
+    fn redirect(&mut self, mut url: Url) -> Result<()> {
+        if self.origin.is_some() {
+            return Err("External asset redirects are disabled.");
+        }
+        if self.redirects >= 3 {
+            return Err("Too many redirects.");
+        }
+        if !self.kind.allows(&self.url, &url) {
+            return Err("Cross-site resource redirect denied.");
+        }
+        privacy::guard(&mut url, self.kind)?;
+        self.redirects += 1;
+        self.url = url;
+        self.phase = Phase::Resolving;
+        Ok(())
+    }
+
     fn poll(
         &mut self,
         stack: &mut Stack,
@@ -91,19 +110,8 @@ impl Visit {
             Phase::Reading(exchange) => {
                 match exchange.poll(&self.url, stack.socket(), self.origin.as_deref(), self.kind)? {
                     Some(Response::Next(url)) => {
-                        if self.origin.is_some() {
-                            return Err("External asset redirects are disabled.");
-                        }
-                        if self.redirects >= 3 {
-                            return Err("Too many redirects.");
-                        }
-                        if !self.kind.allows(&self.url, &url) {
-                            return Err("Cross-site resource redirect denied.");
-                        }
+                        self.redirect(url)?;
                         stack.cancel();
-                        self.redirects += 1;
-                        self.url = url;
-                        self.phase = Phase::Resolving;
                     }
                     Some(Response::Packed(data, mime)) => {
                         let header = match (self.kind, mime) {
@@ -175,6 +183,7 @@ impl<'a> Packet<'a> {
 }
 
 pub struct Client {
+    blocked: u16,
     fresh: Option<FreshImage>,
     assets: AssetPolicy,
     payload: Vec<u8>,
@@ -199,6 +208,7 @@ impl Client {
         Some(Self {
             assets: AssetPolicy::default(),
             fresh: None,
+            blocked: 0,
             payload: Vec::new(),
             mac,
             stack: None,
@@ -228,6 +238,10 @@ impl Client {
         self.reply = String::new();
         self.payload = Vec::new();
         self.ready = false;
+    }
+
+    pub fn blocked(&self) -> u16 {
+        self.blocked
     }
 
     pub fn resource(
@@ -265,13 +279,17 @@ impl Client {
     fn begin(
         &mut self,
         kind: Kind,
-        url: Url,
+        mut url: Url,
         ms: u64,
         utc: Option<u64>,
         random: Option<u64>,
         origin: Option<String>,
     ) -> Result<()> {
         let stack = self.stack.as_mut().ok_or("Turn on web access first.")?;
+        if let Err(message) = privacy::guard(&mut url, kind) {
+            self.blocked = self.blocked.saturating_add(1);
+            return Err(message);
+        }
         let time = utc
             .filter(|t| *t >= 1_704_067_200)
             .ok_or("Check the hardware clock.")?;
@@ -328,6 +346,7 @@ impl Client {
         match message {
             "HELLO" => (),
             "OFF" => {
+                self.blocked = 0;
                 self.visit = None;
                 self.idle = None;
                 self.stack = None;
@@ -338,6 +357,7 @@ impl Client {
             }
             "ON" => (),
             _ => {
+                self.blocked = 0;
                 let url = message
                     .strip_prefix("GET ")
                     .and_then(Url::parse)
@@ -390,7 +410,12 @@ impl Client {
                 stack.flush(now(ms), nic);
                 return None;
             }
-            Err(reason) => (format!("ERROR\t{reason}"), false),
+            Err(reason) => {
+                if reason == privacy::BLOCKED {
+                    self.blocked = self.blocked.saturating_add(1);
+                }
+                (format!("ERROR\t{reason}"), false)
+            }
         };
         self.reply = reply;
         let finished = self.visit.take()?;
@@ -461,6 +486,77 @@ mod tests {
             &"A".repeat(http::DOCUMENT_LIMIT + 1)
         )
         .is_none());
+    }
+
+    #[test]
+    fn privacy_filter_runs_before_dns_and_preserves_a_safe_redirect_target() {
+        let mut c = Client::new([2, 0, 1, 2, 3, 4]).unwrap();
+        let mut nic = Nic::default();
+        c.request("ON", 0, None, Some(123), &mut nic);
+        assert_eq!(c.poll(0, &mut nic), Some(ON));
+        let sent = nic.0;
+        let open = |c: &mut Client, nic: &mut Nic, url: &str| {
+            c.request(&format!("GET {url}"), 10, Some(1_800_000_000), Some(9), nic);
+        };
+        open(&mut c, &mut nic, "https://a.doubleclick.net/path");
+        assert_eq!(
+            c.poll(10, &mut nic),
+            Some("ERROR\tTracking protection blocked this address.")
+        );
+        assert!(c.visit.is_none());
+        assert_eq!(c.blocked(), 1);
+        assert_eq!(nic.0, sent);
+        open(
+            &mut c,
+            &mut nic,
+            "https://example.org/a?utm_source=site&item=12",
+        );
+        let visit = c.visit.as_mut().unwrap();
+        assert_eq!(visit.url.path, "/a?item=12");
+        assert_eq!(
+            visit.redirect(Url::parse("https://www.google-analytics.com/gather").unwrap()),
+            Err(privacy::BLOCKED)
+        );
+        assert_eq!(visit.url.host, "example.org");
+        assert_eq!(visit.redirects, 0);
+        visit
+            .redirect(Url::parse("https://example.net/post?fbclid=x").unwrap())
+            .unwrap();
+        assert_eq!(visit.url.path, "/post");
+        assert_eq!(c.blocked(), 0);
+        c.cancel();
+        let host = AssetPolicy::compile("script-src https://www.googletagmanager.com");
+        let page = Page {
+            address: "https://example.org/",
+            scripts: true,
+            external: Some((
+                &host,
+                br#"<script src="https://www.googletagmanager.com/tag.js"></script>"#,
+            )),
+        };
+        assert!(!c.resource(
+            page,
+            "XSCRIPT https://www.googletagmanager.com/tag.js",
+            20,
+            Some(1_800_000_000),
+            Some(6)
+        ));
+        assert_eq!(c.blocked(), 1);
+        assert!(c.visit.is_none());
+        let local = Page {
+            address: "https://example.org/",
+            scripts: true,
+            external: None,
+        };
+        assert!(!c.resource(
+            local,
+            "FETCH https://example.org/api/telemetry",
+            30,
+            Some(1_800_000_000),
+            Some(8)
+        ));
+        assert_eq!(c.blocked(), 2);
+        assert_eq!(nic.0, sent);
     }
 
     #[test]
