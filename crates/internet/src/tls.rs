@@ -14,7 +14,7 @@ use rustls::{
 };
 use smoltcp::socket::tcp;
 
-const TLS: &str = "TLS verification failed. Check the date and site address.";
+const TLS: &str = "TLS could not establish a secure connection.";
 const BUFFER: &str = "TLS record exceeds the reader limit.";
 const CLOSED: &str = "Connection closed before the page was complete.";
 
@@ -39,19 +39,76 @@ pub(super) struct Exchange {
     reader: Reader,
 }
 
-impl Exchange {
-    pub fn new(url: &Url, unix_time: u64) -> Result<Self> {
-        let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let provider = Arc::new(rustls_rustcrypto::provider());
-        let mut config = ClientConfig::builder_with_details(provider, Arc::new(Clock(unix_time)))
-            .with_protocol_versions(&[&rustls::version::TLS13])
+fn handshake_error(error: rustls::Error) -> &'static str {
+    use rustls::{CertificateError, Error, PeerIncompatible};
+    match error {
+        Error::InvalidCertificate(reason) => match reason {
+            CertificateError::Expired
+            | CertificateError::ExpiredContext { .. }
+            | CertificateError::NotValidYet
+            | CertificateError::NotValidYetContext { .. } => {
+                "TLS certificate is outside its validity dates. Check the system clock."
+            }
+            CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. } => {
+                "TLS certificate does not match the site address."
+            }
+            CertificateError::UnknownIssuer => "TLS certificate issuer is unknown.",
+            CertificateError::BadSignature => "TLS certificate signature is invalid.",
+            CertificateError::UnsupportedSignatureAlgorithmContext { .. }
+            | CertificateError::UnsupportedSignatureAlgorithmForPublicKeyContext { .. } => {
+                "TLS certificate uses an unsupported signature algorithm."
+            }
+            _ => "TLS certificate verification failed.",
+        },
+        Error::PeerIncompatible(PeerIncompatible::ExtendedMasterSecretExtensionRequired) => {
+            "TLS 1.2 requires the extended master secret extension on this browser."
+        }
+        Error::PeerIncompatible(_) => "TLS could not agree on a secure protocol with this site.",
+        Error::AlertReceived(_) => "TLS connection was rejected by the site.",
+        Error::PeerMisbehaved(_) | Error::InvalidMessage(_) => {
+            "TLS received an invalid response from the site."
+        }
+        Error::NoCertificatesPresented => "TLS server did not send a certificate.",
+        Error::DecryptError => "TLS could not authenticate a received record.",
+        _ => TLS,
+    }
+}
+
+fn client(unix_time: u64) -> Result<ClientConfig> {
+    use rustls_rustcrypto::{
+        TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
+        TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+        TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+    };
+    let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let mut provider = rustls_rustcrypto::provider();
+    provider.cipher_suites = vec![
+        TLS13_AES_128_GCM_SHA256,
+        TLS13_CHACHA20_POLY1305_SHA256,
+        TLS13_AES_256_GCM_SHA384,
+        TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+        TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+        TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+        TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+    ];
+    let mut config =
+        ClientConfig::builder_with_details(Arc::new(provider), Arc::new(Clock(unix_time)))
+            .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
             .map_err(|_| TLS)?
             .with_root_certificates(roots)
             .with_no_client_auth();
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
-        config.enable_early_data = false;
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    config.enable_early_data = false;
+    config.require_ems = true;
+    Ok(config)
+}
+
+impl Exchange {
+    pub fn new(url: &Url, unix_time: u64) -> Result<Self> {
+        let config = client(unix_time)?;
         let name = ServerName::try_from(url.host.clone()).map_err(|_| TLS)?;
-        let tls = UnbufferedClientConnection::new(Arc::new(config), name).map_err(|_| TLS)?;
+        let tls =
+            UnbufferedClientConnection::new(Arc::new(config), name).map_err(handshake_error)?;
         Ok(Self {
             tls,
             incoming: vec![0; 80 * 1024],
@@ -121,7 +178,7 @@ impl Exchange {
             let mut discard = status.discard;
             let mut needs_input = false;
             let mut response = None;
-            match status.state.map_err(|_| TLS)? {
+            match status.state.map_err(handshake_error)? {
                 ConnectionState::EncodeTlsData(mut encoder) => {
                     self.encoded += encoder
                         .encode(&mut self.outgoing[self.encoded..])
@@ -179,5 +236,50 @@ impl Exchange {
             }
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustls::{CipherSuite, ProtocolVersion};
+
+    #[test]
+    fn handshake_messages_are_specific_and_do_not_echo_peer_data() {
+        use rustls::{CertificateError, Error, PeerIncompatible};
+        let cert = |err| handshake_error(Error::InvalidCertificate(err));
+        assert!(cert(CertificateError::Expired).contains("system clock"));
+        assert!(cert(CertificateError::UnknownIssuer).contains("issuer"));
+        assert!(cert(CertificateError::NotValidForName).contains("site address"));
+        assert!(handshake_error(Error::PeerIncompatible(
+            PeerIncompatible::ExtendedMasterSecretExtensionRequired
+        ))
+        .contains("extended master secret"));
+        assert_eq!(
+            handshake_error(Error::General("private address".into())),
+            TLS
+        );
+    }
+
+    #[test]
+    fn only_ephemeral_authenticated_suites_and_no_early_data() {
+        let config = client(1_800_000_000).unwrap();
+        assert!(config.require_ems);
+        assert!(!config.enable_early_data);
+        let suites = &config.crypto_provider().cipher_suites;
+        assert_eq!(suites.len(), 7);
+        assert!(suites[..3]
+            .iter()
+            .all(|s| s.version().version == ProtocolVersion::TLSv1_3));
+        for suite in &suites[3..] {
+            assert_eq!(suite.version().version, ProtocolVersion::TLSv1_2);
+            assert!(matches!(
+                suite.suite(),
+                CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+                    | CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+                    | CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+                    | CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+            ));
+        }
     }
 }

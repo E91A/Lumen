@@ -13,7 +13,7 @@ def check(card, live):
         g.wait("DESKTOP ready", timeout=90)
         driver = {"e1000": "Intel 82540EM", "rtl8139": "Realtek RTL8139"}[card]
         g.wait("READER transport=" + driver)
-        g.wait("READER native=ipv4/tls13")
+        g.wait("READER native=ipv4/https tls=1.3,1.2")
         g.wait("READER response=status")
         try:
             g.key("ctrl", "b")

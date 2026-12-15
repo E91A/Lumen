@@ -150,7 +150,7 @@ impl Network {
         };
         crate::log!("READER transport={}", network.name());
         if native {
-            crate::log!("READER native=ipv4/tls13");
+            crate::log!("READER native=ipv4/https tls=1.3,1.2");
         } else {
             network.hello(1);
         }

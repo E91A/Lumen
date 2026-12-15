@@ -101,7 +101,7 @@ impl BrowserService {
                     "Could not connect to the site." => "tcp",
                     "Connection closed before the page was complete." => "closed",
                     "TLS record exceeds the reader limit." => "record",
-                    "TLS verification failed. Check the date and site address." => "tls",
+                    s if s.starts_with("TLS ") => "tls",
                     _ => "other",
                 };
                 log!("WEB request failure={}", label);
