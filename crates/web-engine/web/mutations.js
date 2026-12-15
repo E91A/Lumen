@@ -61,7 +61,7 @@
         before = null,
         after = null
     ) {
-        if (!page.parsed) return;
+        if (!page.parsed || nodeDocument(target) !== document) return;
         ++page.version;
         if (modalStack.length && (removed.length || name === 'open')) checkDialogs();
         if (openPopovers.size && (removed.length || name === 'popover'))

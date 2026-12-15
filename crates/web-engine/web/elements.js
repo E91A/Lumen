@@ -107,7 +107,7 @@
     class HTMLLabelElement extends Element {
         get control() {
             if (!this.hasAttribute('for')) return this.querySelector('input,button,select,textarea');
-            const element = document.getElementById(this.htmlFor);
+            const element = this.ownerDocument.getElementById(this.htmlFor);
             return element && ['input', 'button', 'select', 'textarea'].includes(element.localName)
                 ? element
                 : null;
@@ -286,7 +286,7 @@
             adjacent(this, position, new Text(text));
         },
         insertAdjacentHTML(position, html) {
-            const fragment = new DocumentFragment();
+            const fragment = this.ownerDocument.createDocumentFragment();
             parseHTML(String(html), fragment, true);
             adjacent(this, position, fragment);
         },

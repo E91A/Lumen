@@ -145,25 +145,28 @@
     }
 
     function parseHTML(source, root, fragment = false) {
-        const stack = [fragment ? root : document.head];
+        const owner = nodeDocument(root);
+        const inactive = owner !== document;
+        const stack = [fragment ? root : owner.head];
         const tags = [];
         let here = stack[0];
 
         function beginBody() {
             stack.length = 1;
-            here = stack[0] = document.body;
+            here = stack[0] = owner.body;
         }
 
         let i = 0;
 
         function append(parent, child) {
+            if (inactive) adoptTree(child, owner);
             child.parentNode = parent;
             parent.childNodes.push(child);
         }
 
         function text(s) {
             if (!s.length) return;
-            if (!fragment && here === document.head && !/^\s+$/.test(s)) beginBody();
+            if (!fragment && here === owner.head && !/^\s+$/.test(s)) beginBody();
             if (
                 !fragment &&
                 !page.scripts &&
@@ -185,7 +188,7 @@
             else append(here, new Text(' '));
         }
 
-        const maxNodes = fragment ? LIMIT.nodes - 8 : LIMIT.markup;
+        const maxNodes = fragment || inactive ? LIMIT.nodes - 8 : LIMIT.markup;
         while (i < source.length && lastId < maxNodes + textLeaves) {
             if (source[i] !== '<') {
                 const j = source.indexOf('<', i);
@@ -231,7 +234,7 @@
                 continue;
             }
             if (!fragment && ['html', 'head', 'body'].includes(tag)) {
-                const el = tag === 'html' ? document.documentElement : document[tag];
+                const el = tag === 'html' ? owner.documentElement : owner[tag];
                 readAttributes(el, raw.slice(start[0].length));
                 if (tag !== 'html') {
                     stack.length = 1;
@@ -239,7 +242,7 @@
                 }
                 continue;
             }
-            if (!fragment && here === document.head && !headTags.has(tag)) beginBody();
+            if (!fragment && here === owner.head && !headTags.has(tag)) beginBody();
             if (
                 stack.length > 1 &&
                 ((here.localName === tag && ['li', 'p', 'option'].includes(tag)) ||
@@ -251,7 +254,11 @@
             }
             here = tableParent(stack, tag, append, maxNodes + textLeaves);
             const e = makeElement(tag);
-            if (tag === 'script' && (fragment || stack.some(n => n.localName === 'template')))
+            if (inactive) adoptTree(e, owner);
+            if (
+                tag === 'script' &&
+                (fragment || inactive || stack.some(n => n.localName === 'template'))
+            )
                 handledScripts.add(e);
             readAttributes(e, raw.slice(start[0].length));
             append(here, e);
@@ -268,6 +275,7 @@
                 if (
                     tag === 'script' &&
                     !fragment &&
+                    !inactive &&
                     !page.local &&
                     e.type.toLowerCase().includes('json')
                 ) {
@@ -288,13 +296,13 @@
             }
         }
 
-        if (lastId >= maxNodes + textLeaves && i < source.length) page.incomplete = true;
+        if (!inactive && lastId >= maxNodes + textLeaves && i < source.length) page.incomplete = true;
         for (const el of tags)
             if (el.localName === 'template') {
                 el.content.childNodes = el.childNodes;
                 el.childNodes = [];
                 for (const child of el.content.childNodes) child.parentNode = el.content;
             }
-        dirty();
+        if (!inactive) dirty();
         return tags;
     }

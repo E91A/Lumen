@@ -67,7 +67,7 @@
         }
 
         get ownerDocument() {
-            return this.nodeType === 9 ? null : document;
+            return this.nodeType === 9 ? null : nodeDocument(this);
         }
 
         get firstChild() {
@@ -225,7 +225,8 @@
         }
 
         insertBefore(item, ref) {
-            if (!(item instanceof Node) || item.contains(this)) throw new TypeError('Invalid node');
+            if (!(item instanceof Node) || item.nodeType === 9 || item.contains(this))
+                throw new TypeError('Invalid node');
             if (item === ref) return item;
             if (item.nodeType === 11) {
                 for (const child of [...item.childNodes]) this.insertBefore(child, ref);
@@ -233,6 +234,7 @@
             }
             if (ref != null && ref.parentNode !== this) throw new TypeError('Unknown child');
             item.remove();
+            if (document) adoptTree(item, nodeDocument(this));
             const index = ref == null ? this.childNodes.length : this.childNodes.indexOf(ref);
             this.childNodes.splice(index, 0, item);
             item.parentNode = this;
@@ -305,23 +307,7 @@
         }
 
         cloneNode(deep = false) {
-            if (this.nodeType === 3) return new Text(this.data);
-            if (this.nodeType === 8) return new Comment(this.data);
-            const copy =
-                this.nodeType === 11
-                    ? new DocumentFragment()
-                    : this._ns
-                      ? document.createElementNS(this._ns, this.localName)
-                      : makeElement(this.localName);
-            if (this.localName === 'script' && handledScripts.has(this)) handledScripts.add(copy);
-            if (deep && this.localName === 'template') copy.content = this.content.cloneNode(true);
-            if (this._attributes)
-                for (const [k, v] of Object.entries(this._attributes)) copy.setAttribute(k, v);
-            if (nonceValues.has(this)) nonceValues.set(copy, nonceValues.get(this));
-            if (invalidNonces.has(this)) invalidNonces.add(copy);
-            if (invalidAssets.has(this)) invalidAssets.add(copy);
-            if (deep) for (const n of this.childNodes) copy.appendChild(n.cloneNode(true));
-            return copy;
+            return copySubtree(this, nodeDocument(this), deep);
         }
 
         querySelectorAll(selector) {
@@ -352,6 +338,7 @@
         ELEMENT_NODE: 1,
         TEXT_NODE: 3,
         DOCUMENT_NODE: 9,
+        DOCUMENT_TYPE_NODE: 10,
         DOCUMENT_FRAGMENT_NODE: 11,
     });
 
@@ -370,6 +357,7 @@
         TEXT_NODE: 3,
         COMMENT_NODE: 8,
         DOCUMENT_NODE: 9,
+        DOCUMENT_TYPE_NODE: 10,
         DOCUMENT_FRAGMENT_NODE: 11,
         DOCUMENT_POSITION_DISCONNECTED: 1,
         DOCUMENT_POSITION_PRECEDING: 2,
@@ -599,7 +587,7 @@
         }
 
         set innerHTML(content) {
-            const fragment = new DocumentFragment();
+            const fragment = this.ownerDocument.createDocumentFragment();
             parseHTML(String(content), fragment, true);
             this.replaceChildren(fragment);
         }
@@ -834,7 +822,8 @@
             this.body = this.documentElement.appendChild(new Element('body'));
             this.readyState = 'loading';
             this.activeElement = this.body;
-            this.defaultView = globalThis;
+            this.defaultView = document ? null : globalThis;
+            this.doctype = null;
         }
 
         createEvent(name) {
@@ -868,15 +857,19 @@
         }
 
         get domain() {
-            return page.location.hostname;
+            return this === document ? page.location.hostname : '';
         }
 
         get URL() {
-            return page.location.href;
+            return this === document ? page.location.href : 'about:blank';
+        }
+
+        get documentURI() {
+            return this.URL;
         }
 
         get baseURI() {
-            return page.location.href;
+            return this.URL;
         }
 
         get characterSet() {
@@ -900,7 +893,7 @@
         }
 
         get location() {
-            return page.location;
+            return this === document ? page.location : null;
         }
 
         get title() {
@@ -914,22 +907,23 @@
         }
 
         createElement(tag) {
-            return makeElement(tag);
+            return adoptTree(makeElement(tag), this);
         }
 
         createElementNS(ns, tag) {
-            if (String(ns) === svgNamespace) return makeVector(tag);
-            const el = makeElement(tag);
+            if (String(ns) === svgNamespace) return adoptTree(makeVector(tag), this);
+            const el = this.createElement(tag);
             el._ns = String(ns);
             return el;
         }
 
         createComment(value) {
-            return new Comment(value);
+            return adoptTree(new Comment(value), this);
         }
 
         importNode(node, deep = false) {
-            return node.cloneNode(deep);
+            if (!(node instanceof Node) || node.nodeType === 9) throw new TypeError('Invalid import');
+            return copySubtree(node, this, deep);
         }
 
         getElementsByName(name) {
@@ -941,11 +935,11 @@
         }
 
         createTextNode(value) {
-            return new Text(value);
+            return adoptTree(new Text(value), this);
         }
 
         createDocumentFragment() {
-            return new DocumentFragment();
+            return adoptTree(new DocumentFragment(), this);
         }
 
         getElementById(id) {

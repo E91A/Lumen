@@ -35,6 +35,7 @@ SCRIPTS = (
     "select",
     "dialogs",
     "elements",
+    "documents",
     "popovers",
     "anchors",
     "geometry",

@@ -1096,6 +1096,69 @@ class DocumentPolicy(unittest.TestCase):
         result = evaluate([dict(html=html, mode="ACTIVE", mask=66, nonce="")])[0]
         self.assertIn([None, 29], result["boxes"], result)
 
+    def test_separate_html_documents_adopt_and_import_subtrees(self):
+        self.check_script("""
+        <title>Waiting</title><p>Active page</p>
+        <script>
+        const impl=document.implementation;
+        const doc=impl.createHTMLDocument('Separate');
+        const empty=impl.createHTMLDocument();
+        doc.body.innerHTML='<form></form><form></form>';
+        const content=doc.createElement('section');
+        content.innerHTML='<div id="copy">Different</div>';
+        doc.body.appendChild(content);
+        const duplicate=document.importNode(content,true);
+        const span=doc.querySelector('#copy');
+        const own=content.ownerDocument===doc&&span.ownerDocument===doc&&
+            span.firstChild.ownerDocument===doc&&doc.body.ownerDocument===doc&&
+            doc.documentElement.ownerDocument===doc&&doc.doctype.ownerDocument===doc;
+        const imported=duplicate!==content &&duplicate.ownerDocument===document&&
+            duplicate.firstChild.firstChild.ownerDocument===document;
+        const adopted=document.adoptNode(content);
+        document.body.appendChild(adopted);
+        if(own&&imported&&adopted===content&&span.ownerDocument===document&&
+           doc.querySelector('#copy')===null&&document.getElementById('copy')===span&&
+           doc.body.childNodes.length===2&&doc.forms.length===2&&document.forms.length===0&&
+           doc.defaultView===null&&doc.location===null&&doc.URL==='about:blank'&&doc.ownerDocument===null&&
+           impl===document.implementation&&impl instanceof DOMImplementation&&doc instanceof HTMLDocument&&
+           doc.doctype.name==='html'&&doc.doctype.nodeType===10&&doc.readyState==='complete'&&
+           doc.title==='Separate'&&empty.head.childNodes.length===0)document.title='Passed';
+        </script>""")
+
+    def test_html_parser_keeps_styles_scripts_links_and_images_inert_until_adoption(self):
+        html = r"""
+        <title>Waiting</title><p>Original</p><script>
+        const html='<!doctype html><html lang="fr"><head><title>Other</title>'+
+            '<style>p{width:169px}</style><link rel="stylesheet" href="/other.css"></head>'+
+            '<body><img src="/detached.png"><p id="item">Isolated</p>'+
+            '<script src="/other.js"><\/script><script>window.denied=true<\/script></body></html>';
+        const parse=new DOMParser();
+        const doc=parse.parseFromString(html,'text/html');
+        const img=doc.createElement('img');img.src='/created.png';
+        doc.body.append(img);
+        const template=document.createElement('template');
+        template.innerHTML='<img src="/template.png">';
+        const copy=doc.importNode(template.content,true);
+        const passive=copy.ownerDocument===doc && copy.firstChild.ownerDocument===doc;
+        const element=doc.getElementById('item');
+        const before=document.querySelectorAll('p').length===1 &&doc.scripts.length===2&&doc.images.length===2;
+        for(const node of [...doc.scripts]) document.head.appendChild(node);
+        document.body.appendChild(element);
+        let invalid=0;
+        for(const [text,type] of [['<svg/>','image/svg+xml'],['X'.repeat(160*1024+1),'text/html']]){
+            try{parse.parseFromString(text,type)}catch{invalid++}
+        }
+        if(!window.denied && passive && invalid===2 && before &&doc.title==='Other'&&doc.documentElement.lang==='fr'&&
+            element.ownerDocument===document&&doc.body.ownerDocument===doc&&doc.defaultView===null)
+            document.title='Passed';
+        </script>
+        """
+        result = evaluate([dict(html=html, mode="ACTIVE", mask=127, nonce="", serve={})])[0]
+        self.assertEqual(result["title"], "Passed", result)
+        self.assertIn("Isolated", result["text"])
+        self.assertNotIn([169, None], result["boxes"])
+        self.assertEqual(result["requests"], [])
+
     def test_pseudo_class_index_keeps_cascade_order_and_uses_argument_specificity(self):
         html = """
         <style>
