@@ -390,6 +390,15 @@ def pixel(g, name, xy, expected, timeout=14):
             raise AssertionError(f"Expected {expected} at {xy}, got {color}.\n{g.log()[-1200:]}")
         time.sleep(0.25)
 
+FOCUS_RING = (57, 131, 216)
+HOME_FOCUS = (
+    ("search", (909, 219), (255, 130, 72)),
+    ("all", (325, 280), FOCUS_RING),
+    ("local", (369, 280), FOCUS_RING),
+    ("web", (505, 280), FOCUS_RING),
+    ("converter", (363, 315), FOCUS_RING),
+)
+
 def home(g, pointer):
     g.wait("SETUP page=Welcome", timeout=140)
     g.key("down")
@@ -418,11 +427,10 @@ def home(g, pointer):
             time.sleep(0.5)
             g.capture("web-reverse")
         else:
-            for _ in range(5):
-                step = len(g.log())
+            for name, point, color in HOME_FOCUS:
                 g.key("tab")
                 if trial == 1:
-                    g.wait("WEB frame=", after=step, timeout=15)
+                    pixel(g, "web-focus-" + name, point, color)
             marker = len(g.log())
             g.key("ret")
             g.wait("WEB frame=1 ", after=marker, timeout=30)
