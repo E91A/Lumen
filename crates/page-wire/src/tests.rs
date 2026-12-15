@@ -413,3 +413,62 @@ fn a_scroll_anchor_belongs_to_its_view_and_cannot_capture_input() {
     list.push(Item::Anchor { area: R }).unwrap();
     assert!(list.frame().is_none());
 }
+
+#[test]
+fn raster_work_is_verified_per_scroll_position_for_document_images_only() {
+    let area = Bounds {
+        x: 0,
+        y: 0,
+        w: 1920,
+        h: 1080,
+    };
+    let below = Bounds { y: 2400, ..area };
+    let mut list = Builder::new(1920, 4000, 0, false, "").unwrap();
+    list.raster_mut(area, 1, 1).unwrap();
+    assert!(list.raster_fits(below, 4));
+    assert!(!list.raster_fits(area, 4));
+    list.raster_mut(below, 1, 1).unwrap();
+    let mut bytes = list.finish().unwrap();
+    assert!(Frame::parse(&bytes).is_some());
+    let last_y = bytes.len() - 19 + 3;
+    bytes[last_y..last_y + 4].copy_from_slice(&0i32.to_le_bytes());
+    assert!(Frame::parse(&bytes).is_none());
+    let mut list = Builder::new(64, 4000, 0, false, "").unwrap();
+    list.raster_mut(area, 1, 1).unwrap();
+    list.push(Item::View {
+        layer: FIXED,
+        clip: None,
+    })
+    .unwrap();
+    assert!(!list.raster_fits(below, 4));
+    list.raster_mut(below, 1, 1).unwrap();
+    assert!(list.finish().is_none());
+}
+
+#[test]
+fn exhausted_segments_restore_work_and_layer() {
+    let area = Bounds {
+        x: 0,
+        y: 0,
+        w: 1920,
+        h: 1080,
+    };
+    let below = Bounds { y: 2400, ..area };
+    let mut list = Builder::new(1920, 4000, 0, false, "").unwrap();
+    list.raster_mut(area, 1, 1).unwrap();
+    let result = list.try_segment(|list| {
+        list.raster_mut(below, 1, 1)?;
+        for _ in 0..MAX_COMMANDS {
+            list.push(Item::View {
+                layer: FIXED,
+                clip: None,
+            })?;
+        }
+        Some(())
+    });
+    assert_eq!(result, Some(false));
+    assert!(list.raster_fits(below, 4));
+    assert!(!list.raster_fits(area, 4));
+    list.raster_mut(below, 1, 1).unwrap();
+    assert!(list.finish().is_some());
+}

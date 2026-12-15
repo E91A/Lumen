@@ -1,4 +1,6 @@
-use super::{Bounds, Frame, Item, MAGIC, MAX_COMMANDS, MAX_FRAME, MAX_TITLE};
+use super::{
+    budget::RasterBudget, Bounds, Frame, Item, DOCUMENT, MAGIC, MAX_COMMANDS, MAX_FRAME, MAX_TITLE,
+};
 use alloc::vec::Vec;
 
 #[derive(Clone, Copy)]
@@ -6,15 +8,15 @@ pub struct Mark {
     offset: usize,
     count: u16,
     raster: usize,
-    scaled: u64,
+    layer: u8,
 }
 
 pub struct Builder {
     bytes: Vec<u8>,
     count: u16,
     raster: usize,
-    scaled: u64,
-    width: u16,
+    scaled: RasterBudget,
+    layer: u8,
     exhausted: bool,
 }
 
@@ -41,8 +43,8 @@ impl Builder {
             bytes,
             count: 0,
             raster: 0,
-            scaled: 0,
-            width,
+            scaled: RasterBudget::new(),
+            layer: DOCUMENT,
             exhausted: false,
         };
         this.text(title)?;
@@ -100,6 +102,7 @@ impl Builder {
                     self.bytes.push(7);
                 }
                 self.bytes.push(layer);
+                self.layer = layer;
             }
             Item::Region {
                 area,
@@ -194,7 +197,7 @@ impl Builder {
         self.bytes.extend_from_slice(&height.to_le_bytes());
         self.count += 1;
         self.raster += bytes;
-        self.scaled += super::scaled_pixels(self.width, area);
+        self.scaled.charge(self.layer, area);
         Some(bytes)
     }
 
@@ -234,8 +237,7 @@ impl Builder {
     }
 
     pub fn raster_fits(&self, area: Bounds, bytes: usize) -> bool {
-        bytes <= self.raster_remaining()
-            && self.scaled + super::scaled_pixels(self.width, area) <= super::MAX_SCALED_PIXELS
+        bytes <= self.raster_remaining() && self.scaled.fits(self.layer, area)
     }
 
     pub fn raster_remaining(&self) -> usize {
@@ -247,7 +249,7 @@ impl Builder {
             offset: self.bytes.len(),
             count: self.count,
             raster: self.raster,
-            scaled: self.scaled,
+            layer: self.layer,
         }
     }
 
@@ -263,13 +265,34 @@ impl Builder {
                 return Some(true);
             }
         }
+        let redraw = self.raster != start.raster;
         self.bytes.truncate(start.offset);
         self.raster = start.raster;
-        self.scaled = start.scaled;
+        self.layer = start.layer;
         self.count = start.count;
+        if redraw {
+            self.restore_budget()?;
+        }
         self.exhausted = false;
         self.mark_partial();
         Some(false)
+    }
+
+    #[cold]
+    fn restore_budget(&mut self) -> Option<()> {
+        let mut scaled = RasterBudget::new();
+        let mut current = DOCUMENT;
+        for item in self.frame()?.items() {
+            match item {
+                Item::View { layer, .. } => current = layer,
+                Item::Raster { area, .. } => {
+                    scaled.charge(current, area);
+                }
+                _ => (),
+            }
+        }
+        self.scaled = scaled;
+        Some(())
     }
 
     pub fn limit_height(&mut self, maximum: u32) {

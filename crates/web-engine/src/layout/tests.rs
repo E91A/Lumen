@@ -488,7 +488,7 @@ fn an_anchor_marks_the_laid_out_heading_for_only_one_frame() {
 }
 
 #[test]
-fn a_large_gallery_keeps_its_caption_after_the_scaled_pixel_limit() {
+fn galleries_share_a_paint_budget_only_when_their_images_overlap_in_view() {
     let mut images = Pictures::default();
     let data = br#"<svg width="8" height="8"><rect width="8" height="8" fill="green"/></svg>"#;
     images.vector(data, 1).unwrap();
@@ -497,22 +497,28 @@ fn a_large_gallery_keeps_its_caption_after_the_scaled_pixel_limit() {
         input.push_str(r#",{"picture":1,"css":{"size":[800,500]}}"#);
     }
     input.push_str(r#",{"runs":[{"text":"More cards"}]}]}"#);
-    let bytes = Stream::default().finish(input.as_bytes(), &images).unwrap();
-    let page = Frame::parse(&bytes).unwrap();
-    assert!(page.partial);
-    assert_eq!(
-        page.items()
-            .filter(|i| matches!(i, Item::Raster { .. }))
-            .count(),
-        6
+    let overlap = input.replace(
+        r#""size""#,
+        r#""position":"absolute","inset":[0,null,null,0],"size""#,
     );
-    assert!(page.items().any(|i| matches!(
-        i,
-        Item::Text {
-            label: "More cards",
-            ..
-        }
-    )));
+    for (scene, count, partial) in [(input, 10, false), (overlap, 6, true)] {
+        let bytes = Stream::default().finish(scene.as_bytes(), &images).unwrap();
+        let page = Frame::parse(&bytes).unwrap();
+        assert_eq!(page.partial, partial);
+        assert_eq!(
+            page.items()
+                .filter(|i| matches!(i, Item::Raster { .. }))
+                .count(),
+            count
+        );
+        assert!(page.items().any(|i| matches!(
+            i,
+            Item::Text {
+                label: "More cards",
+                ..
+            }
+        )));
+    }
 }
 
 #[test]
