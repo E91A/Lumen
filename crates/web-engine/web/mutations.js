@@ -63,6 +63,7 @@
     ) {
         if (!page.parsed) return;
         ++page.version;
+        if (type === 'childList') page.pictureCount = 0;
         dirty();
         for (const observer of observers) {
             if (observer._records.length >= 128) continue;

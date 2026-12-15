@@ -175,7 +175,7 @@ fn css_sprite_crops_exactly_the_visible_source_pixels() {
     let mut images = crate::pictures::Pictures::default();
     let data = br##"<svg viewBox="0 0 8 6"><rect width="8" height="6" fill="red"/>
         <rect x="3" y="2" width="4" height="2" fill="#148051"/></svg>"##;
-    images.vector(data).unwrap();
+    images.vector(data, 1).unwrap();
     let bytes = Stream::default()
         .finish(
             br#"{"width":400,"height":120,"nodes":[{},

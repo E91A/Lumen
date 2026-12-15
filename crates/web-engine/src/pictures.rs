@@ -202,21 +202,19 @@ impl Pictures {
             let natural = (bitmap.width, bitmap.height);
             self.retain(bitmap, natural, count)
         } else {
-            self.vector(&data)
+            self.vector(&data, count)
         }
     }
 
-    pub fn vector(&mut self, data: &[u8]) -> Option<u32> {
+    pub fn vector(&mut self, data: &[u8], count: usize) -> Option<u32> {
         if self.decoded.len() >= MAX_ENTRIES
             || data.len() > MAX_INPUT
             || self.used >= MAX_RASTER_BYTES
         {
             return None;
         }
-        let (width, height, mut pixels) = crate::vector::draw(
-            core::str::from_utf8(data).ok()?,
-            (MAX_RASTER_BYTES - self.used) / 4,
-        )?;
+        let (width, height, mut pixels) =
+            crate::vector::draw(core::str::from_utf8(data).ok()?, self.allowance(count) / 4)?;
         let (w, h) = (pixels.width() as usize, pixels.height() as usize);
 
         for p in pixels.data_mut().chunks_exact_mut(4) {
@@ -233,7 +231,16 @@ impl Pictures {
             channels: 4,
             samples: pixels.take(),
         };
-        self.retain(bitmap, (width, height), 1)
+        self.retain(bitmap, (width, height), count)
+    }
+
+    fn allowance(&self, count: usize) -> usize {
+        let share = if count <= 1 {
+            MAX_RASTER_BYTES
+        } else {
+            (MAX_RASTER_BYTES - 48 * 1024) / count.min(12)
+        };
+        share.min(MAX_RASTER_BYTES - self.used)
     }
 
     fn retain(
@@ -243,12 +250,7 @@ impl Pictures {
         count: usize,
     ) -> Option<u32> {
         let dimensions = (((width - 1) as u32) << 11) | (height - 1) as u32;
-        let share = if count <= 1 {
-            MAX_RASTER_BYTES
-        } else {
-            (MAX_RASTER_BYTES - 48 * 1024) / count.min(12)
-        };
-        let picture = bitmap.fit(share.min(MAX_RASTER_BYTES - self.used))?;
+        let picture = bitmap.fit(self.allowance(count))?;
         self.used += picture.rgba.len();
         self.decoded.push(picture);
         Some((self.decoded.len() as u32) << 22 | dimensions)
@@ -361,6 +363,22 @@ mod tests {
         }
         assert!(pictures.insert(PNG, 1).is_none());
         assert_eq!(pictures.used, 24 * MAX_ENTRIES);
+    }
+
+    #[test]
+    fn large_vectors_share_room_with_small_rasters() {
+        let mut images = Pictures::default();
+        let data =
+            br#"<svg width="640" height="360"><circle cx="90" cy="90" r="80" fill="blue"/></svg>"#;
+        for i in 1..=6 {
+            let code = images.vector(data, 6).unwrap();
+            assert_eq!(code, (i << 22) | (639 << 11) | 359);
+        }
+        assert!(images.used <= MAX_RASTER_BYTES - 48 * 1024);
+        for _ in 0..12 {
+            images.insert(PNG, 18).unwrap();
+        }
+        assert_eq!(images.decoded.len(), 18);
     }
 
     #[test]

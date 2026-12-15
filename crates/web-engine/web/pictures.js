@@ -2,9 +2,21 @@
     const pictureCache = new Map();
     const vectorSources = new WeakMap();
 
+    const smallVectors = new Map();
+
+    function imageCount() {
+        if (page.pictureCount) return page.pictureCount;
+        let count = 0;
+        walk(document, node => {
+            if (node.localName === 'img' || node.localName === 'svg') ++count;
+            if (count === 12) return false;
+        });
+        page.pictureCount = Math.max(count, page.scripts && !page.local ? 4 : 1);
+        return page.pictureCount;
+    }
+
     function decodeImage(encoded, vector = false) {
-        const count = vector ? 1 : document.querySelectorAll('img').length;
-        const value = port.image(encoded, vector, count);
+        const value = port.image(encoded, vector, imageCount());
         if (!value) return null;
         return { id: value >>> 22, width: 1 + ((value >>> 11) & 2047), height: 1 + (value & 2047) };
     }
@@ -29,11 +41,22 @@
         return value;
     }
 
+    function inlineVector(element, markup) {
+        if (!element.hasAttribute('color') && /currentColor/i.test(markup)) {
+            const color = (element._computed.ink & 0xffffff).toString(16).padStart(6, '0');
+            markup = markup.replace(/^<svg\b/i, '<svg color="#' + color + '"');
+        }
+        if (smallVectors.has(markup)) return smallVectors.get(markup);
+        const picture = decodeImage(markup, true);
+        if (markup.length <= 2048 && smallVectors.size < 32) smallVectors.set(markup, picture);
+        return picture;
+    }
+
     function updateVector(element) {
         if (page.noStyle) return;
         const previous = pictureNodes.get(element);
         if (vectorSources.has(element)) {
-            const picture = decodeImage(vectorSources.get(element), true);
+            const picture = inlineVector(element, vectorSources.get(element));
             vectorSources.delete(element);
             pictureNodes.set(element, { complete: true, picture });
             return;
@@ -41,7 +64,7 @@
         if (!page.scripts || !element.firstElementChild || element.ownerSVGElement) return;
         const markup = attempt(() => vectorMarkup(element));
         if (!markup || markup === previous?.markup) return;
-        const picture = decodeImage(markup, true);
+        const picture = inlineVector(element, markup);
         pictureNodes.set(element, { complete: true, picture, markup });
     }
 
