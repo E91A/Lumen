@@ -20,7 +20,7 @@ pub(super) struct Layer {
     corner: [i8; 2],
     radial: Option<Radial>,
     stops: Box<[(u32, Length)]>,
-    over: bool,
+    pub(super) index: u8,
 }
 
 struct Brush {
@@ -59,13 +59,7 @@ fn sampling(brushes: &[Brush], area: Bounds, radius: u8) -> [usize; 2] {
     [w.min(GRID), h.min(GRID)]
 }
 
-pub(super) fn paint(
-    layers: &[Layer],
-    front: bool,
-    area: Bounds,
-    radius: u8,
-    out: &mut Builder,
-) -> Option<()> {
+pub(super) fn paint(layers: &[Layer], area: Bounds, radius: u8, out: &mut Builder) -> Option<()> {
     if layers.is_empty() || area.w <= 0 || area.h <= 0 {
         return Some(());
     }
@@ -76,7 +70,7 @@ pub(super) fn paint(
     let w = area.w as f32;
     let h = area.h as f32;
     let mut brushes = Vec::new();
-    for layer in layers.iter().filter(|layer| layer.over == front) {
+    for layer in layers {
         if let Some(brush) = Brush::new(layer, w, h) {
             brushes.push(brush);
         } else {

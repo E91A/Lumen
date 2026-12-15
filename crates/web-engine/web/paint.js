@@ -340,7 +340,7 @@
             const index = enqueue(box);
             if (sources?.has(el)) sources.set(el, index);
             if (destination && el.contains(destination)) anchor = index;
-            if (box.backdrop && c.raw['text-indent'] && px(c.raw['text-indent'], c.font) <= -1000)
+            if (box.textures && c.raw['text-indent'] && px(c.raw['text-indent'], c.font) <= -1000)
                 return;
             if (graphic && box.picture) return;
             if (table) {

@@ -113,7 +113,8 @@ async function test(page) {
     const rows = frame.nodes.filter(n => n.runs?.length).map(n => [n.align,n.runs.map(r=>r.text).join(''),n.runs.map(r=>r.url||'')]);
     const anchored = frame.anchor == null ? null : frame.nodes[frame.anchor]?.runs?.map(r=>r.text).join('');
     const cells = frame.nodes.filter(n=>n.css?.row&&n.css.column).map(n=>[(n.runs||[]).map(r=>r.text).join('').trim(),n.css.row,n.css.column,n.css.padding,n.background]);
-    const masks=frame.nodes.filter(n=>n.texture?.mask).map(n=>[n.texture.mask,n.texture.fit,n.texture.repeat,n.background]);
+    const masks=frame.nodes.filter(n=>n.textures?.[0]?.mask).map(n=>[n.textures[0].mask,n.textures[0].fit,n.textures[0].repeat,n.background]);
+    const textures=frame.nodes.filter(n=>n.textures).map(n=>n.textures);
     const groups=frame.nodes.filter(n=>n.css?.display==='flex').map(n=>[n.css.direction,n.css.wrap,n.css.gap]);
     const decorated=frame.nodes.flatMap(n=>n.runs||[]).filter(s=>s.background||s.left||s.right).map(s=>[s.text,s.left,s.right,s.background,s.radius]);
     const tints=frame.nodes.filter(n=>n.picture).map(n=>n.tint??null);
@@ -121,7 +122,7 @@ async function test(page) {
     const gradients=frame.nodes.filter(n=>n.gradients).map(n=>n.gradients);
     const placements=frame.nodes.filter(n=>n.placement).map(n=>n.placement);
     const ranks=frame.nodes.filter(n=>n.stack!==undefined).map(n=>n.stack);
-    return {text, groups, rows, decorated, cells, masks, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, implicit, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    return {text, groups, rows, decorated, cells, masks, textures, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, implicit, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -1568,8 +1569,24 @@ document.querySelector('main').appendChild(icon);
         page = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]
         self.assertEqual(len(page["gradients"]), 1)
         self.assertEqual(
-            [(x["angle"], x["over"]) for x in page["gradients"][0]], [(90, True), (270, False)]
+            [(x["angle"], x["index"]) for x in page["gradients"][0]], [(90, 0), (270, 2)]
         )
+
+    def test_multiple_background_positions_share_the_same_resource(self):
+        html = """
+        <div style="background:url(marker.png) no-repeat 20% center,linear-gradient(red,blue),url(marker.png) no-repeat 80% center;background-size:48px 48px">Banner</div>"""
+        case = dict(mode="READ", mask=10, nonce="", html=html, binary="image/png", image=True)
+        page = evaluate([case])[0]
+        self.assertEqual(page["requests"], ["IMAGE https://example.org/marker.png"])
+        left, right = page["textures"][0]
+        self.assertEqual(
+            [left["index"], page["gradients"][0][0]["index"], right["index"]], [0, 1, 2]
+        )
+        self.assertEqual(left["image"], right["image"])
+        self.assertEqual(left["position"], ["20%", "50%"])
+        self.assertEqual(right["position"], ["80%", "50%"])
+        self.assertEqual(left["size"], [48, 48])
+        self.assertEqual(right["size"], [48, 48])
 
     def test_vector_paints_resolve_only_color_tokens(self):
         html = """

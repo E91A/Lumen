@@ -185,7 +185,7 @@
     }
 
     function imageFilter(style, box) {
-        if (!(box.picture || box.backdrop) || !style.raw.filter) return;
+        if (!(box.picture || box.textures) || !style.raw.filter) return;
         const match = /^invert\(\s*(?:(\d*\.?\d+)(%)?)?\s*\)$/i.exec(style.raw.filter.trim());
         if (!match) return;
         const amount = match[1] == null ? 1 : Number(match[1]) / (match[2] ? 100 : 1);

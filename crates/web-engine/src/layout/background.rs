@@ -1,10 +1,12 @@
-use super::{style::Length, Bounds, Builder, Pictures};
+use super::{gradient, style::Length, Bounds, Builder, Node, Pictures};
 use alloc::{string::String, vec::Vec};
 use serde::Deserialize;
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Texture {
+    image: u8,
+    index: u8,
     natural: [u16; 2],
     position: Vec<Length>,
     size: Vec<Length>,
@@ -28,6 +30,30 @@ fn first(offset: i32, step: i32, repeat: bool) -> i32 {
     } else {
         offset
     }
+}
+
+pub(super) fn paint(
+    node: &Node,
+    area: Bounds,
+    radius: u8,
+    images: &Pictures,
+    out: &mut Builder,
+) -> Option<()> {
+    if area.w <= 0 || area.h <= 0 {
+        return Some(());
+    }
+    if node.textures.len() > 3 || node.gradients.len() > 3 {
+        out.mark_partial();
+        return Some(());
+    }
+    let mut gradients = node.gradients.as_ref();
+    for texture in node.textures.iter().rev() {
+        let back = gradients.partition_point(|layer| layer.index < texture.index);
+        gradient::paint(&gradients[back..], area, radius, out)?;
+        texture.paint(area, images, node.invert, out)?;
+        gradients = &gradients[..back];
+    }
+    gradient::paint(gradients, area, radius, out)
 }
 
 impl Texture {
@@ -73,14 +99,7 @@ impl Texture {
         })
     }
 
-    pub fn paint(
-        &self,
-        index: u8,
-        area: Bounds,
-        images: &Pictures,
-        invert: u8,
-        out: &mut Builder,
-    ) -> Option<()> {
+    fn paint(&self, area: Bounds, images: &Pictures, invert: u8, out: &mut Builder) -> Option<()> {
         let Some(tile) = self.tile(area) else {
             return Some(());
         };
@@ -109,7 +128,7 @@ impl Texture {
                     y: area.y + y,
                     ..tile
                 };
-                if !images.crop(index, target, area, invert, self.mask, out)? {
+                if !images.crop(self.image, target, area, invert, self.mask, out)? {
                     return Some(());
                 }
                 if !repeat || !repeat_x {

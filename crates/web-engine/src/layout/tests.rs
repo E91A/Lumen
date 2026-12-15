@@ -179,8 +179,8 @@ fn css_sprite_crops_exactly_the_visible_source_pixels() {
     let bytes = Stream::default()
         .finish(
             br#"{"width":400,"height":120,"nodes":[{},
-        {"parent":0,"backdrop":1,"css":{"size":[8,4]},
-            "texture":{"natural":[8,6],"size":[16],"position":[-6,-4],"repeat":"no-repeat"}}]}"#,
+        {"parent":0,"css":{"size":[8,4]},
+            "textures":[{"image":1,"natural":[8,6],"size":[16],"position":[-6,-4],"repeat":"no-repeat"}]}]}"#,
             &images,
         )
         .unwrap();
@@ -573,8 +573,8 @@ fn alpha_masks_apply_color_on_the_output_only() {
     let data = br#"<svg viewBox="0 0 2 1"><rect width="1" height="1" fill="red"/></svg>"#;
     images.vector(data, 1).unwrap();
     let scene=br#"{"width":120,"height":120,"nodes":[{},
-        {"parent":0,"backdrop":1,"css":{"size":[2,1]},"texture":{"mask":2148676694,"natural":[2,1],"repeat":"no-repeat"}},
-        {"parent":0,"backdrop":1,"css":{"size":[2,1]}}]}"#;
+        {"parent":0,"css":{"size":[2,1]},"textures":[{"image":1,"mask":2148676694,"natural":[2,1],"repeat":"no-repeat"}]},
+        {"parent":0,"css":{"size":[2,1]},"textures":[{"image":1,"natural":[2,1]}]}]}"#;
     let bytes = Stream::default().finish(scene, &images).unwrap();
     let page = Frame::parse(&bytes).unwrap();
     let mut rasters = page.items().filter_map(|item| match item {
@@ -585,6 +585,31 @@ fn alpha_masks_apply_color_on_the_output_only() {
     assert_eq!(&painted[..4], &[0x12, 0x34, 0x56, 0x80]);
     assert_eq!(painted[7], 0);
     assert_eq!(&rasters.next().unwrap()[..4], &[255, 0, 0, 255]);
+}
+
+#[test]
+fn repeated_textures_straddle_a_gradient_in_css_paint_order() {
+    let mut images = crate::pictures::Pictures::default();
+    images
+        .vector(
+            br#"<svg width="2" height="2"><rect width="2" height="2" fill="blue"/></svg>"#,
+            1,
+        )
+        .unwrap();
+    let scene = br#"{"width":120,"height":120,"nodes":[{},{"parent":0,"css":{"size":[60,10]},
+    "textures":[{"index":0,"image":1,"natural":[2,2],"position":[0,0],"repeat":"no-repeat"},
+    {"index":2,"image":1,"natural":[2,2],"position":["100%",0],"repeat":"no-repeat"}],
+    "gradients":[{"index":1,"angle":90,"stops":[[4294901760,null],[4294901760,null]]}]}]}"#;
+    let bytes = Stream::default().finish(scene, &images).unwrap();
+    let page = Frame::parse(&bytes).unwrap();
+    let draws: Vec<_> = page
+        .items()
+        .filter_map(|item| match item {
+            Item::Raster { area, rgba, .. } => Some((area.x, area.w, rgba[0], rgba[2])),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(draws, [(58, 2, 0, 255), (0, 60, 255, 0), (0, 2, 0, 255)]);
 }
 
 #[test]

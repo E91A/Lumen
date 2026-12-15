@@ -400,10 +400,6 @@ impl Pictures {
         invert_pixels(pixels, invert);
         Some(true)
     }
-
-    pub fn paint(&self, index: u8, area: Bounds, invert: u8, out: &mut Builder) -> Option<bool> {
-        self.crop(index, area, area, invert, None, out)
-    }
 }
 
 #[cfg(test)]

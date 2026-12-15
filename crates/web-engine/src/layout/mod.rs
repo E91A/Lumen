@@ -71,8 +71,7 @@ struct Node {
     tint: Option<u32>,
     natural: u16,
     invert: u8,
-    backdrop: u8,
-    texture: Option<Box<background::Texture>>,
+    textures: Box<[background::Texture]>,
     gradients: Box<[gradient::Layer]>,
     placement: Option<Box<anchor::Placement>>,
     stack: Option<i32>,
@@ -160,15 +159,7 @@ impl Node {
             out.push(Item::Shield { area: r })?;
         }
         let fill = self.fill(out, r, radius)?;
-        gradient::paint(&self.gradients, false, fill, radius, out)?;
-        if self.backdrop != 0 && fill.w > 0 && fill.h > 0 {
-            if let Some(texture) = &self.texture {
-                texture.paint(self.backdrop, fill, images, self.invert, out)?;
-            } else {
-                images.paint(self.backdrop, fill, self.invert, out)?;
-            }
-        }
-        gradient::paint(&self.gradients, true, fill, radius, out)?;
+        background::paint(self, fill, radius, images, out)?;
         if self.ring {
             update::ring(out, r)?;
         }

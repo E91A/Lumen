@@ -88,15 +88,17 @@
 
     const backdrops = new WeakMap();
 
-    function backdrop(element, url) {
-        let item = backdrops.get(element);
+    function backdrop(element, url, index = 0) {
+        let slots = backdrops.get(element);
+        if (!slots) backdrops.set(element, (slots = []));
+        let item = slots[index];
         if (item?.url !== url) {
             const state = { url, picture: null };
-            backdrops.set(element, state);
+            slots[index] = state;
             const result = imageSource(url);
             if (result instanceof Promise)
                 result.then(p => {
-                    if (p && backdrops.get(element) === state) {
+                    if (p && slots[index] === state) {
                         state.picture = p;
                         imageChanged();
                     }
@@ -118,15 +120,19 @@
             backgroundGradients(style, box);
         if (!page.images || !/url\(/i.test(value)) return;
         const layers = splitOutside(value, /,/);
-        const index = layers.findIndex(v => /^url\(/i.test(v));
-        if (index < 0 || index >= 8) return;
-        const url = backgroundSource(layers[index], style.imageBase);
-        if (!url) return;
-        const p = backdrop(element, url);
-        if (!p) return;
-        box.backdrop = p.id;
-        box.texture = placementForBackground(style, index);
-        box.texture.natural = [p.width, p.height];
+        let count = 0;
+        for (let index = 0; index < Math.min(8, layers.length) && count < 3; index++) {
+            const url = backgroundSource(layers[index], style.imageBase);
+            if (!url) continue;
+            count++;
+            const picture = backdrop(element, url, index);
+            if (!picture) continue;
+            const texture = placementForBackground(style, index);
+            texture.index = index;
+            texture.image = picture.id;
+            texture.natural = [picture.width, picture.height];
+            (box.textures ??= []).push(texture);
+        }
     }
 
     function maskBackground(element, style, box) {
@@ -145,9 +151,10 @@
         if (!url) return false;
         const picture = backdrop(element, url);
         if (!picture) return true;
-        box.backdrop = picture.id;
-        box.texture = placementForBackground(style, 0, 'mask-');
-        box.texture.natural = [picture.width, picture.height];
-        box.texture.mask = style.background;
+        const texture = placementForBackground(style, 0, 'mask-');
+        texture.natural = [picture.width, picture.height];
+        texture.image = picture.id;
+        texture.mask = style.background;
+        box.textures = [texture];
         return true;
     }

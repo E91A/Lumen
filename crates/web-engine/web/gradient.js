@@ -94,12 +94,10 @@
         if (style.gradients === undefined) {
             const layers = splitOutside(style.raw['background-image'], /,/).slice(0, 8);
             const result = [];
-            let over = true;
-            for (const layer of layers) {
-                if (/^url\(/i.test(layer)) over = false;
+            for (const [index, layer] of layers.entries()) {
                 const item = gradientLayer(layer, style);
                 if (!item || item.stops.every(([ink]) => ink >>> 24 === 0)) continue;
-                item.over = over;
+                item.index = index;
                 result.push(item);
                 if (result.length >= 3) break;
             }

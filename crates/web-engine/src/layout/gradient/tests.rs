@@ -68,7 +68,7 @@ fn radial_layers_use_their_own_center_and_composite_in_source_order() {
 
 #[test]
 fn encoded_gradient_inherits_clipping_and_never_uses_a_full_page_texture() {
-    let source=br#"{"width":720,"height":480,"nodes":[{},{"radius":24,"css":{"size":[512,320]},"gradients":[{"over":true,"angle":90,"stops":[[4294901760,null],[4278190335,null]]}]}]}"#;
+    let source=br#"{"width":720,"height":480,"nodes":[{},{"radius":24,"css":{"size":[512,320]},"gradients":[{"index":0,"angle":90,"stops":[[4294901760,null],[4278190335,null]]}]}]}"#;
     let data = Stream::default()
         .finish(source, &Pictures::default())
         .unwrap();
