@@ -14,7 +14,12 @@
     }
 
     function postponeMedia(text, queries, depth, base) {
-        if (page.scripts || !queries.length) return false;
+        if (!queries.length) return false;
+        if (page.scripts) {
+            if (!page.reduceStyles || queries.every(activeMedia)) return false;
+            page.filteredMedia = true;
+            return true;
+        }
         if (queries.some(offscreenMedia)) return true;
         if (queries.every(activeMedia)) return false;
         if (dormantMedia.length >= 512 || deferredUnits + text.length > 256 * 1024) return false;
@@ -25,6 +30,7 @@
     }
 
     function updateMedia() {
+        if (page.filteredMedia) invalidateSheets();
         for (let i = 0; i < dormantMedia.length; ) {
             const entry = dormantMedia[i];
             if (!entry.queries.every(activeMedia)) {

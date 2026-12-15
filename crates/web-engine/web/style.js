@@ -243,6 +243,12 @@
     let candidates;
 
     function indexCandidate(el, key) {
+        if (page.reduceStyles) {
+            if (key[0] === '[') return;
+            if (candidates.map.size < 4096) candidates.map.set(key, null);
+            else candidates.capped = true;
+            return;
+        }
         const found = candidates.map.get(key);
         if (found === null) return;
         if (found) {
@@ -253,7 +259,13 @@
     }
 
     function canMatch(rule) {
-        if (!candidates || rule.dynamic || rule.index === '*') return true;
+        if (
+            !candidates ||
+            rule.dynamic ||
+            rule.index === '*' ||
+            (page.reduceStyles && rule.index[0] === '[')
+        )
+            return true;
         const list = candidates.map.get(rule.index);
         if (list === undefined) return candidates.capped;
         if (!list || !rule.parts) return true;
@@ -296,9 +308,10 @@
     function pageKeys() {
         if (staticNames !== undefined) return staticNames;
         const names = new Set();
-        const attributes = page.scripts
-            ? null
-            : new Set(['@', '@open', '@checked', '@value', '@disabled', '@selected', '@style']);
+        const attributes =
+            page.scripts && !page.reduceStyles
+                ? null
+                : new Set(['@', '@open', '@checked', '@value', '@disabled', '@selected', '@style']);
         if (attributes) candidates = { map: new Map(), capped: false };
         walk(document, el => {
             if (el.nodeType !== 1) return;
@@ -336,7 +349,7 @@
             .replace(/\/\*[\s\S]*?\*\//g, '')
             .replace(/@(charset|import|namespace)\b[^;]*;/gi, '');
         page.stylesDirty = true;
-        if (depth === 0 && !page.scripts && s.length > 4096) {
+        if (depth === 0 && (!page.scripts || page.reduceStyles) && s.length > 4096) {
             const keys = pageKeys();
             if (keys) s = port.filterStyles(s, keys) ?? s;
         }

@@ -2195,6 +2195,51 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(resized["frames"], [1, 2, 2, 2, 3])
         self.assertEqual(broken["draws"], 1)
 
+    def test_large_active_sheets_keep_dynamic_rules_and_follow_viewport_changes(self):
+        bulk = "<section hidden>" + "<div>node</div>" * 275 + "</section>"
+        noise = "".join(f".unused{i}{{color:red}}" for i in range(2200))
+        hidden = "@media(max-width:730px){" + ".title{color:purple}" * 2100 + "}"
+        head = (
+            "<style>"
+            + noise
+            + hidden
+            + """
+        .title{color:blue}
+        .live{color:green}
+        [data-notice]{color:purple}
+        @media(max-width:730px){[data-notice]{color:orange}}
+        </style>"""
+        )
+        body = (
+            bulk
+            + """<p class=title>Visible</p>
+        <script>
+        const line=document.querySelector('p');
+        setTimeout(()=>{line.className='live'},5);
+        setTimeout(()=>{line.setAttribute('data-notice','yes')},15);
+        </script>"""
+        )
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=head + body)
+        steps = [dict(advance=8), dict(advance=12), dict(event="RESIZE\t720\t405\t0")]
+        first, live, attribute = evaluate([dict(case, steps=steps[:i]) for i in range(3)])
+        self.assertIn(0xFF0000FF, first["paints"][0])
+        self.assertIn(0xFF008000, live["paints"][0])
+        self.assertIn(0xFF800080, attribute["paints"][0])
+        resized = evaluate([dict(case, html=head.replace(hidden, "") + body, steps=steps)])[0]
+        self.assertIn(0xFFFFA500, resized["paints"][0])
+
+    def test_large_active_sheets_keep_absent_state_attributes(self):
+        bulk = "<section hidden>" + "<div>node</div>" * 275 + "</section>"
+        html = (
+            bulk
+            + """<style>p{color:blue}[open]{color:red}</style>
+        <p>Visible</p><script>setTimeout(()=>document.querySelector("p").setAttribute("open",""), 5)</script>"""
+        )
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+        before, after = evaluate([case, dict(case, steps=[dict(advance=8)])])
+        self.assertIn(0xFF0000FF, before["paints"][0])
+        self.assertIn(0xFFFF0000, after["paints"][0])
+
     def test_large_pages_wait_briefly_for_linked_css(self):
         html = "<link rel=stylesheet href=/main.css><p>Visible</p>" + "<i hidden></i>" * 520
         page = dict(mode="READ", mask=3, nonce="", html=html, stub="p{width:128px}")

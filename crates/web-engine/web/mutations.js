@@ -122,7 +122,10 @@
         }
         if (!page.scripts) return;
         if (
-            (type === 'attributes' && (name === 'id' || name === 'class')) ||
+            (type === 'attributes' &&
+                (name === 'id' ||
+                    name === 'class' ||
+                    (page.reduceStyles && (previous === null || !target.hasAttribute(name))))) ||
             (type === 'childList' &&
                 (added.some(n => n.nodeType === 1) || removed.some(n => n.nodeType === 1)))
         )

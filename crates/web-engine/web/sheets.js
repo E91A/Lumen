@@ -17,7 +17,7 @@
     }
 
     function unpackStyles(source, keys) {
-        const value = port.unpackStyles(source, keys, !page.scripts);
+        const value = port.unpackStyles(source, keys, !page.scripts || !!page.reduceStyles);
         if (typeof value === 'object' && value !== null) {
             page.incomplete = true;
             return value.text;
@@ -33,7 +33,7 @@
         if (text === undefined) return null;
         if (page.scripts && retainedCSS + source.byteLength <= 384 * 1024 + 64) {
             retainedCSS += source.byteLength;
-            selectedNames = keys;
+            if (!page.reduceStyles) selectedNames = keys;
             packedSheets.set(el, source);
         }
         return text;
@@ -41,7 +41,7 @@
 
     function styleKeysChanged() {
         staticNames = undefined;
-        if (retainedCSS) page.checkKeys = true;
+        if (retainedCSS || page.reduceStyles) page.checkKeys = true;
     }
 
     function rulesOf(text) {
@@ -230,6 +230,7 @@
         }
         if (!page.sheetsChanged && !update) return;
         page.sheetsChanged = false;
+        page.filteredMedia = false;
         styleReads = null;
         page.stylesDirty = true;
         styleIndex.clear();

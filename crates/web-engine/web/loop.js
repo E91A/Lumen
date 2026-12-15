@@ -188,6 +188,8 @@
             page.external = false;
             page.images = false;
         }
+        page.reduceStyles = page.scripts && !page.local && lastId > 512;
+        if (page.reduceStyles) selectedNames = pageKeys();
         for (const e of elements) {
             if (page.noStyle) continue;
             if (!page.scripts && e.localName !== 'style' && e.localName !== 'link') continue;
@@ -245,7 +247,7 @@
             dirty();
             if (batchStyles) deferPaint(300);
         }
-        candidates = undefined;
+        if (!page.reduceStyles) candidates = undefined;
         paintDeadline = 0;
         page.parsed = true;
         port.stage(13);
