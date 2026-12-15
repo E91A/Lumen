@@ -108,13 +108,18 @@ def prepare(path: Path, *, gui=False, exfat=False, files=None):
         struct.pack_into("<IIII", table, 0, 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF, 0x0FFFFFFF)
         sector(START, directory(b"TOOLS      ", 3))
         entries = directory(b".          ", 3) + directory(b"..         ", 0)
-        for number, (name, label, data) in enumerate(files):
-            clusters = list(
-                range(4 + number, 4 + number + len(files) * ((len(data) + 511) // 512), len(files))
-            )
-            if label:
-                entries.extend(long_name(label, name))
-            entries.extend(directory(name, clusters[0], len(data)))
+        labels = [long_name(label, name) if label else b"" for name, label, _ in files]
+        length = len(entries) + 32 * len(files) + sum(map(len, labels))
+        first = 3 + (length + BLOCK - 1) // BLOCK
+        for index in range(3, first):
+            following = index + 1 if index + 1 < first else 0x0FFFFFFF
+            struct.pack_into("<I", table, index * 4, following)
+        for number, (name, _, data) in enumerate(files):
+            start = first + number
+            count = (len(data) + BLOCK - 1) // BLOCK
+            clusters = range(start, start + len(files) * count, len(files))
+            entries.extend(labels[number])
+            entries.extend(directory(name, start if count else 0, len(data)))
             for n, current in enumerate(clusters):
                 following = clusters[n + 1] if n + 1 < len(clusters) else 0x0FFFFFFF
                 struct.pack_into("<I", table, current * 4, following)
