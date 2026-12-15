@@ -506,9 +506,10 @@
             const href = this.getAttribute('href');
             if (href === null) return '';
             const known = resolvedLinks.get(this);
-            if (known?.href === href) return known.value;
+            const base = page.location.href;
+            if (known?.href === href && known.base === base) return known.value;
             const value = resolve(href, this.localName === 'link' ? LIMIT.sheetURL : 480) || '';
-            resolvedLinks.set(this, { href, value });
+            resolvedLinks.set(this, { href, value, base });
             return value;
         }
 

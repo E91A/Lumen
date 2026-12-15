@@ -141,6 +141,53 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
         self.assertEqual(result["title"], "Passed", result)
 
+    def test_history_state_and_origin(self):
+        self.check_script("""
+        <title>Waiting</title><p>History</p><script>
+        const link=document.createElement('a');
+        link.href='next';
+        const first=link.href;
+        const state={a:[{name:'a'}],date:new Date(82),raw:new Uint8Array([5,4])};
+        state.copy=state;
+        const failed=[];
+        for (const [value,url] of [[0,'//other.org/x'],[0,'data:text/plain,x'],[document,'/b'],['X'.repeat(20000),'/b']]){
+            try{history.pushState(value,'',url);}catch(error){failed.push(error.name);}
+        }
+        history.scrollRestoration='manual';
+        history.replaceState({idx:0},'', '/new/one');
+        history.pushState(state,'','?two=2#tags');
+        state.raw[0]=6;
+        state.a[0].name='b';
+        const s=history.state;
+        if(history instanceof History&&history.length===2&&history.scrollRestoration==='manual'&&
+           s.copy===s&&s.date.getTime()===82&&s.raw[0]===5&&s.a[0].name==='a'&&
+           failed.join(' ')==='SecurityError SecurityError DataCloneError QuotaExceededError'&&
+           first==='https://example.org/next'&&link.href==='https://example.org/new/next'&&
+           document.URL==='https://example.org/new/one?two=2#tags'&&location.href===document.URL)
+           document.title='Passed';
+        </script>
+        """)
+
+    def test_history_traversal_is_local(self):
+        html = """
+        <title>Waiting</title><p>History</p><script>
+        history.replaceState({x:1},'','/initial');
+        history.state.x=6;
+        history.pushState({x:3},'','#next');
+        let previous=0;
+        window.addEventListener('popstate',e=>{previous=e.state.x});
+        window.addEventListener('hashchange',e=>{
+            if(previous===1&&history.state.x===1&&e.oldURL.endsWith('#next')&&
+               e.newURL===document.URL&&location.pathname==='/initial'&&location.hash==='')
+               document.title='Passed';
+        });
+        history.back();
+        </script>
+        """
+        result = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=html, timeout=10)])[0]
+        self.assertEqual(result["requests"], [])
+        self.assertEqual(result["title"], "Passed", result)
+
     def test_dom_classes_and_legacy_events(self):
         self.check_script("""
         <title>Waiting</title><div><label for=q>Keyword</label><input id=q></div>
