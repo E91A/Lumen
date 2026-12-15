@@ -16,7 +16,7 @@ use smoltcp::socket::tcp;
 
 const TLS: &str = "TLS could not establish a secure connection.";
 const BUFFER: &str = "TLS record exceeds the reader limit.";
-const CLOSED: &str = "Connection closed before the page was complete.";
+pub(super) const CLOSED: &str = "Connection closed before the page was complete.";
 
 #[derive(Debug)]
 struct Clock(u64);
@@ -24,6 +24,29 @@ struct Clock(u64);
 impl TimeProvider for Clock {
     fn current_time(&self) -> Option<UnixTime> {
         Some(UnixTime::since_unix_epoch(Duration::from_secs(self.0)))
+    }
+}
+
+pub(super) enum Progress {
+    Pending,
+    Received(Response),
+    NoReply,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Awaiting {
+    FirstHandshakeByte,
+    ReusedResponse,
+    None,
+}
+
+impl Awaiting {
+    fn disconnected(self, buffered: usize) -> Result<Progress> {
+        if self != Self::None && buffered == 0 {
+            Ok(Progress::NoReply)
+        } else {
+            Err(CLOSED)
+        }
     }
 }
 
@@ -37,6 +60,7 @@ pub(super) struct Exchange {
     transmitting: bool,
     requested: bool,
     reader: Reader,
+    awaiting: Awaiting,
 }
 
 fn handshake_error(error: rustls::Error) -> &'static str {
@@ -119,6 +143,7 @@ impl Exchange {
             transmitting: false,
             requested: false,
             reader: Reader::default(),
+            awaiting: Awaiting::FirstHandshakeByte,
         })
     }
 
@@ -134,6 +159,7 @@ impl Exchange {
         }
         self.reader = Reader::default();
         self.requested = false;
+        self.awaiting = Awaiting::ReusedResponse;
         true
     }
 
@@ -151,26 +177,29 @@ impl Exchange {
         socket: &mut tcp::Socket<'_>,
         origin: Option<&str>,
         requested: crate::resource::Kind,
-    ) -> Result<Option<Response>> {
+    ) -> Result<Progress> {
         if self.filled < self.incoming.len() && socket.can_recv() {
             self.filled += socket
                 .recv_slice(&mut self.incoming[self.filled..])
                 .map_err(|_| CLOSED)?;
+            if self.filled != 0 && self.awaiting == Awaiting::FirstHandshakeByte {
+                self.awaiting = Awaiting::None;
+            }
         }
 
         for _ in 0..24 {
             if self.transmitting {
                 if !socket.may_send() {
-                    return Err(CLOSED);
+                    return self.awaiting.disconnected(self.filled);
                 }
                 if !socket.can_send() {
-                    return Ok(None);
+                    return Ok(Progress::Pending);
                 }
                 self.written += socket
                     .send_slice(&self.outgoing[self.written..self.encoded])
                     .map_err(|_| CLOSED)?;
                 if self.written < self.encoded {
-                    return Ok(None);
+                    return Ok(Progress::Pending);
                 }
                 self.encoded = 0;
                 self.written = 0;
@@ -211,11 +240,19 @@ impl Exchange {
                         if response.is_some() {
                             return Err(TLS);
                         }
+                        if !record.payload.is_empty() {
+                            self.awaiting = Awaiting::None;
+                        }
                         response = self.reader.feed(url, record.payload, false)?;
                     }
                 }
+                ConnectionState::PeerClosed | ConnectionState::Closed
+                    if self.awaiting == Awaiting::ReusedResponse && discard == self.filled =>
+                {
+                    return Ok(Progress::NoReply);
+                }
                 ConnectionState::PeerClosed | ConnectionState::Closed if self.requested => {
-                    return self.reader.feed(url, &[], true);
+                    response = self.reader.feed(url, &[], true)?;
                 }
                 _ => return Err(TLS),
             }
@@ -226,12 +263,12 @@ impl Exchange {
                 self.incoming.copy_within(discard..self.filled, 0);
                 self.filled -= discard;
             }
-            if response.is_some() {
-                return Ok(response);
+            if let Some(reply) = response {
+                return Ok(Progress::Received(reply));
             }
             if needs_input {
                 if !socket.may_recv() {
-                    return Err(CLOSED);
+                    return self.awaiting.disconnected(self.filled);
                 }
                 if self.filled == self.incoming.len() {
                     return Err(BUFFER);
@@ -239,7 +276,7 @@ impl Exchange {
                 break;
             }
         }
-        Ok(None)
+        Ok(Progress::Pending)
     }
 }
 
@@ -247,6 +284,38 @@ impl Exchange {
 mod tests {
     use super::*;
     use rustls::{CipherSuite, ProtocolVersion};
+
+    #[test]
+    fn disconnects_are_terminal_after_data_or_with_a_partial_record() {
+        for awaiting in [Awaiting::FirstHandshakeByte, Awaiting::ReusedResponse] {
+            assert!(matches!(awaiting.disconnected(0), Ok(Progress::NoReply)));
+            assert!(matches!(awaiting.disconnected(1), Err(CLOSED)));
+        }
+        assert!(matches!(Awaiting::None.disconnected(0), Err(CLOSED)));
+    }
+
+    #[test]
+    fn reuse_opens_a_new_window_only_for_a_complete_persistent_response() {
+        let url = Url::parse("https://example.org/").unwrap();
+        let mut exchange = Exchange::new(&url, 1_800_000_000).unwrap();
+        exchange.awaiting = Awaiting::None;
+        exchange.requested = true;
+        let headers = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 3\r\n\r\nab";
+        assert!(exchange
+            .reader
+            .feed(&url, headers, false)
+            .unwrap()
+            .is_none());
+        assert!(!exchange.prepare_next());
+        assert!(exchange.awaiting == Awaiting::None);
+        assert!(exchange.reader.feed(&url, b"c", false).unwrap().is_some());
+        exchange.filled = 1;
+        assert!(!exchange.prepare_next());
+        exchange.filled = 0;
+        assert!(exchange.prepare_next());
+        assert!(exchange.awaiting == Awaiting::ReusedResponse);
+        assert!(!exchange.requested);
+    }
 
     #[test]
     fn handshake_messages_are_specific_and_do_not_echo_peer_data() {

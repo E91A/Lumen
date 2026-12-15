@@ -26,7 +26,7 @@ use http::Response;
 use resource::Kind;
 use smoltcp::{socket::tcp, time::Instant};
 use stack::Stack;
-use tls::Exchange;
+use tls::{Exchange, Progress};
 
 pub fn reader_copy(address: &str, html: &str) -> Option<String> {
     if html.len() > http::DOCUMENT_LIMIT || html.is_empty() {
@@ -57,11 +57,36 @@ struct Visit {
     port_bits: u64,
     redirects: u8,
     after_refresh: bool,
+    retried: bool,
     phase: Phase,
     origin: Option<String>,
 }
 
 impl Visit {
+    fn source_port(&self) -> u16 {
+        49152 + ((self.port_bits >> (u32::from(self.redirects) * 16)) as u16 & 0x3fff)
+    }
+
+    fn reconnect(&mut self, stack: &mut Stack) -> Result<()> {
+        if self.retried {
+            return Err(tls::CLOSED);
+        }
+        let previous = stack
+            .socket()
+            .local_endpoint()
+            .map_or_else(|| self.source_port(), |ep| ep.port);
+        let mut random = [0; 8];
+        getrandom::fill(&mut random).map_err(|_| "Hardware randomness is unavailable.")?;
+        self.port_bits = u64::from_le_bytes(random);
+        if self.source_port() == previous {
+            self.port_bits ^= 1 << (u32::from(self.redirects) * 16);
+        }
+        self.retried = true;
+        self.phase = Phase::Resolving;
+        stack.cancel();
+        Ok(())
+    }
+
     fn redirect(&mut self, mut url: Url) -> Result<()> {
         if self.origin.is_some() {
             return Err("External asset redirects are disabled.");
@@ -106,9 +131,7 @@ impl Visit {
         }
         match &mut self.phase {
             Phase::Resolving => {
-                let port =
-                    49152 + ((self.port_bits >> (u32::from(self.redirects) * 16)) as u16 & 0x3fff);
-                if stack.connect(&self.url.host, port, ms)? {
+                if stack.connect(&self.url.host, self.source_port(), ms)? {
                     self.phase = Phase::Connecting;
                 }
             }
@@ -118,11 +141,13 @@ impl Visit {
             },
             Phase::Reading(exchange) => {
                 match exchange.poll(&self.url, stack.socket(), self.origin.as_deref(), self.kind)? {
-                    Some(Response::Next(url)) => {
+                    Progress::Pending => (),
+                    Progress::NoReply => self.reconnect(stack)?,
+                    Progress::Received(Response::Next(url)) => {
                         self.redirect(url)?;
                         stack.cancel();
                     }
-                    Some(Response::Packed(data, mime)) => {
+                    Progress::Received(Response::Packed(data, mime)) => {
                         let header = match (self.kind, mime) {
                             (Kind::Style, http::Media::Css) => "SHEET\t1",
                             (Kind::Script, http::Media::Script) => "SCRIPT\t1",
@@ -131,7 +156,7 @@ impl Visit {
                         *payload = data;
                         return Ok(Some(header.into()));
                     }
-                    Some(Response::Text(data, mime)) => {
+                    Progress::Received(Response::Text(data, mime)) => {
                         if self.kind == Kind::Document
                             && matches!(mime, http::Media::Html | http::Media::Protected(_))
                         {
@@ -157,7 +182,6 @@ impl Visit {
                             Err(reason) => Err(reason),
                         };
                     }
-                    None => (),
                 }
             }
         }
@@ -341,6 +365,7 @@ impl Client {
             port_bits,
             redirects: 0,
             after_refresh: false,
+            retried: false,
             origin,
             phase,
         });
@@ -516,6 +541,78 @@ mod tests {
             &"A".repeat(http::DOCUMENT_LIMIT + 1)
         )
         .is_none());
+    }
+
+    #[test]
+    fn an_empty_connection_can_reopen_only_once_for_the_whole_visit() {
+        let mut c = Client::new([2, 0, 1, 2, 3, 4]).unwrap();
+        let mut nic = Nic::default();
+        c.request("ON", 0, None, Some(123), &mut nic);
+        assert_eq!(c.poll(0, &mut nic), Some(ON));
+        assert!(c.poll(1, &mut nic).is_none());
+        assert!(nic.0 > 0);
+        let time = 1_800_000_000;
+        c.request(
+            "GET https://example.org/",
+            10,
+            Some(time),
+            Some(9),
+            &mut nic,
+        );
+        let sent = nic.0;
+        let v = c.visit.as_mut().unwrap();
+        v.redirect(Url::parse("https://example.org/news").unwrap())
+            .unwrap();
+        let previous = v.source_port();
+        v.phase = Phase::Reading(Box::new(Exchange::new(&v.url, time).unwrap()));
+        assert!(c.poll(11, &mut nic).is_none());
+        let v = c.visit.as_mut().unwrap();
+        assert!(v.retried && matches!(v.phase, Phase::Resolving));
+        assert_eq!(v.started, 10);
+        assert_eq!(v.time, time);
+        assert_eq!(v.url.full(), "https://example.org/news");
+        assert_eq!(v.redirects, 1);
+        assert_ne!(v.source_port(), previous);
+        assert_eq!(nic.0, sent);
+        v.redirect(Url::parse("https://example.org/more").unwrap())
+            .unwrap();
+        v.phase = Phase::Reading(Box::new(Exchange::new(&v.url, time).unwrap()));
+        assert_eq!(
+            c.poll(12, &mut nic).unwrap(),
+            format!("ERROR\t{}", tls::CLOSED)
+        );
+        assert!(c.visit.is_none());
+        assert_eq!(nic.0, sent);
+    }
+
+    #[test]
+    fn reconnect_preserves_origin_policy_and_deadline() {
+        let mut c = Client::new([2, 0, 1, 2, 3, 4]).unwrap();
+        let mut nic = Nic::default();
+        c.request("ON", 0, None, Some(123), &mut nic);
+        assert_eq!(c.poll(0, &mut nic), Some(ON));
+        c.begin(
+            Kind::Style,
+            Url::parse("https://static.example.org/main.css").unwrap(),
+            5,
+            Some(1_800_000_000),
+            Some(78),
+            Some("https://example.org".into()),
+        )
+        .unwrap();
+        let v = c.visit.as_mut().unwrap();
+        v.reconnect(c.stack.as_mut().unwrap()).unwrap();
+        assert_eq!(v.origin.as_deref(), Some("https://example.org"));
+        assert_eq!(v.kind, Kind::Style);
+        assert_eq!(v.url.full(), "https://static.example.org/main.css");
+        assert!(v
+            .redirect(Url::parse("https://static.example.org/other.css").unwrap())
+            .is_err());
+        assert_eq!(
+            c.poll(MAX_TIME + 5, &mut nic),
+            Some("ERROR\tThe connection timed out.")
+        );
+        assert!(c.visit.is_none());
     }
 
     #[test]
