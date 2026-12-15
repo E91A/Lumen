@@ -357,12 +357,12 @@ impl Client {
             }
             "ON" => (),
             _ => {
+                self.cancel();
                 self.blocked = 0;
                 let url = message
                     .strip_prefix("GET ")
                     .and_then(Url::parse)
                     .ok_or("Use a public HTTPS address.")?;
-                self.assets = AssetPolicy::default();
                 return self.begin(Kind::Document, url, ms, utc, random, None);
             }
         }
@@ -486,6 +486,28 @@ mod tests {
             &"A".repeat(http::DOCUMENT_LIMIT + 1)
         )
         .is_none());
+    }
+
+    #[test]
+    fn denied_navigation_cancels_the_previous_request() {
+        let mut c = Client::new([2, 0, 1, 2, 3, 4]).unwrap();
+        let mut nic = Nic::default();
+        c.request("ON", 0, None, Some(123), &mut nic);
+        assert_eq!(c.poll(0, &mut nic), Some(ON));
+        for next in ["GET https://ads.doubleclick.net/", "GET http://example.org"] {
+            c.request(
+                "GET https://example.org/",
+                1,
+                Some(1_800_000_000),
+                Some(9),
+                &mut nic,
+            );
+            assert!(c.visit.is_some());
+            c.request(next, 3, Some(1_800_000_000), Some(9), &mut nic);
+            assert!(c.poll(3, &mut nic).unwrap().starts_with("ERROR\t"));
+            assert!(c.visit.is_none());
+            assert!(c.poll(26_000, &mut nic).is_none());
+        }
     }
 
     #[test]
