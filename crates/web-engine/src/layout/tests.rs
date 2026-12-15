@@ -810,3 +810,31 @@ fn stacking_changes_hit_order_without_changing_parent_clips() {
     assert_eq!(page.target(149, 69), Some((4, "")));
     assert_eq!(page.target(151, 71), Some((7, "")));
 }
+
+#[test]
+fn column_flow_sizes_implicit_tracks_before_measuring_the_fixed_bar() {
+    let source=br#"{"width":600,"height":420,"nodes":[
+        {},
+        {"parent":0,"css":{"position":"fixed","inset":[null,0,20,0],"display":"grid","implicit":{"column":true,"columns":[{"min":0,"fr":1}],"rows":[{"min":44,"max":44}]}}},
+        {"parent":1,"node":1,"runs":[{"text":"Home"}]},
+        {"parent":1,"node":2,"runs":[{"text":"News"}]},
+        {"parent":1,"node":3,"runs":[{"text":"Live"}]}
+    ]}"#;
+    let data = render(source).unwrap();
+    let page = Frame::parse(&data).unwrap();
+    assert_eq!(page.target(199, 356), Some((1, "")));
+    assert_eq!(page.target(200, 356), Some((2, "")));
+    assert_eq!(page.target(401, 356), Some((3, "")));
+    assert_eq!(page.target(200, 355), None);
+    assert_eq!(page.target(200, 400), None);
+}
+
+#[test]
+fn excessive_implicit_column_spans_fall_back_to_row_flow() {
+    let list: Vec<Box<Node>> =
+        serde_json::from_slice(br#"[{"css":{"implicit":{"column":true,"dense":true}}}]"#).unwrap();
+    let settings = list[0].css.implicit.as_ref().unwrap();
+    assert_eq!(settings.flow(32), (GridAutoFlow::ColumnDense, false));
+    assert_eq!(settings.flow(33), (GridAutoFlow::Row, true));
+    assert_eq!(settings.flow(255), (GridAutoFlow::Row, true));
+}

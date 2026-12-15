@@ -27,6 +27,11 @@
                 return /^\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?$/.test(v);
             case 'grid-template-areas':
                 return v === 'none' || !!areaTemplate(v);
+            case 'grid-auto-flow':
+                return gridFlow.test(v);
+            case 'grid-auto-columns':
+            case 'grid-auto-rows':
+                return v === 'auto' || /^minmax\(.+\)$|^\d+(?:\.\d+)?(?:px|fr|%)$/.test(v);
             case 'grid-template-columns':
             case 'grid-template-rows':
                 return /(?:minmax|repeat)\(|^\d+(?:\.\d+)?(?:px|fr|%)/.test(v);

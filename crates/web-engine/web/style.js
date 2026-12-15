@@ -592,6 +592,8 @@
         if (r['flex-basis']) result.basis = convert('flex-basis');
         if (r['grid-template-columns']) result.columns = tracks(r['grid-template-columns'], font);
         if (r['grid-template-rows']) result.rows = tracks(r['grid-template-rows'], font);
+        if (r['grid-auto-flow'] || r['grid-auto-columns'] || r['grid-auto-rows'])
+            result.implicit = implicitTracks(r, font);
 
         if (r['aspect-ratio']) {
             const [a, b = 1] = r['aspect-ratio'].split('/').map(Number);

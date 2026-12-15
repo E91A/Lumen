@@ -136,6 +136,7 @@ pub(super) struct Css {
     align_content: String,
     justify: String,
     justify_items: String,
+    pub implicit: Option<Box<grid::Implicit>>,
     columns: Vec<Track>,
     rows: Vec<Track>,
     column: Vec<i16>,
@@ -167,6 +168,14 @@ fn overflow(mode: u8) -> Overflow {
 }
 
 impl Css {
+    pub fn column_span(&self) -> u8 {
+        self.column
+            .get(1)
+            .copied()
+            .unwrap_or(1)
+            .clamp(1, grid::LIMIT as i16) as u8
+    }
+
     pub fn translate(&self, axis: usize, base: i32) -> i32 {
         match self.translate.get(axis).and_then(Length::number) {
             Some((v, pct)) => {

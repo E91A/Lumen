@@ -106,6 +106,7 @@ async function test(page) {
     }
     const text = frame.nodes.flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
     const boxes = frame.nodes.filter(n=> n.css?.size).map(n=>n.css.size);
+    const implicit = frame.nodes.filter(n=>n.css?.implicit).map(n=>n.css.implicit);
     const grids = frame.nodes.filter(n => n.css?.columns).map(n => n.css.columns);
     const rows = frame.nodes.filter(n => n.runs?.length).map(n => [n.align,n.runs.map(r=>r.text).join(''),n.runs.map(r=>r.url||'')]);
     const anchored = frame.anchor == null ? null : frame.nodes[frame.anchor]?.runs?.map(r=>r.text).join('');
@@ -118,7 +119,7 @@ async function test(page) {
     const gradients=frame.nodes.filter(n=>n.gradients).map(n=>n.gradients);
     const placements=frame.nodes.filter(n=>n.placement).map(n=>n.placement);
     const ranks=frame.nodes.filter(n=>n.stack!==undefined).map(n=>n.stack);
-    return {text, groups, rows, decorated, cells, masks, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    return {text, groups, rows, decorated, cells, masks, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, implicit, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -1620,6 +1621,22 @@ document.querySelector('main').appendChild(icon);
         result = evaluate([dict(mode="REMOTE", mask=0, nonce="", html=html)])[0]
         self.assertEqual(len(result["grids"][0]), 32)
         self.assertTrue(result["partial"])
+
+    def test_css_implicit_grid_tracks_and_dense_placement(self):
+        html = """
+        <style>
+        nav{display:grid;grid-auto-flow:dense column;grid-auto-columns:minmax(0,1fr);grid-auto-rows:44px 68px}
+        article{display:grid;grid-auto-flow:column row;grid-auto-columns:repeat(50,1fr)}
+        </style>
+        <nav><div>Home</div><div>News</div></nav>
+        <article>Invalid</article>
+        """
+        page = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]
+        (settings,) = page["implicit"]
+        self.assertTrue(settings["column"])
+        self.assertTrue(settings["dense"])
+        self.assertEqual(settings["columns"], [{"min": 0, "fr": 1}])
+        self.assertEqual(settings["rows"], [{"min": 44, "max": 44}, {"min": 68, "max": 68}])
 
     def test_grid_repeat_retains_automatic_groups(self):
         html = """

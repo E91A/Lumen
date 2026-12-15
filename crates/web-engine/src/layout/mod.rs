@@ -243,6 +243,7 @@ fn layout(
     let mut depth = Vec::with_capacity(n);
     let mut flows = Vec::with_capacity(n);
     let mut budget = MAX_TEXT;
+    let mut spans = [0u8; MAX_NODES];
     for (i, node) in nodes.iter().enumerate() {
         let level = if i == 0 {
             0
@@ -250,6 +251,7 @@ fn layout(
             if node.parent >= i {
                 return None;
             }
+            spans[node.parent] = spans[node.parent].saturating_add(node.css.column_span());
             depth[node.parent] + 1
         };
         if level > MAX_DEPTH {
@@ -274,8 +276,15 @@ fn layout(
         },
     );
     let preferred = intrinsic::measure(nodes, &flows);
+    let mut limited_flow = false;
     for (i, node) in nodes.iter().enumerate() {
         let mut style = node.css.taffy(&mut tree.math);
+        if let Some(implicit) = &node.css.implicit {
+            let (flow, limited) = implicit.flow(spans[i]);
+            style.grid_auto_flow = flow;
+            limited_flow |= limited;
+            implicit.apply(&mut style, &mut tree.math);
+        }
         if let Some(hint) = preferred.get(i) {
             if hint.proportional {
                 style.size.width = auto();
@@ -323,7 +332,7 @@ fn layout(
     if scene.password {
         out.block_password();
     }
-    if scene.partial {
+    if scene.partial || limited_flow {
         out.mark_partial();
     }
     let mut target = None;

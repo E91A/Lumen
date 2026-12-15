@@ -126,3 +126,22 @@
         gather(el, 0);
         return items;
     }
+
+    const gridFlow = /^(?:(?:row|column)(?:\s+dense)?|dense(?:\s+(?:row|column))?)$/;
+
+    function implicitTracks(raw, font) {
+        const flow = raw['grid-auto-flow']?.toLowerCase();
+        const value = {};
+        if (flow && gridFlow.test(flow)) {
+            if (flow.includes('column')) value.column = true;
+            if (flow.includes('dense')) value.dense = true;
+        }
+        for (const axis of ['rows', 'columns']) {
+            const spec = raw['grid-auto-' + axis];
+            if (spec && spec !== 'auto' && !/repeat\(|[\[\]]/i.test(spec)) {
+                const sizes = tracks(spec, font);
+                if (sizes.length) value[axis] = sizes;
+            }
+        }
+        if (value.column || value.dense || value.columns || value.rows) return value;
+    }
