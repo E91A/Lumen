@@ -28,10 +28,9 @@
                     if ((el.localName === 'button' || type === 'submit') && el !== submitter) continue;
                     if (type === 'radio' || type === 'checkbox') {
                         if (el.checked) this.append(name, el.hasAttribute('value') ? el.value : 'on');
-                    } else if (el.localName === 'select' && el.multiple) {
-                        for (const option of el.options)
-                            if (option.hasAttribute('selected') && !option.disabled)
-                                this.append(name, option.value);
+                    } else if (el.localName === 'select') {
+                        for (const option of selectedChoices(el))
+                            if (!inactiveOption(option)) this.append(name, option.value);
                     } else this.append(name, el.value);
                 }
                 form.dispatchEvent(new FormDataEvent('formdata', { formData: this, bubbles: true }));

@@ -613,26 +613,8 @@
             return this.querySelectorAll('input,textarea,select,button');
         }
 
-        get options() {
-            if (page.scripts) return this.querySelectorAll('option');
-
-            return (this._options ??= this.querySelectorAll('option'));
-        }
-
-        get selectedIndex() {
-            return this.options.findIndex(n => n.value === this.value);
-        }
-
-        set selectedIndex(i) {
-            this.value = this.options[i]?.value ?? '';
-        }
-
         get value() {
             if (this._value !== undefined) return this._value;
-            if (this.localName === 'select') {
-                const options = this.options;
-                return (options.find(n => n.hasAttribute('selected')) || options[0])?.value || '';
-            }
             return fieldValue(
                 this,
                 this.getAttribute('value') ??

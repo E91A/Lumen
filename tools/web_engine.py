@@ -31,6 +31,7 @@ SCRIPTS = (
     "policy",
     "events",
     "dom",
+    "select",
     "dialogs",
     "elements",
     "popovers",

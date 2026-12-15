@@ -102,7 +102,6 @@
     class HTMLDivElement extends Element {}
     class HTMLSpanElement extends Element {}
     class HTMLTextAreaElement extends Element {}
-    class HTMLSelectElement extends Element {}
     class HTMLImageElement extends Element {}
     class HTMLCanvasElement extends Element {}
     class HTMLLabelElement extends Element {
@@ -199,6 +198,7 @@
         label: HTMLLabelElement,
         textarea: HTMLTextAreaElement,
         select: HTMLSelectElement,
+        option: HTMLOptionElement,
         img: HTMLImageElement,
         canvas: HTMLCanvasElement,
         svg: SVGSVGElement,

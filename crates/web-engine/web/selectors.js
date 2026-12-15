@@ -205,7 +205,7 @@
                         tests.push(e => e.disabled);
                         break;
                     case 'checked':
-                        tests.push(e => e.checked);
+                        tests.push(e => (e.localName === 'option' ? e.selected : e.checked));
                         break;
                     case 'link':
                     case 'any-link':

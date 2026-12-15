@@ -852,6 +852,45 @@ class DocumentPolicy(unittest.TestCase):
            !CSS.supports('grid-template-areas','"'+('a '.repeat(33))+'"'))document.title='Passed';
         </script>""")
 
+    def test_select_values_do_not_conflate_duplicate_option_values(self):
+        self.check_script("""
+        <title>Waiting</title><form><select name=choose id=select>
+        <optgroup disabled><option value=z>Disabled</option></optgroup>
+        <option value=a>Alpha</option><option value=a selected>Second</option>
+        </select></form><script>
+        const s=document.querySelector('select');
+        const options=s.options;
+        let calls=0;
+        s.addEventListener('change',()=>calls++);
+        const initial=s.type==='select-one'&&s.selectedIndex===2&&options.item(2).selected&&s.value==='a';
+        s.value='a';
+        const first=s.selectedIndex===1&&s.selectedOptions[0].text==='Alpha';
+        s.value='unknown';
+        const none=s.selectedIndex===-1&&s.value===''&&!new FormData(s.form).has('choose');
+        const next=new Option('  Extra  fruit  ','pear');
+        s.add(next);
+        next.selected=true;
+        const final=next.index===3&&s.length===4&&options.length===4&&s.value==='pear'&&
+            new FormData(s.form).get('choose')==='pear'&&s.selectedOptions[0].text==='Extra fruit';
+        s.remove(3);
+        if(initial&&first&&none&&final&&options.length===3&&s.selectedIndex===2&&!calls)
+            document.title='Passed';
+        </script>""")
+
+    def test_multiple_select_submits_only_enabled_options_in_tree_order(self):
+        self.check_script("""
+        <title>Waiting</title><form><select name=colors multiple>
+        <option>Red</option><option disabled selected>Black</option>
+        <optgroup disabled><option selected>Pink</option></optgroup>
+        <option selected>Blue</option></select></form><script>
+        const s=document.querySelector('select');
+        s.options[0].selected=true;
+        const before=new FormData(s.form).getAll('colors').join('|');
+        s.options[3].selected=false;
+        if(s.type==='select-multiple'&&before==='Red|Blue'&&s.value==='Red'&&s.selectedOptions.length===3&&
+            new FormData(s.form).getAll('colors').join('|')==='Red')document.title='Passed';
+        </script>""")
+
     def test_textless_colored_box_and_root_height_survive_resize(self):
         html = """<title>Shapes</title><style>html{height:100%}body{height:inherit;margin:0}
         div{background-color:green;width:50%;height:50%}</style><div></div>"""
