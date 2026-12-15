@@ -15,7 +15,13 @@ Press **Ctrl + B** to open Browser. Press **Ctrl + L**, type a domain or search 
 
 The start page and `lumen://convert` run entirely inside Lumen. Opening Browser and typing in the address bar send no requests. **Work offline** closes the current page and connection and clears the browser history. The browser stays offline across close and reopen until you choose **Go online** or reboot. Start QEMU with `--offline` to disconnect the VM for the entire session.
 
-Select the green shield in the footer or press **Ctrl + I** to see which tracking requests Lumen blocked on this visit. Interactive pages also have a **Site controls** button. To change permissions for this page, choose **Stop scripts** or **Block external**. Use Tab or Shift + Tab to move, Enter to select and Escape to close the panel. Changing a permission starts a fresh process from the saved document bytes, discarding changes made by scripts. **Run scripts** and **Load external** restore the corresponding permission if the page supports it. A new navigation or refresh uses the defaults again. **Text view** opens a simplified copy when available.
+Select the green shield or press **Ctrl + I** to see which tracking requests Lumen blocked on this visit. Interactive pages also have a **Site controls** button. Move with Tab or Shift + Tab, select with Enter and close the panel with Escape.
+
+- **Stop scripts** disables JavaScript for the current page. **Run scripts** restores it when the site permits it.
+- **Block external** disables files from other origins for this page. Permitted files from the page’s own origin can still load. **Load external** restores access to eligible third-party files. Tracking protection stays on either way.
+- **Text view** opens a simplified copy when available.
+
+Changing a permission restarts the page from its saved HTML and discards changes made by scripts. Press **F5** for a fresh copy with the automatic settings. Opening another site also uses the defaults.
 
 For a script-driven public page such as [Facebook](https://www.facebook.com/), enter `www.facebook.com` and wait for its own scripts to draw the signed-out dialog. Use the wheel over the dialog to scroll. A different regional response, new script bundle or a restrictive policy can change the outcome.
 
@@ -69,6 +75,8 @@ There is no complete HTML5 tree builder, full CSS implementation, video or audio
 ## Network limits
 
 The guest uses DHCP, DNS, IPv4, TCP and Rustls. It prefers TLS 1.3. For sites offering [TLS 1.2](https://www.rfc-editor.org/rfc/rfc9325.html#section-4.2), the client requires ECDHE, AES-GCM and the [extended master secret](https://www.rfc-editor.org/rfc/rfc7627.html). The same certificate and hostname checks apply in both versions. A valid UTC clock is required. TLS uses the prerelease RustCrypto provider from [the network manifest](../crates/internet/Cargo.toml). The kernel restricts requests to public HTTPS addresses and checks the resolved peer. Unsupported ports, insecure schemes, credentials, non-public destinations and loopback are blocked. The request broker controls methods and headers.
+
+The client can reconnect once for a [GET request](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2) if a new connection closes before the first TLS reply byte, or a reused connection closes before the first HTTP response byte. A replacement connection uses a fresh TLS session, the original address and origin policy, the remaining redirect budget and the same 25-second deadline. Certificate errors, fatal TLS alerts, partial responses and server refusals do not trigger this retry.
 
 Same-origin requests stay on the document’s [origin](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy) across redirects. Every third-party resource needs a matching URL in the original document, an eligible HTTPS origin and a compatible [CORS response](https://fetch.spec.whatwg.org/#cors-check). The browser excludes credentials, fragments and external redirects. Additional checks depend on the resource.
 
