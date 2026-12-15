@@ -26,6 +26,50 @@ pub enum Media {
     Other,
 }
 
+fn inline_content(value: &str) -> bool {
+    let mut parts = value.split(';');
+    if !parts
+        .next()
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("inline"))
+    {
+        return false;
+    }
+    let mut seen = 0;
+    for parameter in parts {
+        let Some((name, raw)) = parameter.split_once('=') else {
+            return false;
+        };
+        let bit = if name.trim().eq_ignore_ascii_case("filename") {
+            1
+        } else if name.trim().eq_ignore_ascii_case("filename*") {
+            2
+        } else {
+            return false;
+        };
+        if seen & bit != 0 {
+            return false;
+        }
+        seen |= bit;
+        let raw = raw.trim();
+        let token = raw.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
+        if token.is_some() && bit == 2 {
+            return false;
+        }
+        let value = token.unwrap_or(raw);
+        if value.is_empty()
+            || value.len() > 512
+            || !value.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || b"!#$%&'*+-.^_`|~".contains(&b)
+                    || token.is_some() && b" ()[]".contains(&b)
+            })
+        {
+            return false;
+        }
+    }
+    true
+}
+
 fn content_type(value: &str) -> Media {
     let mut parts = value.split(';');
     let mime = parts.next().unwrap_or("").trim().to_ascii_lowercase();
@@ -180,6 +224,7 @@ impl Reader {
             let mut policy = None;
             let mut coding = None;
             let mut challenge = false;
+            let mut disposition = false;
             let mut allow_origin = None;
             let mut cross_origin_blocked = false;
             for (i, line) in lines.enumerate() {
@@ -244,8 +289,11 @@ impl Reader {
                             Media::Restricted
                         });
                     }
-                    "content-disposition" if !value.eq_ignore_ascii_case("inline") => {
-                        return Err("Downloads are disabled.")
+                    "content-disposition" => {
+                        if disposition || !inline_content(value) {
+                            return Err("Downloads are disabled.");
+                        }
+                        disposition = true;
                     }
                     "location" => {
                         if redirect.is_some() {
@@ -703,6 +751,38 @@ mod tests {
             let mut r = Reader::default();
             assert!(r.feed(&url, header.as_bytes(), false).is_err());
             assert!(!r.reusable());
+        }
+    }
+
+    #[test]
+    fn accepts_named_inline_assets_without_permitting_downloads() {
+        let url = Url::parse("https://example.org/theme.css").unwrap();
+        let accepts = |header: &str| {
+            let reply=format!("HTTP/1.1 200 OK\r\nContent-Disposition: {header}\r\nContent-Type: text/css\r\nContent-Length: 1\r\n\r\nx");
+            matches!(
+                Reader::default().feed(&url, reply.as_bytes(), false),
+                Ok(Some(Response::Text(_, Media::Css)))
+            )
+        };
+        for header in [
+            "inline",
+            "INLINE; FILENAME=main.css",
+            r#"inline; filename="theme.65fa.css""#,
+            r#"inline ; filename = "Style (3).css"; filename*=UTF-8''style.css"#,
+        ] {
+            assert!(accepts(header), "{header}");
+        }
+        for header in [
+            "attachment; filename=main.css",
+            "inline; attachment",
+            "inline; filename=main.css, attachment",
+            "inline; filename=\"no-extension",
+            "inline; filename=main.css; filename=second.css",
+            "inline\r\nContent-Disposition: inline",
+            "inline\r\nContent-Disposition: attachment",
+            "inline; filename=../../style.css",
+        ] {
+            assert!(!accepts(header), "{header}");
         }
     }
 
