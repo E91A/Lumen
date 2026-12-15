@@ -78,6 +78,13 @@ unsafe extern "C" fn web_bounds(state: *const State, id: u32, dst: *mut i32, cap
 
 #[cfg(not(test))]
 #[no_mangle]
+unsafe extern "C" fn web_image_room(state: *mut State, batch: u32) -> u32 {
+    let cache = unsafe { &mut (*state).images };
+    cache.image_room(batch as usize) as u32
+}
+
+#[cfg(not(test))]
+#[no_mangle]
 unsafe extern "C" fn web_decode(
     state: *mut State,
     text: *const u8,

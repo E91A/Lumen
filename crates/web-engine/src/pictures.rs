@@ -20,6 +20,8 @@ pub struct Pictures {
     decoded: Vec<Picture>,
     binaries: Vec<([u8; 32], u32)>,
     used: usize,
+    image_room: usize,
+    thumbnail: usize,
 }
 
 struct Picture {
@@ -220,10 +222,29 @@ impl Bitmap {
 }
 
 impl Pictures {
+    pub fn image_room(&mut self, batch: usize) -> usize {
+        if batch == 0 {
+            self.image_room = 0;
+            self.thumbnail = 0;
+        } else if (8..=12).contains(&batch) && self.image_room == 0 {
+            let keep = (batch * 4 + 16) * 1024;
+            let spare = (MAX_RASTER_BYTES - self.used).saturating_sub(keep);
+            self.image_room = spare.min(64 * 1024);
+            if self.image_room > 0 {
+                self.thumbnail = (self.remaining() - 16 * 1024) / batch;
+            }
+        }
+        self.image_room
+    }
+
+    fn remaining(&self) -> usize {
+        MAX_RASTER_BYTES - self.used - self.image_room
+    }
+
     pub fn insert(&mut self, encoded: &[u8], count: usize) -> Option<u32> {
         if self.decoded.len() >= MAX_ENTRIES
             || encoded.len() > MAX_INPUT.div_ceil(3) * 4
-            || self.used >= MAX_RASTER_BYTES
+            || self.remaining() == 0
         {
             return None;
         }
@@ -248,10 +269,7 @@ impl Pictures {
     }
 
     fn raw(&mut self, data: &[u8], count: usize) -> Option<u32> {
-        if self.decoded.len() >= MAX_ENTRIES
-            || data.len() > MAX_INPUT
-            || self.used >= MAX_RASTER_BYTES
-        {
+        if self.decoded.len() >= MAX_ENTRIES || data.len() > MAX_INPUT || self.remaining() == 0 {
             return None;
         }
         if data.starts_with(b"\x89PNG")
@@ -268,10 +286,7 @@ impl Pictures {
     }
 
     pub fn vector(&mut self, data: &[u8], count: usize) -> Option<u32> {
-        if self.decoded.len() >= MAX_ENTRIES
-            || data.len() > MAX_INPUT
-            || self.used >= MAX_RASTER_BYTES
-        {
+        if self.decoded.len() >= MAX_ENTRIES || data.len() > MAX_INPUT || self.remaining() == 0 {
             return None;
         }
         let crate::vector::Raster {
@@ -312,7 +327,12 @@ impl Pictures {
         } else {
             (MAX_RASTER_BYTES - 48 * 1024) / count.min(12)
         };
-        share.min(MAX_RASTER_BYTES - self.used)
+        let share = if self.thumbnail == 0 {
+            share
+        } else {
+            share.min(self.thumbnail)
+        };
+        share.min(self.remaining())
     }
 
     fn retain(
@@ -419,6 +439,32 @@ mod tests {
             MAX_JPEG_PIXELS
         )
         .is_none());
+    }
+
+    #[test]
+    fn image_bursts_can_borrow_only_unoccupied_raster_space() {
+        let mut images = Pictures::default();
+        assert_eq!(images.image_room(7), 0);
+        let logo = buffer((128, 128), 128 * 128 * 4, ColorSpace::RGBA).unwrap();
+        images.retain(logo, (128, 128), 1).unwrap();
+        let extra = images.image_room(12);
+        assert_eq!(extra, 64 * 1024);
+        for _ in 0..12 {
+            let rgba = buffer((240, 180), 240 * 180 * 4, ColorSpace::RGBA).unwrap();
+            images.retain(rgba, (240, 180), 12).unwrap();
+            assert_eq!(images.image_room(12), extra);
+        }
+        assert!(images.remaining() >= 16 * 1024);
+        assert!(images.used + extra <= MAX_RASTER_BYTES);
+        let before = images.remaining();
+        assert_eq!(images.image_room(0), 0);
+        assert_eq!(images.remaining(), before + extra);
+        let mut full = Pictures {
+            used: MAX_RASTER_BYTES - 32 * 1024,
+            ..Pictures::default()
+        };
+        assert_eq!(full.image_room(12), 0);
+        assert_eq!(full.remaining(), 32 * 1024);
     }
 
     #[test]

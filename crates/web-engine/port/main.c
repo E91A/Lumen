@@ -50,6 +50,7 @@ extern int web_integrity(const uint8_t *, size_t, const char *, size_t, int);
 extern size_t web_packed_script(const uint8_t *input, size_t length, uint8_t *out, size_t capacity);
 extern uint32_t web_bounds(const void *state, uint32_t element, int32_t *rect, uint32_t capacity);
 extern int web_render(void *state, const char *text, size_t length, int batch);
+extern uint32_t web_image_room(void *images, uint32_t batch);
 extern uint32_t web_decode(void *images, const char *encoded, size_t length, int encoding,
                            uint32_t count);
 
@@ -187,6 +188,16 @@ static JSValue page_unpack_css(JSContext *ctx, JSValueConst self, int argc, JSVa
     }
     JS_FreeCString(ctx, names);
     return result;
+}
+
+static JSValue page_image_room(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    uint32_t batch = 0;
+    if (argc != 1)
+        return JS_NewUint32(ctx, 0);
+    if (JS_ToUint32(ctx, &batch, argv[0]))
+        return JS_EXCEPTION;
+    return JS_NewUint32(ctx, web_image_room(JS_GetContextOpaque(ctx), batch));
 }
 
 static JSValue page_image(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
@@ -392,6 +403,7 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     bind(ctx, port, "draw", page_draw, 2);
     bind(ctx, port, "bounds", page_bounds, 1);
     bind(ctx, port, "image", page_image, 3);
+    bind(ctx, port, "imageRoom", page_image_room, 1);
     bind(ctx, port, "filterStyles", page_filter_css, 2);
     bind(ctx, port, "integrity", page_integrity, 2);
     bind(ctx, port, "unpackStyles", page_unpack_css, 3);

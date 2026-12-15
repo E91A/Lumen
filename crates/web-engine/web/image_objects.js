@@ -74,7 +74,11 @@
             return record;
         }
         const size = data.bytes.byteLength;
-        if (size > 512 * 1024 - objectBytes)
+        const loan =
+            page.imageBatch >= 8 && imageType(data.type) && size <= 120 * 1024
+                ? port.imageRoom(page.imageBatch)
+                : 0;
+        if (size > 512 * 1024 + loan - objectBytes)
             throw new DOMException('Object URL limit reached', 'QuotaExceededError');
         const bytes =
             data.bytes.byteOffset === 0 && size === data.bytes.buffer.byteLength
@@ -115,6 +119,7 @@
         objectURLs.delete(url);
         if (--record.refs) return;
         objectBytes -= record.bytes.byteLength;
+        if (!objectBytes && page.imageBatch >= 8) port.imageRoom(0);
         if (record.data && cachedImages.get(record.timing.url) === record)
             cachedImages.delete(record.timing.url);
     };

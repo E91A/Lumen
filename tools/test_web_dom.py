@@ -22,6 +22,7 @@ async function test(page) {
         stage() {},
         collect() {},
         now: () => clock,
+        imageRoom: () => 0,
         image(data,vector) {
             if(page.image&&vector)vectors.push(data);
             return page.image ? (1<<22)|(15<<11)|15:0;
