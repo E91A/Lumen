@@ -360,8 +360,9 @@ def home(g, pointer):
             g.capture("web-reverse")
         else:
             for _ in range(5):
+                step = len(g.log())
                 g.key("tab")
-                time.sleep(0.35)
+                g.wait("WEB frame=", after=step, timeout=15)
             marker = len(g.log())
             g.key("ret")
             g.wait("WEB frame=1", after=marker, timeout=30)
