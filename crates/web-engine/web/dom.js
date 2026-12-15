@@ -662,6 +662,7 @@
             k = String(k).toLowerCase();
             const previous = this.getAttribute(k);
             this._attributes[k] = String(v);
+            if (k === 'class' && this._classNames) this._classNames = undefined;
             if (k === 'nonce') {
                 nonceValues.set(this, this._attributes[k]);
                 if (this.isConnected) concealNonce(this);
@@ -682,6 +683,7 @@
             if (!this.hasAttribute(k)) return;
             const previous = this.getAttribute(k);
             delete this._attributes[k];
+            if (k === 'class' && this._classNames) this._classNames = undefined;
             if (k === 'nonce') nonceValues.delete(this);
             if (k === 'style') {
                 delete this._inline;

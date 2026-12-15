@@ -99,15 +99,17 @@
 
     function classesOf(element) {
         if (page.scripts) return element.classList.names;
+        if (element._classNames) return element._classNames;
         const value = element.className;
         const cached = sharedClasses.get(value);
-        if (cached) return cached;
+        if (cached) return (element._classNames = cached);
         const names = /[\t\n\f\r ]/.test(value)
             ? Array.from(new Set(value.split(/[\t\n\f\r ]+/).filter(Boolean)))
             : value
               ? [value]
               : [];
         if (sharedClasses.size < 768 && value.length <= 128) sharedClasses.set(value, names);
+        element._classNames = names;
         return names;
     }
 
