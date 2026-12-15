@@ -474,7 +474,10 @@
         refreshSheets();
         if (page.scripts && page.stylesDirty) {
             nodes.clear();
-            if (!focusTarget?.isConnected) focusTarget = document.body;
+            if (!focusTarget?.isConnected) {
+                focusTarget = document.body;
+                page.keyboard = false;
+            }
             if (!page.hovered?.isConnected) page.hovered = null;
             page.modal = null;
             if (lastId > 512 || shadowCount)

@@ -146,7 +146,8 @@ async function test(page) {
     const gradients=frame.nodes.filter(n=>n.gradients).map(n=>n.gradients);
     const placements=frame.nodes.filter(n=>n.placement).map(n=>n.placement);
     const ranks=frame.nodes.filter(n=>n.stack!==undefined).map(n=>n.stack);
-    return {compilationBlocked, text, groups, rows, decorated, cells, masks, textures, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, implicit, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const rings=frame.nodes.filter(n=>n.ring).length;
+    return {rings, compilationBlocked, text, groups, rows, decorated, cells, masks, textures, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, implicit, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -243,6 +244,20 @@ class DocumentPolicy(unittest.TestCase):
             </script>
             """
         )
+
+    def test_removing_focused_button_does_not_outline_the_whole_page(self):
+        html = """
+        <button>Remove</button><button>Next</button><p>Remain</p>
+        <script>
+        const button = document.querySelector("button");
+        button.onclick = () => button.remove();
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+        keys = ["Tab", "Enter", "Tab"]
+        before, removed, after = evaluate([dict(case, keys=keys[:i]) for i in [1, 2, 3]])
+        self.assertIn("Remove", before["text"])
+        self.assertNotIn("Remove", removed["text"])
+        self.assertEqual([before["rings"], removed["rings"], after["rings"]], [1, 0, 1])
 
     def test_keyboard_activates_click_links_with_no_navigation_target(self):
         html = """
