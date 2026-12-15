@@ -151,10 +151,17 @@ impl Idle {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FreshImage {
+    pub until_ms: u64,
+    pub age_secs: u32,
+}
+
 pub struct Packet<'a> {
     pub text: &'a str,
     pub assets: Option<&'a AssetPolicy>,
     pub payload: &'a [u8],
+    pub image: Option<FreshImage>,
 }
 impl<'a> Packet<'a> {
     pub fn plain(text: &'a str) -> Self {
@@ -162,11 +169,13 @@ impl<'a> Packet<'a> {
             text,
             assets: None,
             payload: &[],
+            image: None,
         }
     }
 }
 
 pub struct Client {
+    fresh: Option<FreshImage>,
     assets: AssetPolicy,
     payload: Vec<u8>,
     mac: [u8; 6],
@@ -189,6 +198,7 @@ impl Client {
         }
         Some(Self {
             assets: AssetPolicy::default(),
+            fresh: None,
             payload: Vec::new(),
             mac,
             stack: None,
@@ -347,10 +357,12 @@ impl Client {
             text: &self.reply,
             assets: Some(&self.assets),
             payload: &self.payload,
+            image: self.fresh,
         })
     }
 
     pub fn poll(&mut self, ms: u64, nic: &mut dyn Hardware) -> Option<&str> {
+        self.fresh = None;
         if self.ready {
             self.ready = false;
             return Some(&self.reply);
@@ -382,6 +394,16 @@ impl Client {
         };
         self.reply = reply;
         let finished = self.visit.take()?;
+        if complete && finished.redirects == 0 && self.reply.starts_with("BINARY\t") {
+            if let Phase::Reading(channel) = &finished.phase {
+                self.fresh = channel
+                    .fresh_image(finished.time, ms.saturating_sub(finished.started))
+                    .map(|(seconds, age_secs)| FreshImage {
+                        until_ms: ms.saturating_add(u64::from(seconds) * 1000),
+                        age_secs,
+                    });
+            }
+        }
         if complete
             && clean(stack.socket())
             && (finished.kind != Kind::Document

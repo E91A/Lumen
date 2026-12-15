@@ -1,5 +1,6 @@
 mod coding;
 mod encoding;
+mod freshness;
 mod member;
 use super::{address::Url, resource::Kind};
 use alloc::{format, string::String, vec::Vec};
@@ -192,9 +193,26 @@ pub struct Reader {
     finished: bool,
     body: Option<Body>,
     chunks: Chunks,
+    freshness: freshness::Freshness,
 }
 
 impl Reader {
+    pub fn fresh_image(&self, utc: u64, elapsed: u64) -> Option<(u32, u32)> {
+        if !self.finished
+            || self.requested != Some(Kind::Fetch)
+            || self.origin.is_some()
+            || !self.body.as_ref().is_some_and(|body| {
+                matches!(
+                    body.media,
+                    Media::Jpeg | Media::Png | Media::Gif | Media::Webp | Media::Svg
+                )
+            })
+        {
+            return None;
+        }
+        self.freshness.remaining(utc, elapsed)
+    }
+
     pub fn reusable(&self) -> bool {
         self.keep && self.finished
     }
@@ -251,7 +269,11 @@ impl Reader {
                     return Err(INVALID);
                 }
                 let value = value.trim();
-                match name.to_ascii_lowercase().as_str() {
+                let name = name.to_ascii_lowercase();
+                if self.requested == Some(Kind::Fetch) {
+                    self.freshness.field(name.as_str(), value)
+                }
+                match name.as_str() {
                     "connection" if !value.eq_ignore_ascii_case("keep-alive") => persistent = false,
                     "upgrade" | "proxy-connection" => persistent = false,
                     "content-length" => {
@@ -499,6 +521,30 @@ impl Chunks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_reuse_requires_a_complete_same_origin_fetch() {
+        let url = Url::parse("https://www.example.org/resource").unwrap();
+        let reply = |requested: Kind, mime: &str, headers: &str| {
+            let raw=format!("HTTP/1.1 200 OK\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT\r\nCache-Control: max-age=600\r\nVary: Accept-Encoding\r\nAge: 580\r\n{headers}Content-Type: {mime}\r\nContent-Length: 4\r\n\r\n");
+            let mut reader = Reader {
+                requested: Some(requested),
+                ..Reader::default()
+            };
+            assert!(reader.feed(&url, raw.as_bytes(), false).unwrap().is_none());
+            assert!(reader.fresh_image(784111777, 25).is_none());
+            reader.feed(&url, b"\xff\xd8\xff\xdb", true).unwrap();
+            reader.fresh_image(784111777, 25)
+        };
+        assert_eq!(reply(Kind::Fetch, "image/jpeg", ""), Some((19, 581)));
+        assert_eq!(
+            reply(Kind::Fetch, "image/jpeg", "Cache-Control: no-store\r\n"),
+            None
+        );
+        assert_eq!(reply(Kind::Fetch, "image/jpeg", "Age: 10\r\n"), None);
+        assert_eq!(reply(Kind::Fetch, "application/json", ""), None);
+        assert_eq!(reply(Kind::Picture, "image/jpeg", ""), None);
+    }
 
     #[test]
     fn field_names_use_http_tokens_without_aliasing_framing_headers() {

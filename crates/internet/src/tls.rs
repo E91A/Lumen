@@ -137,6 +137,10 @@ impl Exchange {
         true
     }
 
+    pub fn fresh_image(&self, utc: u64, elapsed: u64) -> Option<(u32, u32)> {
+        self.reader.fresh_image(utc, elapsed)
+    }
+
     pub fn sources(&self) -> crate::AssetPolicy {
         self.reader.assets
     }

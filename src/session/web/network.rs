@@ -70,7 +70,10 @@ impl BrowserService {
                 )
                 && (1..=120 * 1024).contains(&delivery.payload.len())
             {
-                let header = text!(64, "BINARY\t{}\t{}\n", ticket, field);
+                let (until, age) = delivery
+                    .image
+                    .map_or((0, 0), |image| (image.until_ms, image.age_secs));
+                let header = text!(64, "BINARY\t{}\t{}\t{}\t{}\n", ticket, field, until, age);
                 self.inbox.put(arena, header.as_str(), delivery.payload)?;
                 log!("WEB subresource=true");
                 return Ok(());
