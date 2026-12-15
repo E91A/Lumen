@@ -198,6 +198,8 @@
             if (source.startsWith('<!--', i)) {
                 const end = source.indexOf('-->', i + 4);
                 if (end < 0) break;
+                if (page.scripts && end - (i + 4) <= 1024)
+                    append(here, new Comment(source.slice(i + 4, end)));
                 i = end + 3;
                 continue;
             }

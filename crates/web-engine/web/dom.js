@@ -56,7 +56,7 @@
     class Node extends EventTarget {
         constructor(kind, name) {
             super();
-            const leaf = kind === 3 && (!page.scripts || (!page.local && !page.parsed));
+            const leaf = (kind === 3 || kind === 8) && (!page.scripts || (!page.local && !page.parsed));
             if (leaf && textLeaves < LIMIT.textLeaves) ++textLeaves;
             if (++lastId > LIMIT.nodes + textLeaves) throw new RangeError('Document node limit');
             this._id = lastId;
@@ -68,6 +68,10 @@
 
         get ownerDocument() {
             return this.nodeType === 9 ? null : nodeDocument(this);
+        }
+
+        hasChildNodes() {
+            return this.childNodes.length !== 0;
         }
 
         get firstChild() {
@@ -134,7 +138,7 @@
         }
 
         get textContent() {
-            if (this.nodeType === 3) return this.data;
+            if (this.nodeType === 3 || this.nodeType === 8) return this.data;
             let s = '';
             walk(this, n => {
                 if (n.nodeType === 3) s += n.data;
@@ -143,7 +147,7 @@
         }
 
         set textContent(value) {
-            if (this.nodeType === 3) this.data = String(value ?? '');
+            if (this.nodeType === 3 || this.nodeType === 8) this.data = value;
             else {
                 this.replaceChildren();
                 if (value != null && value !== '') this.appendChild(new Text(value));
@@ -226,6 +230,8 @@
 
         insertBefore(item, ref) {
             if (
+                this.nodeType === 3 ||
+                this.nodeType === 8 ||
                 !(item instanceof Node) ||
                 item.nodeType === 9 ||
                 (shadowCount ? shadowByRoot.has(item) || includesHost(item, this) : item.contains(this))
@@ -370,40 +376,6 @@
     })) {
         Object.defineProperty(Node, key, { value, enumerable: true });
         Object.defineProperty(Node.prototype, key, { value, enumerable: true });
-    }
-
-    class Text extends Node {
-        constructor(value = '') {
-            super(3, '#text');
-            this._text = String(value);
-        }
-
-        get data() {
-            return this._text;
-        }
-
-        set data(v) {
-            const old = this._text;
-            this._text = String(v);
-            mutation(this, 'characterData', null, old);
-        }
-
-        get length() {
-            return this._text.length;
-        }
-
-        appendData(v) {
-            this.data += v;
-        }
-
-        get nodeValue() {
-            return this.data;
-        }
-
-        set nodeValue(v) {
-            this.data = String(v);
-            dirty();
-        }
     }
 
     function validToken(name) {
@@ -965,7 +937,7 @@
             return walk(this, n => !(n.nodeType === 1 && n.id === String(id)));
         }
     }
-    for (const cls of [Document, Node, Text, Element]) define(cls.name, cls);
+    for (const cls of [Document, Node, Element]) define(cls.name, cls);
     define('HTMLDocument', Document);
     define('HTMLElement', Element);
     define('window', globalThis);

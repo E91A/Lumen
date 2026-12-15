@@ -207,7 +207,13 @@
                         tests.push(e => e.parentNode?.childElementCount === 1);
                         break;
                     case 'empty':
-                        tests.push(e => !e.childNodes.length);
+                        tests.push(
+                            e =>
+                                !e.childNodes.some(
+                                    child =>
+                                        child.nodeType === 1 || (child.nodeType === 3 && child.length)
+                                )
+                        );
                         break;
                     case 'enabled':
                         tests.push(e => canDisable(e) && !controlDisabled(e));

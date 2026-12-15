@@ -5,6 +5,7 @@
             this.code =
                 {
                     __proto__: null,
+                    IndexSizeError: 1,
                     NotSupportedError: 9,
                     SyntaxError: 12,
                     DataCloneError: 25,

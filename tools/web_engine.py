@@ -34,6 +34,7 @@ SCRIPTS = (
     "events",
     "scheduler",
     "dom",
+    "character_data",
     "select",
     "dialogs",
     "elements",

@@ -163,20 +163,6 @@
             return walk(this, n => !(n.nodeType === 1 && n.id === String(id)));
         }
     }
-    class Comment extends Node {
-        constructor(text = '') {
-            super(8, '#comment');
-            this.data = String(text);
-        }
-
-        get nodeValue() {
-            return this.data;
-        }
-
-        set nodeValue(text) {
-            this.data = String(text);
-        }
-    }
     class HTMLTemplateElement extends Element {
         constructor() {
             super('template');
@@ -236,7 +222,6 @@
         NodeList,
         HTMLCollection,
         DocumentFragment,
-        Comment,
         ...Object.values(constructors),
     ])
         define(cls.name, cls);
