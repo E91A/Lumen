@@ -11,6 +11,7 @@ from optical import ISO
 from paths import OUT
 from vm import Guest
 from web.cases import CASES
+from web.report import write as write_report
 from web.measure import changed_pixels, observe
 
 class Browser:
@@ -171,6 +172,7 @@ def run(iso, accel, names, ram=128):
         "pages observed. Review captures for visual accuracy.",
         flush=True,
     )
+    print("Capture gallery", write_report(target).name, flush=True)
     return report
 
 if __name__ == "__main__":

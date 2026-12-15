@@ -1,6 +1,7 @@
 import unittest
 
 from web.cases import CASES
+from web.report import render
 from web.measure import changed_pixels, describe
 from PIL import Image
 from io import BytesIO
@@ -68,6 +69,34 @@ class Measurements(unittest.TestCase):
 
         self.assertEqual(changed_pixels(frame(), frame((913, 758), (995, 145))), 0)
         self.assertEqual(changed_pixels(frame(), frame((550, 340), (607, 344), (1112, 420))), 2)
+
+    def test_report_contains_only_local_captures_and_escaped_review_text(self):
+        stage = dict(
+            stage="active",
+            state="partial",
+            capture="survey-css-active.png",
+            input_before="survey-css-before.png",
+            input_after="survey-css-after.png",
+            input_changed_frame=True,
+        )
+        row = dict(name="css", address="https://example.org/<article>", stages=[stage])
+        report = dict(
+            started="2026-03-16T20:01:14+00:00",
+            image_sha256="a" * 64,
+            ram_mib=128,
+            accel="whpx",
+            pages=[row],
+        )
+        page = render(report, {"css": "<script>bad()</script>"})
+        self.assertIn('href="survey-css-after.png"', page)
+        self.assertIn("Partial page", page)
+        self.assertIn('id="show-tested"', page)
+        self.assertIn("&lt;article&gt;", page)
+        self.assertNotIn("<script>", page)
+        self.assertNotIn('href="https://', page)
+        stage["capture"] = "../private.png"
+        with self.assertRaises(ValueError):
+            render(report)
 
     def test_partial_and_image_only_frames_are_identified(self):
         partial = describe(
