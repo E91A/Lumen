@@ -19,6 +19,20 @@ pub struct Protection {
 }
 
 impl Protection {
+    pub(super) fn passive() -> Self {
+        Self {
+            flags: CSS | INLINE_CSS | DATA_CSS | IMAGE | DATA_IMAGE,
+            nonce: Nonce::default(),
+        }
+    }
+
+    pub(super) fn without_scripts(self) -> Self {
+        Self {
+            flags: self.flags & Self::passive().flags,
+            nonce: Nonce::default(),
+        }
+    }
+
     pub fn flags(self) -> u16 {
         self.flags
     }

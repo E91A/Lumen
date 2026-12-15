@@ -1,8 +1,10 @@
 mod coding;
+mod encoding;
 mod member;
 use super::{address::Url, resource::Kind};
 use alloc::{format, string::String, vec::Vec};
 use coding::Coding;
+use encoding::Encoding;
 
 const HEADER_LIMIT: usize = 16 * 1024;
 pub(super) const BODY_LIMIT: usize = 384 * 1024;
@@ -71,31 +73,35 @@ fn inline_content(value: &str) -> bool {
     true
 }
 
-fn content_type(value: &str) -> Media {
+fn content_type(value: &str) -> (Media, Encoding) {
     let mut parts = value.split(';');
     let mime = parts.next().unwrap_or("").trim().to_ascii_lowercase();
-    let mut charset = false;
+    let mut encoding = Encoding::Automatic;
     for parameter in parts {
-        let Some((key, value)) = parameter.split_once('=') else {
-            return Media::Other;
+        let Some((key, raw)) = parameter.split_once('=') else {
+            return (Media::Other, Encoding::Unsupported);
         };
-        if key.trim().eq_ignore_ascii_case("charset") {
-            if charset
-                || !matches!(
-                    value.trim().trim_matches('"').to_ascii_lowercase().as_str(),
-                    "utf-8" | "utf8" | "us-ascii"
-                )
-            {
-                return if mime == "text/html" {
-                    Media::Restricted
-                } else {
-                    Media::Other
-                };
+        if !key.trim().eq_ignore_ascii_case("charset") {
+            continue;
+        }
+        if encoding != Encoding::Automatic {
+            return (Media::Other, Encoding::Unsupported);
+        }
+        encoding = Encoding::from_label(raw);
+        if mime == "text/html" {
+            if encoding == Encoding::Unsupported {
+                return (Media::Restricted, encoding);
             }
-            charset = true;
+        } else if encoding != Encoding::Utf8
+            && !raw
+                .trim()
+                .trim_matches('"')
+                .eq_ignore_ascii_case("us-ascii")
+        {
+            return (Media::Other, encoding);
         }
     }
-    match mime.as_str() {
+    let kind = match mime.as_str() {
         "text/html" => Media::Html,
         "text/plain" => Media::Plain,
         "text/css" => Media::Css,
@@ -120,7 +126,8 @@ fn content_type(value: &str) -> Media {
         "image/jpeg" => Media::Jpeg,
         "image/svg+xml" => Media::Svg,
         _ => Media::Other,
-    }
+    };
+    (kind, encoding)
 }
 
 pub enum Response {
@@ -166,6 +173,7 @@ struct Body {
     chunked: bool,
     media: Media,
     coding: Coding,
+    encoding: Encoding,
 }
 
 #[derive(Default)]
@@ -322,7 +330,7 @@ impl Reader {
             if code != "200" || challenge {
                 return Err(status_error(code, challenge));
             }
-            let mut mime = mime.ok_or("This response has no content type.")?;
+            let (mut mime, encoding) = mime.ok_or("This response has no content type.")?;
             if mime == Media::Other {
                 return Err("Unsupported content type or encoding.");
             }
@@ -356,6 +364,7 @@ impl Reader {
                 chunked,
                 media: mime,
                 coding,
+                encoding,
             });
         }
         let body = self.body.as_ref().ok_or(INVALID)?;
@@ -418,8 +427,15 @@ impl Reader {
             BODY_LIMIT
         };
         let decoded = body.coding.decode(bytes, expanded)?;
+        let (decoded, mime) = if self.requested == Some(Kind::Document)
+            && matches!(body.media, Media::Html | Media::Protected(_))
+        {
+            body.encoding.html(decoded, body.media)?
+        } else {
+            (decoded, body.media)
+        };
         self.finished = true;
-        Ok(Some(Response::Text(decoded, body.media)))
+        Ok(Some(Response::Text(decoded, mime)))
     }
 }
 
@@ -607,7 +623,7 @@ mod tests {
             "text/jscript",
             "text/javascript1.4",
         ] {
-            assert_eq!(content_type(mime), Media::Script);
+            assert_eq!(content_type(mime).0, Media::Script);
         }
         for mime in [
             "application/x-javascript; charset=utf-16",
@@ -615,7 +631,7 @@ mod tests {
             "application/json",
             "application/octet-stream",
         ] {
-            assert_ne!(content_type(mime), Media::Script);
+            assert_ne!(content_type(mime).0, Media::Script);
         }
         assert!(
             matches!(reply("Content-Type: text/html\r\nContent-Security-Policy: default-src 'self'"),
