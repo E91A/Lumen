@@ -340,16 +340,16 @@ impl BrowserService {
                     {
                         let scripts = matches!(view.source, PageSource::Remote { scripts: true });
                         self.attempts = self.attempts.saturating_add(1);
-                        let permitted =
-                            if message.starts_with("XCSS ") || message.starts_with("XSCRIPT ") {
-                                view.external
-                                    && (message.starts_with("XCSS ")
-                                        || scripts && self.source.policy.is_some())
-                            } else {
-                                self.source
-                                    .policy
-                                    .is_none_or(|policy| policy.permits(message, scripts))
-                            };
+                        let permitted = match message.split_once(' ').map(|p| p.0) {
+                            Some("XCSS" | "XIMAGE") => view.external,
+                            Some("XSCRIPT") => {
+                                view.external && scripts && self.source.policy.is_some()
+                            }
+                            _ => self
+                                .source
+                                .policy
+                                .is_none_or(|policy| policy.permits(message, scripts)),
+                        };
                         permitted
                             && self.ticket.is_none()
                             && self.requests < 24

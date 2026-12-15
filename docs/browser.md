@@ -60,7 +60,8 @@ The guest uses DHCP, DNS, IPv4, TCP and Rustls. It prefers TLS 1.3. For sites of
 Same-origin requests stay on the document’s [origin](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy) across redirects. Every third-party resource needs a matching URL in the original document, an eligible HTTPS origin and a compatible [CORS response](https://fetch.spec.whatwg.org/#cors-check). The browser excludes credentials, fragments and external redirects. Additional checks depend on the resource.
 
 - Third-party scripts require a named host in a supported [Content Security Policy](https://www.w3.org/TR/CSP3/) directive. Their URLs cannot have query strings.
-- The guest records up to 24 exact external [stylesheet links](https://html.spec.whatwg.org/multipage/links.html#link-type-stylesheet) in the original markup. The site’s [style restrictions](https://www.w3.org/TR/CSP3/#directive-style-src-elem) must allow them. An absent policy can permit these links. A short version parameter with optional language and CDN selectors is allowed only on these recorded links.
+- The guest records up to 24 exact external [stylesheet links](https://html.spec.whatwg.org/multipage/links.html#link-type-stylesheet) in the original markup. The site’s [style restrictions](https://www.w3.org/TR/CSP3/#directive-style-src-elem) must allow them. An absent policy can permit these links. A short version parameter with optional language and CDN selectors or a timestamp is allowed only on these recorded links.
+- External images require a matching `img` source in the original document, an allowed image origin and explicit integer dimensions of at least 16 pixels on each side. The guest records up to 24 exact PNG, JPEG, WebP or SVG links with no query strings. Page scripts cannot use this permission to fetch data or choose another address.
 
 The browser implements a subset of CSP. It declines active content for policies it cannot enforce.
 

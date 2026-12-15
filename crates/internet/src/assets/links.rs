@@ -1,7 +1,7 @@
-use super::Url;
+use super::{Kind, Url};
 use crate::{
     address::MAX_URL,
-    document::markup::{Token, Tokens},
+    document::markup::{Attrs, Token, Tokens},
 };
 use alloc::{borrow::Cow, format};
 
@@ -14,7 +14,7 @@ struct Link {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct Stylesheets {
+struct List {
     urls: [Link; LIMIT],
     count: u8,
 }
@@ -27,15 +27,21 @@ fn rule<'a>(header: &'a str, needle: &str) -> Option<&'a str> {
     })
 }
 
-pub(super) fn unrestricted(header: &str) -> bool {
-    rule(header, "style-src-elem")
-        .or_else(|| rule(header, "style-src"))
-        .or_else(|| rule(header, "default-src"))
-        .is_none_or(|part| {
-            part.split_ascii_whitespace()
-                .skip(1)
-                .any(|s| s == "*" || s.eq_ignore_ascii_case("https:"))
-        })
+pub(super) fn effective(header: &str, kind: Kind) -> Option<&str> {
+    match kind {
+        Kind::Style => rule(header, "style-src-elem").or_else(|| rule(header, "style-src")),
+        Kind::Picture => rule(header, "img-src"),
+        _ => return None,
+    }
+    .or_else(|| rule(header, "default-src"))
+}
+
+pub(super) fn unrestricted(header: &str, kind: Kind) -> bool {
+    effective(header, kind).is_none_or(|part| {
+        part.split_ascii_whitespace()
+            .skip(1)
+            .any(|s| s == "*" || s.eq_ignore_ascii_case("https:"))
+    })
 }
 
 fn absolute(raw: &str) -> Option<Cow<'_, str>> {
@@ -63,6 +69,12 @@ pub(super) fn safe_path(path: &str) -> bool {
 }
 
 fn safe_version(query: &str) -> bool {
+    if matches!(query.len(), 10 | 13)
+        && query.starts_with(['1', '2'])
+        && query.bytes().all(|b| b.is_ascii_digit())
+    {
+        return true;
+    }
     let mut keys = 0u8;
     for field in query.split('&') {
         let Some((name, value)) = field.split_once('=') else {
@@ -88,21 +100,79 @@ fn safe_version(query: &str) -> bool {
     keys & 1 != 0
 }
 
-pub(super) fn path(value: &str) -> bool {
+pub(super) fn sheet(value: &str) -> bool {
     let (path, query) = value
         .split_once('?')
         .map_or((value, None), |(p, q)| (p, Some(q)));
     path.ends_with(".css") && safe_path(path) && query.is_none_or(safe_version)
 }
 
-impl Stylesheets {
+pub(super) fn picture(path: &str) -> bool {
+    safe_path(path)
+        && path
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| matches!(ext, "jpg" | "jpeg" | "png" | "webp" | "svg"))
+}
+
+fn declared_size(attrs: Attrs<'_>, axis: &str) -> bool {
+    attrs
+        .get(axis)
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .is_some_and(|n| (16..=8192).contains(&n))
+}
+
+fn source<'a>(key: &str, attrs: Attrs<'a>) -> Option<(Kind, &'a str)> {
+    if !matches!(key, "link" | "img") {
+        return None;
+    }
+    if attrs
+        .get("crossorigin")
+        .is_some_and(|v| !v.is_empty() && !v.eq_ignore_ascii_case("anonymous"))
+    {
+        return None;
+    }
+    if key == "img" {
+        if !declared_size(attrs, "width") || !declared_size(attrs, "height") {
+            return None;
+        }
+        return Some((Kind::Picture, attrs.get("src")?.trim()));
+    }
+    if !attrs.get("rel")?.trim().eq_ignore_ascii_case("stylesheet")
+        || attrs
+            .get("type")
+            .is_some_and(|v| !v.is_empty() && !v.trim().eq_ignore_ascii_case("text/css"))
+    {
+        return None;
+    }
+    Some((Kind::Style, attrs.get("href")?.trim()))
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Links {
+    styles: List,
+    pictures: List,
+}
+
+impl Links {
     pub fn present(&self) -> bool {
-        self.count != 0
+        self.styles.count != 0 || self.pictures.count != 0
     }
 
-    pub fn collect(html: &str, host: &str, permitted: impl Fn(&str) -> bool) -> Self {
+    pub fn images(&self) -> bool {
+        self.pictures.count != 0
+    }
+
+    pub fn matches(&self, html: &[u8], kind: Kind, value: &str) -> bool {
+        match kind {
+            Kind::Style => self.styles.matches(html, value),
+            Kind::Picture => self.pictures.matches(html, value),
+            _ => false,
+        }
+    }
+
+    pub fn collect(html: &str, host: &str, permitted: impl Fn(Kind, &str) -> bool) -> Self {
         let mut result = Self::default();
-        if !html.contains(".css") || !html.contains("//") {
+        if !html.contains("//") {
             return result;
         }
         for token in Tokens::new(html).take(8192) {
@@ -114,25 +184,17 @@ impl Stylesheets {
             else {
                 continue;
             };
-            if key != "link" {
-                continue;
-            }
-            let Some(rel) = attrs.get("rel") else {
+            let Some((kind, raw)) = source(&key, attrs) else {
                 continue;
             };
-            if !rel.trim().eq_ignore_ascii_case("stylesheet")
-                || attrs
-                    .get("type")
-                    .is_some_and(|v| !v.is_empty() && !v.trim().eq_ignore_ascii_case("text/css"))
-                || attrs
-                    .get("crossorigin")
-                    .is_some_and(|v| !v.is_empty() && !v.eq_ignore_ascii_case("anonymous"))
-            {
+            let list = if kind == Kind::Picture {
+                &mut result.pictures
+            } else {
+                &mut result.styles
+            };
+            if usize::from(list.count) == LIMIT {
                 continue;
             }
-            let Some(raw) = attrs.get("href").map(str::trim) else {
-                continue;
-            };
             let Some(href) = absolute(raw) else {
                 continue;
             };
@@ -142,7 +204,12 @@ impl Stylesheets {
             let Some(url) = Url::parse(&href) else {
                 continue;
             };
-            if host == url.host || !permitted(&url.host) || url.full() != href || !path(&url.path) {
+            let allowed = if kind == Kind::Picture {
+                picture(&url.path)
+            } else {
+                sheet(&url.path)
+            };
+            if !allowed || host == url.host || !permitted(kind, &url.host) || url.full() != href {
                 continue;
             }
             let Some(start) = (raw.as_ptr() as usize).checked_sub(html.as_ptr() as usize) else {
@@ -151,18 +218,17 @@ impl Stylesheets {
             let Ok(start) = u32::try_from(start) else {
                 continue;
             };
-            result.urls[usize::from(result.count)] = Link {
+            list.urls[usize::from(list.count)] = Link {
                 start,
                 len: raw.len() as u16,
             };
-            result.count += 1;
-            if usize::from(result.count) == LIMIT {
-                break;
-            }
+            list.count += 1;
         }
         result
     }
+}
 
+impl List {
     pub fn matches(&self, html: &[u8], value: &str) -> bool {
         self.urls[..usize::from(self.count)].iter().any(|e| {
             let start = e.start as usize;

@@ -65,6 +65,7 @@
             const permitted = external
                 ? page.external &&
                   (kind === 'CSS' ||
+                      (kind === 'IMAGE' && page.externalImages && !url.search) ||
                       (kind === 'SCRIPT' && page.protected && page.scripts && !url.search)) &&
                   !url.hash &&
                   String(element?.crossOrigin).toLowerCase() !== 'use-credentials'

@@ -51,7 +51,7 @@ async function test(page) {
         },
     };
     const handler = evaluate(input.engine);
-    const header = ['LOAD', 800, 450, 0, page.mode, 'https://example.org/', page.unprotected?0:1, page.mask, page.nonce, page.allowExternal?1:0, page.external?1:0];
+    const header = ['LOAD', 800, 450, 0, page.mode, 'https://example.org/', page.unprotected?0:1, page.mask, page.nonce, page.allowExternal?1:0, page.external?1:0, page.externalImages?1:0];
     handler(header.join('\t') + '\n' + page.html);
     await new Promise(resolve => setImmediate(resolve));
     handler();
@@ -2202,6 +2202,54 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(page["report"][5], 6)
         self.assertIn("Menu", page["before"])
         self.assertNotIn("Menu", page["text"])
+
+    def test_css_auto_replaces_image_dimensions_but_unspecified_sizes_use_html(self):
+        html = """
+        <style>.logo{display:block;width:auto;height:35px}
+        .scale{width:100%;height:auto}.default{width:auto;height:auto}</style>
+        <img src='/test.png' width=775 height=199 class=logo>
+        <img src='/test.png' width=775 height=199 class=scale>
+        <img src='/test.png' width=775 height=199 class=default>
+        <img src='/test.png' width=775 height=199>
+        <img src='/test.png' height=24>
+        <img src='/test.png' width=128 height=96 style='width:0;height:auto'>
+        """
+        page = dict(mode="READ", mask=11, nonce="", html=html, binary="image/png", image=True)
+        allowed, blocked = evaluate([page, dict(page, mask=9)])
+        self.assertEqual(
+            allowed["boxes"],
+            [[35, 35], ["100%", None], [16, None], [775, 199], [24, 24], [0, None]],
+        )
+        self.assertEqual(blocked["boxes"], [[775, 199]] * 4 + [[24, 24], [128, 96]])
+
+    def test_external_pictures_have_no_access_to_same_origin_images_or_fetch(self):
+        html = """
+        <img src='https://cdn.example.org/photo.jpg' width=128 height=96>
+        <img src='https://cdn.example.org/small.png' width=1 height=1>
+        <img src='https://cdn.example.org/other.png?share=1' width=100 height=100>
+        <img src='https://cdn.example.org/hidden.jpg' width=100 height=100 crossorigin=use-credentials>
+        <img src='/same-origin.jpg' width=96 height=48>
+        <script>fetch('https://cdn.example.org/photo.jpg').catch(()=>{});</script>
+        """
+        params = dict(
+            mode="ACTIVE",
+            mask=66,
+            nonce="",
+            binary="image/jpeg",
+            image=True,
+            html=html,
+            external=True,
+        )
+        allowed, disabled, unavailable = evaluate(
+            [
+                dict(**params, allowExternal=True, externalImages=True),
+                dict(**params, externalImages=True),
+                dict(**params, allowExternal=True),
+            ]
+        )
+        self.assertEqual(allowed["requests"], ["XIMAGE https://cdn.example.org/photo.jpg"])
+        self.assertEqual(disabled["requests"], [])
+        self.assertEqual(unavailable["requests"], [])
 
     def test_external_styles_do_not_grant_script_or_fetch_access(self):
         html = """

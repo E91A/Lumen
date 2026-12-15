@@ -25,7 +25,8 @@
         page.canLoadExternal = fields[10] === '1';
         page.external = !page.local && page.canLoadExternal && fields[9] === '1';
         page.forms = !protectedPage && !page.local && (mode === 'READ' || mode === 'ACTIVE');
-        page.images = !!(allowed & (rights.image | rights.dataImage));
+        page.externalImages = page.external && fields[11] === '1';
+        page.images = page.externalImages || !!(allowed & (rights.image | rights.dataImage));
         page.dataImages = !!(allowed & rights.dataImage);
         page.dataStyles = !!(allowed & rights.dataStyle);
         page.inlineStyle = !!(allowed & rights.inlineStyle);

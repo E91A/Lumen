@@ -38,12 +38,12 @@
             !(bytes instanceof ArrayBuffer) ||
             bytes.byteLength > 120 * 1024 ||
             !bytes.byteLength ||
-            !['IMAGE', 'FETCH'].includes(request.kind)
+            !['IMAGE', 'XIMAGE', 'FETCH'].includes(request.kind)
         )
             throw new TypeError('Invalid image response');
         if (request.integrity && !port.integrity(bytes, request.integrity, true))
             throw new TypeError('The resource failed its integrity check');
-        if (request.kind === 'IMAGE') return bytes;
+        if (request.kind !== 'FETCH') return bytes;
         const batch = 1 + pendingResources.filter(r => r.kind === 'FETCH').length;
         page.imageBatch = Math.max(page.imageBatch || 1, Math.min(12, batch));
         const received = port.now();

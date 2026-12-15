@@ -185,7 +185,7 @@
             page.scripts = false;
             page.noStyle = true;
             page.canRun = page.canLoadExternal = false;
-            page.external = false;
+            page.external = page.externalImages = false;
             page.images = false;
         }
         page.reduceStyles = page.scripts && !page.local && lastId > 512;

@@ -10,6 +10,7 @@ struct Host {
     wildcard: bool,
     style: bool,
     script: bool,
+    picture: bool,
 }
 
 impl Host {
@@ -19,6 +20,7 @@ impl Host {
         wildcard: false,
         style: false,
         script: false,
+        picture: false,
     };
 
     fn new(token: &str) -> Option<Self> {
@@ -63,7 +65,8 @@ impl Host {
 pub struct AssetPolicy {
     hosts: [Host; 16],
     open_style: bool,
-    sheets: links::Stylesheets,
+    open_picture: bool,
+    linked: links::Links,
     count: u8,
 }
 
@@ -72,7 +75,8 @@ impl Default for AssetPolicy {
         Self {
             hosts: [Host::EMPTY; 16],
             open_style: false,
-            sheets: links::Stylesheets::default(),
+            open_picture: false,
+            linked: links::Links::default(),
             count: 0,
         }
     }
@@ -81,46 +85,59 @@ impl Default for AssetPolicy {
 impl AssetPolicy {
     pub(crate) fn compile(header: &str) -> Self {
         let mut out = Self {
-            open_style: links::unrestricted(header),
+            open_style: links::unrestricted(header, Kind::Style),
+            open_picture: links::unrestricted(header, Kind::Picture),
             ..Self::default()
         };
-        for part in header.split(';') {
-            let mut list = part.split_ascii_whitespace();
-            let Some(name) = list.next() else {
+        let mut scripts = None;
+        let mut override_script = false;
+        for directive in header.split(';') {
+            let Some(name) = directive.split_ascii_whitespace().next() else {
                 continue;
             };
-            let style = name.eq_ignore_ascii_case("style-src");
-            let script = name.eq_ignore_ascii_case("script-src");
-            if name.eq_ignore_ascii_case("style-src-elem")
-                || name.eq_ignore_ascii_case("script-src-elem")
-            {
-                return Self {
-                    open_style: out.open_style,
-                    ..Self::default()
-                };
+            if name.eq_ignore_ascii_case("script-src") {
+                scripts = Some(directive);
             }
-            if !(style || script) {
-                continue;
-            }
-            for token in list {
-                let Some(mut item) = Host::new(token) else {
-                    continue;
-                };
-                if let Some(existing) = out.hosts[..usize::from(out.count)]
-                    .iter_mut()
-                    .find(|h| h.bytes == item.bytes && h.wildcard == item.wildcard)
-                {
-                    existing.style |= style;
-                    existing.script |= script;
-                } else if let Some(slot) = out.hosts.get_mut(usize::from(out.count)) {
-                    item.style = style;
-                    item.script = script;
-                    *slot = item;
-                    out.count += 1;
-                }
+            if name.eq_ignore_ascii_case("script-src-elem") {
+                override_script = true;
             }
         }
+        if !override_script {
+            out.include(scripts, Kind::Script);
+        }
+        out.include(links::effective(header, Kind::Style), Kind::Style);
+        out.include(links::effective(header, Kind::Picture), Kind::Picture);
         out
+    }
+
+    fn include(&mut self, source: Option<&str>, kind: Kind) {
+        let Some(source) = source else {
+            return;
+        };
+        for token in source.split_ascii_whitespace().skip(1) {
+            let Some(item) = Host::new(token) else {
+                continue;
+            };
+            let count = usize::from(self.count);
+            let host = if let Some(index) = self.hosts[..count]
+                .iter()
+                .position(|h| h.bytes == item.bytes && h.wildcard == item.wildcard)
+            {
+                &mut self.hosts[index]
+            } else if let Some(slot) = self.hosts.get_mut(count) {
+                *slot = item;
+                self.count += 1;
+                slot
+            } else {
+                continue;
+            };
+            match kind {
+                Kind::Style => host.style = true,
+                Kind::Script => host.script = true,
+                Kind::Picture => host.picture = true,
+                _ => (),
+            }
+        }
     }
 
     fn matches(&self, url: &Url, kind: Kind) -> bool {
@@ -133,22 +150,34 @@ impl AssetPolicy {
     pub(super) fn unprotected() -> Self {
         Self {
             open_style: true,
+            open_picture: true,
             ..Self::default()
         }
     }
 
     pub(super) fn bind(&mut self, host: &str, html: &str) {
-        self.sheets = links::Stylesheets::collect(html, host, |name| {
-            self.open_style
-                || self.hosts[..usize::from(self.count)]
-                    .iter()
-                    .any(|h| h.style && h.matches(name))
+        self.linked = links::Links::collect(html, host, |kind, name| {
+            let picture = kind == Kind::Picture;
+            let open = if picture {
+                self.open_picture
+            } else {
+                self.open_style
+            };
+            open || self.hosts[..usize::from(self.count)]
+                .iter()
+                .any(|h| h.matches(name) && if picture { h.picture } else { h.style })
         });
     }
 
+    pub fn external_images(&self) -> bool {
+        self.linked.images()
+    }
+
     pub fn offered(&self, html: &str) -> bool {
-        self.sheets.present()
-            || self.count > 0
+        self.linked.present()
+            || self.hosts[..usize::from(self.count)]
+                .iter()
+                .any(|h| h.script || h.style)
                 && (html.contains("https://") || html.contains("https:\\/\\/"))
                 && (html.contains(".css") || html.contains(".js"))
     }
@@ -168,6 +197,7 @@ impl Page<'_> {
         }
         let (op, value) = message.split_once(' ')?;
         let kind = match op {
+            "XIMAGE" => Kind::Picture,
             "XCSS" if value.split('?').next()?.ends_with(".css") => Kind::Style,
             "XSCRIPT" if self.scripts && (value.ends_with(".js") || value.ends_with(".mjs")) => {
                 Kind::Script
@@ -179,7 +209,12 @@ impl Page<'_> {
         if page.host == url.host || url.full() != value {
             return None;
         }
-        if kind == Kind::Style && links::path(&url.path) && policy.sheets.matches(html, value) {
+        let linked = match kind {
+            Kind::Picture => links::picture(&url.path),
+            Kind::Style => links::sheet(&url.path),
+            _ => false,
+        };
+        if linked && policy.linked.matches(html, kind, value) {
             return Some((kind, url, format!("https://{}", page.host)));
         }
         if !policy.matches(&url, kind) || !links::safe_path(&url.path) {
@@ -330,6 +365,69 @@ mod tests {
             let mut policy = AssetPolicy::unprotected();
             policy.bind("news.example.org", tag);
             assert!(!policy.offered(tag), "{tag}");
+        }
+    }
+
+    #[test]
+    fn only_a_sized_static_image_on_a_permitted_host_is_available() {
+        let html = r#"<img width="200" height="128" src="//assets.example.org/picture.jpg">"#;
+        let image = "XIMAGE https://assets.example.org/picture.jpg";
+        for (csp, allowed) in [
+            ("img-src *.example.org", true),
+            ("default-src https:", true),
+            ("default-src *.example.org", true),
+            ("img-src 'none'", false),
+            ("default-src 'self'", false),
+            ("img-src https://other.example.org", false),
+            ("default-src *; img-src 'self' data:", false),
+        ] {
+            let mut policy = AssetPolicy::compile(csp);
+            policy.bind("news.example.org", html);
+            assert_eq!(policy.external_images(), allowed);
+            let page = Page {
+                address: ADDRESS,
+                scripts: false,
+                external: Some((&policy, html.as_bytes())),
+            };
+            assert_eq!(page.external_request(image).is_some(), allowed, "{csp}");
+            assert!(page
+                .external_request("XIMAGE https://assets.example.org/other.jpg")
+                .is_none());
+            assert!(page
+                .external_request("XIMAGE https://assets.example.org/picture.jpg?v=1")
+                .is_none());
+            assert!(page
+                .external_request("FETCH https://assets.example.org/picture.jpg")
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn excludes_small_credentialed_and_unlisted_remote_images() {
+        for attrs in [
+            "width=1 height=1",
+            "width=99 height=1",
+            "width=20 height=5",
+            "width=200",
+            "height=200",
+            "width=64 height=64 crossorigin=use-credentials",
+        ] {
+            let html = format!("<img {attrs} src='https://cdn.example.net/ok.jpg'>");
+            let mut policy = AssetPolicy::unprotected();
+            policy.bind("news.example.org", &html);
+            assert!(!policy.external_images(), "{attrs}");
+        }
+        for path in [
+            "beacon.gif",
+            "tiny.png?ref=test",
+            "logo.svg#press",
+            "other.js",
+            "icons/../profile.jpg",
+        ] {
+            let html = format!("<img width=32 height=64 src='https://cdn.example.net/{path}'>");
+            let mut policy = AssetPolicy::unprotected();
+            policy.bind("news.example.org", &html);
+            assert!(!policy.external_images(), "{path}");
         }
     }
 }
