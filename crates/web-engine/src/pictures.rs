@@ -1,4 +1,5 @@
 mod gif;
+mod raster;
 mod scale;
 mod webp;
 
@@ -6,9 +7,7 @@ use alloc::vec::Vec;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use lumen_page_wire::{Bounds, Builder, MAX_RASTER_BYTES};
 use sha2::{Digest, Sha256};
-use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
-use zune_jpeg::JpegDecoder;
-use zune_png::PngDecoder;
+use zune_core::colorspace::ColorSpace;
 
 const MAX_ENTRIES: usize = 24;
 const MAX_INPUT: usize = 120 * 1024;
@@ -21,6 +20,7 @@ pub struct Pictures {
     decoded: Vec<Picture>,
     binaries: Vec<([u8; 32], u32)>,
     used: usize,
+    preview_pixels: usize,
     image_room: usize,
     thumbnail: usize,
 }
@@ -75,52 +75,6 @@ fn limited_bitmap(
     })
 }
 
-fn decode(data: &[u8]) -> Option<Bitmap> {
-    if data.is_empty() || data.len() > MAX_INPUT {
-        return None;
-    }
-    let options = DecoderOptions::new_safe()
-        .set_use_unsafe(false)
-        .set_strict_mode(true)
-        .set_max_width(MAX_EDGE)
-        .set_max_height(MAX_EDGE)
-        .inflate_set_limit(8 * MAX_PIXELS + MAX_EDGE * 8)
-        .png_set_confirm_crc(true)
-        .png_set_strip_to_8bit(true)
-        .png_set_decode_animated(false)
-        .jpeg_set_max_scans(20)
-        .jpeg_set_out_colorspace(ColorSpace::RGB);
-    let stream = ZCursor::new(data);
-    if data.starts_with(b"GIF") {
-        gif::decode(data)
-    } else if data.starts_with(b"RIFF") {
-        webp::decode(data)
-    } else if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        let mut reader = PngDecoder::new_with_options(stream, options);
-        reader.decode_headers().ok()?;
-        let mut output = buffer(
-            reader.dimensions()?,
-            reader.output_buffer_size()?,
-            reader.colorspace()?,
-        )?;
-        reader.decode_into(&mut output.samples).ok()?;
-        Some(output)
-    } else if data.starts_with(b"\xff\xd8\xff") {
-        let mut reader = JpegDecoder::new_with_options(stream, options);
-        reader.decode_headers().ok()?;
-        let mut output = limited_bitmap(
-            reader.dimensions()?,
-            reader.output_buffer_size()?,
-            reader.output_colorspace()?,
-            MAX_JPEG_PIXELS,
-        )?;
-        reader.decode_into(&mut output.samples).ok()?;
-        Some(output)
-    } else {
-        None
-    }
-}
-
 fn alpha_mask(pixels: &mut [u8], color: u32) {
     let [a, r, g, b] = color.to_be_bytes();
     for pixel in pixels.chunks_exact_mut(4) {
@@ -160,14 +114,19 @@ impl Bitmap {
         }
     }
 
+    fn draw_into(&self, target: &mut Picture, samples: usize) {
+        scale::reduce(
+            [self.width, self.height],
+            [target.width as usize, target.height as usize],
+            |x, y| self.pixel(x, y),
+            &mut target.rgba,
+            samples,
+        );
+    }
+
     fn fit(self, budget: usize) -> Option<Picture> {
         let pixels = self.width * self.height;
-
-        let limit = (budget / 4).min(MAX_RASTER_BYTES / 8);
-        if limit < pixels.min(1024) {
-            return None;
-        }
-        if self.channels == 4 && pixels <= limit {
+        if self.channels == 4 && pixels <= (budget / 4).min(MAX_RASTER_BYTES / 8) {
             return Some(Picture {
                 labels: Vec::new(),
                 width: self.width as u16,
@@ -175,23 +134,29 @@ impl Bitmap {
                 rgba: self.samples,
             });
         }
+        let mut target = Picture::scaled(self.width, self.height, budget)?;
+        self.draw_into(&mut target, MAX_EDGE);
+        Some(target)
+    }
+}
+
+impl Picture {
+    fn scaled(w: usize, h: usize, budget: usize) -> Option<Self> {
+        let limit = (budget / 4).min(MAX_RASTER_BYTES / 8);
+        let pixels = w * h;
+        if limit < pixels.min(1024) {
+            return None;
+        }
         let scale = libm::sqrtf(limit as f32 / pixels as f32).min(1.0);
-        let width = (self.width as f32 * scale).max(1.0) as usize;
-        let height = (self.height as f32 * scale).max(1.0) as usize;
+        let width = (w as f32 * scale).max(1.0) as usize;
+        let height = (h as f32 * scale).max(1.0) as usize;
         if width * height > limit {
             return None;
         }
         let mut rgba = Vec::new();
         rgba.try_reserve_exact(width * height * 4).ok()?;
         rgba.resize(width * height * 4, 0);
-        scale::reduce(
-            [self.width, self.height],
-            [width, height],
-            |x, y| self.pixel(x, y),
-            &mut rgba,
-            MAX_EDGE,
-        );
-        Some(Picture {
+        Some(Self {
             labels: Vec::new(),
             width: width as u16,
             height: height as u16,
@@ -256,9 +221,7 @@ impl Pictures {
             || data.starts_with(b"RIFF")
             || data.starts_with(b"GIF")
         {
-            let bitmap = decode(data)?;
-            let natural = (bitmap.width, bitmap.height);
-            self.retain(bitmap, natural, count)
+            self.raster(data, count)
         } else {
             self.vector(data, count)
         }
@@ -320,8 +283,15 @@ impl Pictures {
         (width, height): (usize, usize),
         count: usize,
     ) -> Option<u32> {
-        let dimensions = (((width - 1) as u32) << 11) | (height - 1) as u32;
         let picture = bitmap.fit(self.allowance(count))?;
+        self.store(picture, (width, height))
+    }
+
+    fn store(&mut self, picture: Picture, (width, height): (usize, usize)) -> Option<u32> {
+        if picture.rgba.len() > self.remaining() || self.decoded.len() >= MAX_ENTRIES {
+            return None;
+        }
+        let dimensions = (((width - 1) as u32) << 11) | (height - 1) as u32;
         self.used += picture.rgba.len();
         self.decoded.push(picture);
         Some((self.decoded.len() as u32) << 22 | dimensions)

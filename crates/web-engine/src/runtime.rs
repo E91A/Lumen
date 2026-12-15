@@ -1,4 +1,7 @@
-use crate::{channel::grow, pool::Pool};
+use crate::{
+    channel::{grow, trim},
+    pool::{Pool, Pools},
+};
 use core::{
     alloc::{GlobalAlloc, Layout},
     cell::UnsafeCell,
@@ -6,17 +9,31 @@ use core::{
 };
 const C_ALIGNMENT: usize = 16;
 
-struct Heap(UnsafeCell<Pool<'static>>);
+struct Heap(UnsafeCell<Pools<'static>>);
 
 unsafe impl Sync for Heap {}
 
 #[global_allocator]
-static HEAP: Heap = Heap(UnsafeCell::new(Pool::new()));
+static HEAP: Heap = Heap(UnsafeCell::new(Pools::new()));
 
 pub unsafe fn init(address: *mut u8, len: usize) {
     if !unsafe { (*HEAP.0.get()).init(address, len) } {
         crate::channel::fail(9);
     }
+}
+
+pub fn temporary(required: usize, work: impl FnOnce() -> Option<()>) -> Option<()> {
+    if !unsafe { (*HEAP.0.get()).begin(required, grow) } {
+        return None;
+    }
+    let result = work();
+    let Some(retained) = (unsafe { (*HEAP.0.get()).finish() }) else {
+        crate::channel::fail(9);
+    };
+    if !trim(retained) {
+        crate::channel::fail(9)
+    }
+    result
 }
 
 unsafe impl GlobalAlloc for Heap {

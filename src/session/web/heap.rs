@@ -100,6 +100,34 @@ impl Heap {
         Ok(self.committed())
     }
 
+    pub fn trim(
+        &mut self,
+        retained: usize,
+        arena: &mut Arena,
+        map: &mut ProcessMap,
+    ) -> Result<(), Failure> {
+        let before = self.committed();
+        if retained < INITIAL
+            || !retained.is_multiple_of(BLOCK)
+            || !map.unmap_heap(retained, before)
+        {
+            return Err(Failure::Protocol);
+        }
+        while self.committed() > retained {
+            let bytes = self.region.pop().ok_or(Failure::Protocol)?;
+            bytes.zeroize();
+            arena.release(bytes);
+        }
+        if cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
+            crate::log!(
+                "WEB temporary_kib={} retained_kib={}",
+                (before - retained) / 1024,
+                retained / 1024
+            );
+        }
+        Ok(())
+    }
+
     pub fn remap(&mut self, map: &mut ProcessMap) -> bool {
         self.region
             .blocks()

@@ -303,6 +303,11 @@ impl Worker {
                 self.reply(result as u64);
                 Ok(Trap::Yield)
             }
+            7 if f.rcx <= MAX_HEAP as u64 => {
+                self.heap.trim(f.rcx as usize, arena, &mut self.map)?;
+                self.reply(f.rcx);
+                Ok(Trap::Yield)
+            }
             _ => Err(Failure::Protocol),
         }
     }

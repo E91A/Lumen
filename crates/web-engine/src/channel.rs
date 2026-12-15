@@ -59,6 +59,11 @@ pub fn grow(minimum: usize) -> usize {
 }
 
 #[cfg(not(test))]
+pub fn trim(retained: usize) -> bool {
+    call(7, retained as u64, 0, 0) == retained as u64
+}
+
+#[cfg(not(test))]
 #[no_mangle]
 extern "C" fn web_heap_limit() -> usize {
     call(6, 0, 0, 0) as usize

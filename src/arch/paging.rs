@@ -380,6 +380,37 @@ impl ProcessMap {
         true
     }
 
+    pub fn unmap_heap(&mut self, start: usize, end: usize) -> bool {
+        if !self.web
+            || start >= end
+            || !(start | end).is_multiple_of(PAGE)
+            || end > lumen_page_wire::MAX_HEAP
+        {
+            return false;
+        }
+        let mut address = WEB_HEAP + start;
+        while address < WEB_HEAP + end {
+            let mut table = self.root;
+            for shift in [39, 30, 21] {
+                let link = table.get((address >> shift) & 511);
+                if link & (PRESENT | USER | LARGE) != PRESENT | USER {
+                    return false;
+                }
+                table = Table((link & ADDRESS) as *mut u64);
+            }
+            let count = ((WEB_HEAP + end - address) / PAGE).min(ENTRIES - ((address >> 12) & 511));
+            for _ in 0..count {
+                let slot = (address >> 12) & 511;
+                if table.get(slot) & (PRESENT | USER | DATA) != PRESENT | USER | DATA {
+                    return false;
+                }
+                table.set(slot, 0);
+                address += PAGE;
+            }
+        }
+        true
+    }
+
     pub fn rebuild(
         &mut self,
         kernel: &KernelMap,

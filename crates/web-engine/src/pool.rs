@@ -1,8 +1,12 @@
+mod transient;
+
 use core::{
     alloc::Layout,
     ptr::{self, NonNull},
 };
 use rlsf::Tlsf;
+#[cfg(not(test))]
+pub(crate) use transient::Pools;
 
 type TlsfPool<'a> = Tlsf<'a, u64, u32, 64, 32>;
 const PAGE: usize = 4096;

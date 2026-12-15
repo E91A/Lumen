@@ -26,13 +26,13 @@ input { width: 250px; height: 42px; margin: 12px; }
 <form method="get" action="/find"><input name="q" id="value" maxlength="6" aria-label="Number" placeholder="Enter a number">
 <button hidden type="submit" id="lookup">Search</button></form>
 <div style="display:flex;gap:12px">
-<img alt="PNG" width="72" height="48" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAE0lEQVR42mMUSrvcwQAFTAxIAAAqRQHXteUNYQAAAABJRU5ErkJggg==">
-<img alt="JPEG" width="72" height="48" src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAACAAMDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCMAGv3/9k=">
+<img alt="PNG" width="72" height="48" src="preview:PNG">
+<img alt="JPEG" width="72" height="48" src="preview:JPEG">
 <svg width="72" height="48" viewBox="0 0 36 24">
 <path fill="#f3a927" d="M0 0 H36 V24 H0Z"/><script>window.svgRan=true</script></svg>
 <div style="width:72px;height:48px;filter:invert(100%);background-image:linear-gradient(transparent,transparent),url('data:image/svg+xml,%3Csvg%20viewBox%3D%220%200%2072%2096%22%3E%3Crect%20width%3D%2272%22%20height%3D%2296%22%20fill%3D%22red%22%2F%3E%3Csvg%20y%3D%2248%22%20width%3D%2272%22%20height%3D%2248%22%20viewBox%3D%220%200%2036%2024%22%3E%3Crect%20width%3D%2236%22%20height%3D%2224%22%20fill%3D%22%23b98b66%22%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E');background-position:0 -48px;background-repeat:no-repeat"></div>
 <img alt="Lossless" width="72" height="48" src="data:image/webp;base64,UklGRhgAAABXRUJQVlA4TAwAAAAvA8AAAChkQxre/wA=">
-<img alt="Lossy" width="72" height="48" src="data:image/webp;base64,UklGRjYAAABXRUJQVlA4ICoAAADwAACdASoEAAQAAkA0AAANwP7Xlf//nEv/oF/4C9D///z8z/+B//dPcAA=">
+<img alt="Lossy" width="72" height="48" src="preview:Lossy">
 <img alt="Palette" width="72" height="48" src="data:image/gif;base64,R0lGODlhAQABAIAAABG7iAAAACwAAAAAAQABAAACAkQBADs=">
 <img alt="Unsupported" width="72" height="48" src="data:image/png;base64,YmFk">
 </div>
@@ -97,9 +97,9 @@ document.addEventListener('DOMContentLoaded', async function () {
         matchMedia('(height > 0fish)').matches || !matchMedia('(resolution: 96dpi)').matches) return;
     if (n !== 80 || window.svgRan || typeof __lumen !== 'undefined') return;
     const pictures=document.querySelectorAll('img');
-    if (pictures[0].naturalWidth!==3 || pictures[1].naturalHeight!==2 ||
+    if (pictures[0].naturalWidth!==640 || pictures[1].naturalHeight!==624 ||
         document.querySelector('img[alt=Lossless]').naturalWidth!==4 ||
-        document.querySelector('img[alt=Lossy]').naturalHeight!==4 ||
+        document.querySelector('img[alt=Lossy]').naturalHeight!==432 ||
         document.querySelector('img[alt=Palette]').naturalWidth!==1 ||
         document.querySelector('img[alt=Unsupported]').naturalWidth!==0) return;
     try {
@@ -423,7 +423,7 @@ def local(g, p, total):
             ((429, 377), (243, 169, 39)),
             ((513, 377), (70, 116, 153)),
             ((597, 377), (33, 144, 225)),
-            ((681, 377), (33, 144, 225)),
+            ((681, 377), (113, 183, 235)),
             ((765, 377), (17, 187, 136)),
             ((550, 414), (91, 55, 160)),
             ((269, 444), (212, 44, 66)),
@@ -441,6 +441,11 @@ def local(g, p, total):
     )
     p.click(895, 649)
     pixel(g, "web-file-active", (361, 233), (7, 109, 66))
+    releases = re.findall(r"WEB temporary_kib=(\d+) retained_kib=(\d+)", g.log())
+    if ("WEB heap_kib=" in g.log() or releases) and len(releases) < 6:
+        raise AssertionError("Expected temporary PNG, JPEG and WebP pools in both page processes")
+    if releases:
+        print("PASS  image buffers reclaimed before closing the page", releases, flush=True)
     p.click(309, 320)
     g.type_text("42")
     pixel(g, "web-file-input", (361, 233), (36, 100, 190))
@@ -551,13 +556,33 @@ def local(g, p, total):
         raise AssertionError(g.log()[-1200:])
     print("PASS  another process ran during a runaway script and the page was stopped", flush=True)
 
+def preview_page():
+    from base64 import b64encode
+    from io import BytesIO
+
+    samples = (
+        (b"PNG", "PNG", (640, 480), (3, 92, 209, 128)),
+        (b"JPEG", "JPEG", (864, 624), (202, 57, 79)),
+        (b"Lossy", "WEBP", (800, 432), (33, 144, 225, 160)),
+    )
+    page = PAGE
+    for label, kind, size, color in samples:
+        data = BytesIO()
+        mode = "RGB" if kind == "JPEG" else "RGBA"
+        Image.new(mode, size, color).save(data, format=kind, quality=95)
+        url = (
+            b"data:image/" + kind.lower().encode("ascii") + b";base64," + b64encode(data.getvalue())
+        )
+        page = page.replace(b"preview:" + label, url)
+    return page
+
 def run():
     with Guest(image=ISO, sound="off") as guest:
         home(guest, Pointer(guest))
     with tempfile.TemporaryDirectory(dir=OUT) as directory:
         disk = Path(directory) / "web-test.img"
         files = [
-            (b"DEMO    HTM", "Browser test.html", PAGE),
+            (b"DEMO    HTM", "Browser test.html", preview_page()),
             (b"LAYOUT  HTM", "Layout test.html", STYLESHEET),
             (b"MUTATE  HTM", "Live styles.html", MUTATION),
             (b"OBSERVE HTM", "Measured elements.html", OBSERVE),
