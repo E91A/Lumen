@@ -41,11 +41,30 @@
         return value;
     }
 
-    function inlineVector(element, markup) {
+    function vectorColors(element, markup) {
+        if (markup.includes('var(')) {
+            const vars = element._computed.vars;
+            let quota = 128;
+            markup = markup.replace(
+                /(\s(?:fill|stroke|color|stop-color)\s*=\s*)(["'])([^"'<>\n]{1,256})\2/gi,
+                (original, start, quote, value) => {
+                    if (!value.includes('var(') || --quota < 0) return original;
+                    const ink = color(resolveVars(value, vars), -1);
+                    if (ink === -1) return original;
+                    const hex = (ink & 0xffffff).toString(16).padStart(6, '0');
+                    const alpha = (ink >>> 24).toString(16).padStart(2, '0');
+                    return start + quote + '#' + hex + (alpha === 'ff' ? '' : alpha) + quote;
+                }
+            );
+        }
         if (!element.hasAttribute('color') && /currentColor/i.test(markup)) {
             const color = (element._computed.ink & 0xffffff).toString(16).padStart(6, '0');
             markup = markup.replace(/^<svg\b/i, '<svg color="#' + color + '"');
         }
+        return markup;
+    }
+
+    function inlineVector(markup) {
         if (smallVectors.has(markup)) return smallVectors.get(markup);
         const picture = decodeImage(markup, true);
         if (markup.length <= 2048 && smallVectors.size < 32) smallVectors.set(markup, picture);
@@ -55,17 +74,20 @@
     function updateVector(element) {
         if (page.noStyle) return;
         const previous = pictureNodes.get(element);
-        if (vectorSources.has(element)) {
-            const picture = inlineVector(element, vectorSources.get(element));
-            vectorSources.delete(element);
-            pictureNodes.set(element, { complete: true, picture });
-            return;
+        const source = vectorSources.get(element);
+        let raw = source;
+        if (!raw) {
+            if (!page.scripts || !element.firstElementChild || element.ownerSVGElement) return;
+            raw = attempt(() => vectorMarkup(element));
         }
-        if (!page.scripts || !element.firstElementChild || element.ownerSVGElement) return;
-        const markup = attempt(() => vectorMarkup(element));
-        if (!markup || markup === previous?.markup) return;
-        const picture = inlineVector(element, markup);
-        pictureNodes.set(element, { complete: true, picture, markup });
+        if (!raw) return;
+        const markup = vectorColors(element, raw);
+        if (markup === previous?.markup) return;
+        const dynamic =
+            !source || (raw.length <= 8192 && (/currentColor/i.test(raw) || raw.includes('var(')));
+        if (!dynamic) vectorSources.delete(element);
+        const picture = inlineVector(markup);
+        pictureNodes.set(element, { complete: true, picture, markup: dynamic ? markup : undefined });
     }
 
     function updateImage(element) {

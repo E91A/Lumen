@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 async function test(page) {
-    const requests = [];
+    const requests = [], vectors=[];
     let frame, report, clock = 10, pending = [], draws = 0;
     const context = vm.createContext({});
     const evaluate = source => vm.runInContext(source, context, {timeout: 2000});
@@ -20,7 +20,10 @@ async function test(page) {
         stage() {},
         collect() {},
         now: () => clock,
-        image: () => page.image ? (1<<22)|(15<<11)|15:0,
+        image(data,vector) {
+            if(page.image&&vector)vectors.push(data);
+            return page.image ? (1<<22)|(15<<11)|15:0;
+        },
         bounds: () => null,
         schedule() {},
         draw(text, batch) {
@@ -75,7 +78,7 @@ async function test(page) {
     const anchored = frame.anchor == null ? null : frame.nodes[frame.anchor]?.runs?.map(r=>r.text).join('');
     const cells = frame.nodes.filter(n=>n.css?.row&&n.css.column).map(n=>[(n.runs||[]).map(r=>r.text).join('').trim(),n.css.row,n.css.column,n.css.padding,n.background]);
     const masks=frame.nodes.filter(n=>n.texture?.mask).map(n=>[n.texture.mask,n.texture.fit,n.texture.repeat,n.background]);
-    return {text, rows, cells, masks, anchored, waiting, draws, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    return {text, rows, cells, masks, vectors, anchored, waiting, draws, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -468,6 +471,23 @@ class DocumentPolicy(unittest.TestCase):
         )
         self.assertIn([20, 49], sizes)
         self.assertEqual(len(sizes), 3)
+
+    def test_vector_paints_resolve_only_color_tokens(self):
+        html = """
+        <p>Theme</p><div style="--ink:rgb(8,96,226);--unsafe:url(#x);">
+          <svg width="20" height="20" color="#ccc">
+              <rect width="20" height="20" fill="var(--ink)" stroke="var(--unsafe)"/>
+              <path fill="var(--not-set, #040506)" d="M0 0 L1 0"/>
+          </svg>
+        </div>
+        """
+        page = evaluate([dict(mode="READ", mask=18, nonce="", html=html, image=True)])[0]
+        self.assertEqual(len(page["vectors"]), 1)
+        vector = page["vectors"][0]
+        self.assertIn('fill="#0860e2"', vector)
+        self.assertIn('fill="#040506"', vector)
+        self.assertIn('stroke="var(--unsafe)"', vector)
+        self.assertNotIn("url(#x)", vector)
 
     def test_alpha_masks_need_data_image_permission_and_a_solid_fill(self):
         html = """
