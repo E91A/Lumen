@@ -54,6 +54,10 @@ RATINGS = {
 }
 
 NAMES = {
+    "notepadpp": "Notepad++",
+    "xfce": "Xfce",
+    "osm": "OSM",
+    "openoffice": "OpenOffice",
     "winehq": "WineHQ",
     "reactos": "ReactOS",
     "7zip": "7-Zip",
