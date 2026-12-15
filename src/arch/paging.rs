@@ -291,6 +291,7 @@ impl KernelMap {
             root.verify_pool(bank.base, bank.bytes);
         }
         let table_pages = pool.finish(arena);
+        arena.activate_firmware_pages();
         Self {
             root,
             low,

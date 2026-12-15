@@ -16,7 +16,7 @@ pub fn init(arena: &mut Arena) {
 
         cr0 = (cr0 | (1 << 16) | (1 << 5) | 2) & !0xc;
 
-        cr4 = (cr4 | (3 << 9)) & !((1 << 18) | (1 << 16));
+        cr4 = (cr4 | (3 << 9)) & !((1 << 18) | (1 << 16) | (1 << 7));
         asm!("mov cr0, {}", "mov cr4, {}", "fninit", in(reg) cr0, in(reg) cr4);
         assert!(
             core::arch::x86_64::__cpuid(0x8000_0001).edx & (1 << 20) != 0,

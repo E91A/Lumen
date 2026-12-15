@@ -26,7 +26,7 @@ def check(ram, *, web=False):
             g.type_text("hello.exe\n")
             g.wait("APP exit=hello.exe code=0", after=start, timeout=16)
         sizes = re.search(r"DESKTOP ready ticks=\d+ used=(\d+)KiB", g.log())
-        pool = re.search(r"UEFI page pool=(\d+)KiB banks=(\d+)", g.log())
+        pool = re.search(r"KERNEL page pool=(\d+)KiB banks=(\d+)", g.log())
         if not sizes or int(sizes[1]) > 20480 or not pool:
             raise AssertionError(g.log()[-1300:])
         if "KERNEL PANIC" in g.log() or "APP fault=" in g.log():

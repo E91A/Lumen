@@ -3,12 +3,17 @@ use super::io;
 use crate::log;
 use core::{arch::asm, ptr::null_mut};
 use lumen::devices::pixel::Format;
+pub use lumen::pages::firmware::Region;
+use lumen::pages::firmware::{self, Descriptor};
 use lumen::storage::{BootKind, Record};
 type Handle = usize;
 type Status = usize;
 const ERROR: usize = 1 << 63;
 const UNSUPPORTED: Status = ERROR | 3;
-pub const MAX_BANKS: usize = 5;
+pub const BOOT_BANKS: usize = 5;
+const EXTRA_BANKS: usize = 8;
+pub const MAX_BANKS: usize = BOOT_BANKS + EXTRA_BANKS;
+const TARGET_BYTES: usize = 96 * 1024 * 1024;
 const ARENA_MIB: [usize; 32] = [
     112, 96, 80, 72, 64, 56, 48, 44, 40, 36, 32, 28, 26, 24, 22, 20, 19, 18, 16, 14, 12, 11, 10, 9,
     8, 7, 6, 5, 4, 3, 2, 1,
@@ -126,12 +131,6 @@ pub struct Video {
     pub format: Format,
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct Region {
-    pub base: usize,
-    pub bytes: usize,
-}
-
 #[derive(Clone, Copy)]
 pub struct Boot {
     pub image: usize,
@@ -244,12 +243,12 @@ unsafe fn prepare(image: Handle, system: *const SystemTable) -> Option<(Boot, us
     let mut banks = [Region::default(); MAX_BANKS];
     let mut total = 0usize;
 
-    let minimum = 76 * 1024 * 1024 + extra * PAGE;
-    for (i, bank) in banks.iter_mut().enumerate() {
+    let target = 76 * 1024 * 1024 + extra * PAGE;
+    for (i, bank) in banks[..BOOT_BANKS].iter_mut().enumerate() {
         let more = if i == 0 { extra } else { 0 };
         let Some(region) = ARENA_MIB.into_iter().find_map(|mib| {
             let pages = mib * 1024 * 1024 / PAGE + more;
-            if i != 0 && pages * PAGE > minimum - total {
+            if i != 0 && pages * PAGE > target - total {
                 return None;
             }
             reserve(bs, pages).map(|base| Region {
@@ -261,7 +260,7 @@ unsafe fn prepare(image: Handle, system: *const SystemTable) -> Option<(Boot, us
         };
         total += region.bytes;
         *bank = region;
-        if total >= minimum {
+        if total >= target {
             break;
         }
     }
@@ -336,6 +335,49 @@ unsafe fn prepare(image: Handle, system: *const SystemTable) -> Option<(Boot, us
     Some((boot, map))
 }
 
+unsafe fn collect_memory(boot: &mut Boot, map: usize, length: usize, step: usize) {
+    let count = length / step;
+    let descriptors = (0..count).map(|i| {
+        let entry = (map + i * step) as *const u64;
+        Descriptor {
+            kind: entry.cast::<u32>().read(),
+            base: entry.add(1).read() as usize,
+            pages: entry.add(3).read() as usize,
+            attributes: entry.add(4).read(),
+        }
+    });
+    let total = descriptors
+        .clone()
+        .filter(|d| matches!(d.kind, 1..=7 | 9 | 10))
+        .fold(0usize, |n, d| n.saturating_add(d.pages));
+    boot.memory_mib = total.saturating_add(128) / 256;
+
+    let reserved = boot.banks.iter().map(|r| r.bytes).sum::<usize>();
+    let budget = TARGET_BYTES.saturating_sub(reserved);
+    if budget == 0 {
+        return;
+    }
+    let mut protected = [Region::default(); BOOT_BANKS + 3];
+    protected[..BOOT_BANKS].copy_from_slice(&boot.banks[..BOOT_BANKS]);
+    protected[BOOT_BANKS] = Region {
+        base: boot.image,
+        bytes: boot.image_bytes.next_multiple_of(PAGE),
+    };
+    protected[BOOT_BANKS + 1] = Region {
+        base: map,
+        bytes: FIXED_PAGES * PAGE,
+    };
+    let video = boot.video;
+    let scanout = (video.stride * video.height).max(1920 * 1080) * video.format.bytes();
+    protected[BOOT_BANKS + 2] = Region {
+        base: video.address,
+        bytes: scanout,
+    };
+    if let Some(extra) = firmware::reusable::<EXTRA_BANKS>(descriptors, &protected, budget) {
+        boot.banks[BOOT_BANKS..].copy_from_slice(&extra);
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "efiapi" fn efi_main(image: Handle, system: *const SystemTable) -> Status {
     if io::in_qemu() {
@@ -361,18 +403,12 @@ pub unsafe extern "efiapi" fn efi_main(image: Handle, system: *const SystemTable
         {
             break;
         }
-        let mut ram_pages = 0usize;
-        for offset in (0..length / step).map(|i| i * step) {
-            let d = (map + offset) as *const u64;
-            let kind = d.cast::<u32>().read();
-            if matches!(kind, 1..=7 | 9 | 10) {
-                ram_pages += d.add(3).read() as usize;
-            }
-        }
-        boot.memory_mib = (ram_pages + 128) / 256;
         if (bs.exit_boot_services)(image, key) == 0 {
             asm!("cli", options(nostack, nomem));
 
+            if version == 1 {
+                collect_memory(&mut boot, map, length, step);
+            }
             let param = map as *mut Boot;
             param.write(boot);
             asm!(

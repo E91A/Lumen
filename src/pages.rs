@@ -1,4 +1,5 @@
 mod banks;
+pub mod firmware;
 mod window;
 pub use banks::{Banks, Location};
 pub use window::PageWindow;

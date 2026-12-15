@@ -1,4 +1,4 @@
-use super::uefi::{Boot, Region, MAX_BANKS};
+use super::uefi::{Boot, Region, BOOT_BANKS, MAX_BANKS};
 use lumen::{
     pages::{Banks, Location},
     profile::vault::{Block, MEMORY_KIB},
@@ -18,9 +18,14 @@ pub struct Arena {
 impl Arena {
     pub unsafe fn from_boot(boot: &Boot) -> Self {
         let banks = boot.banks;
-        let counts = banks.map(|bank| {
+        let counts = core::array::from_fn(|i| {
+            let bank = banks[i];
             assert!(bank.base.is_multiple_of(PAGE) && bank.bytes.is_multiple_of(PAGE));
-            bank.bytes / PAGE
+            if i < BOOT_BANKS {
+                bank.bytes / PAGE
+            } else {
+                0
+            }
         });
         let source = boot.source_bank;
         let pinned = (boot.source_bytes > 0).then_some((source, boot.source_bytes.div_ceil(PAGE)));
@@ -45,6 +50,19 @@ impl Arena {
             initialized,
             protected: 0,
         }
+    }
+
+    pub unsafe fn activate_firmware_pages(&mut self) {
+        for (index, bank) in self.banks.iter().enumerate().skip(BOOT_BANKS) {
+            if bank.bytes != 0 {
+                assert!(self.pool.attach(index, bank.bytes / PAGE));
+            }
+        }
+        crate::log!(
+            "KERNEL page pool={}KiB banks={}",
+            (self.available() + self.allocated()) / 1024,
+            self.banks.iter().filter(|r| r.bytes > 0).count()
+        );
     }
 
     pub fn installer(&self) -> &[u8] {

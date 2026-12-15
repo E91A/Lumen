@@ -27,6 +27,17 @@ impl<const N: usize> Banks<N> {
         Self { pools, peak }
     }
 
+    pub fn attach(&mut self, bank: usize, pages: usize) -> bool {
+        let Some(pool) = self.pools.get_mut(bank) else {
+            return false;
+        };
+        if pool.capacity != 0 || pages == 0 {
+            return false;
+        }
+        *pool = Pages::new(pages);
+        true
+    }
+
     pub fn used(&self) -> usize {
         self.pools.iter().map(Pages::used).sum()
     }
@@ -55,6 +66,8 @@ impl<const N: usize> Banks<N> {
         }
         if first < reserve {
             0
+        } else if second >= reserve {
+            first
         } else {
             (first - reserve).max(second)
         }
@@ -150,6 +163,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn attaching_a_new_bank_preserves_live_allocations_and_the_high_water_mark() {
+        let mut banks = Banks::new([20, 0], Some((0, 5)));
+        let first = banks.take(7, 0).unwrap();
+        assert_eq!(banks.available(), 8);
+        assert!(!banks.attach(0, 30));
+        assert!(!banks.attach(2, 30));
+        assert!(!banks.attach(1, 0));
+        assert!(banks.attach(1, 20));
+        assert_eq!(banks.available(), 28);
+        assert_eq!(banks.peak(), 12);
+        assert_eq!(banks.used(), 12);
+        assert!(banks.release(first, 7));
+        assert_eq!(banks.take(20, 15), Some(Location { bank: 1, page: 0 }));
+    }
+
+    #[test]
     fn growth_needs_a_disjoint_suffix_and_preserves_a_password_bank() {
         let mut banks = Banks::new([20, 13], None);
         let first = banks.take(5, 16).unwrap();
@@ -214,12 +243,21 @@ mod tests {
     fn a_reserved_block_can_be_in_another_bank() {
         for reserve in 0..=17 {
             for request in 1..=21 {
-                let mut set = Banks::new([6, 9, 16, 2], None);
-                let limit = if reserve <= 16 {
-                    (16 - reserve).max(9)
-                } else {
-                    0
-                };
+                let sizes = [6usize, 9, 16, 2];
+                let mut set = Banks::new(sizes, None);
+                let limit = (1..=16)
+                    .rev()
+                    .find(|&n| {
+                        (0..sizes.len()).any(|i| {
+                            if sizes[i] < n {
+                                return false;
+                            }
+                            let mut free = sizes;
+                            free[i] -= n;
+                            free.into_iter().any(|count| count >= reserve)
+                        })
+                    })
+                    .unwrap_or(0);
                 assert_eq!(set.largest(reserve), limit);
                 let slot = set.take(request, reserve);
                 assert_eq!(slot.is_some(), request <= limit);
