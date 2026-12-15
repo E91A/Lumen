@@ -322,8 +322,12 @@ impl Client {
         }
     }
 
+    pub fn needs_transfer(&self) -> bool {
+        self.visit.is_some()
+    }
+
     pub fn idle(&self) -> bool {
-        self.visit.is_none()
+        !self.needs_transfer()
             && self.idle.is_none()
             && self.reply.is_empty()
             && self.payload.is_empty()
@@ -826,6 +830,7 @@ mod tests {
             c.request(request, 3, time, random, &mut nic);
             assert!(c.poll(3, &mut nic).unwrap().starts_with("ERROR\t"));
             assert!(c.poll(50_000, &mut nic).is_none());
+            assert!(!c.needs_transfer());
             assert!(matches!(c.connection, Connection::Ready(123)));
             assert_eq!(nic.0, 0);
         }
@@ -855,6 +860,7 @@ mod tests {
             Some(123),
             &mut nic,
         );
+        assert!(c.needs_transfer());
         assert!(c.poll(101, &mut nic).is_none());
         assert!(nic.0 > 0);
         assert!(c.poll(25_101, &mut nic).unwrap().contains("timed out"));

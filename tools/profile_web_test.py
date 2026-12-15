@@ -57,7 +57,8 @@ def exercise(g, live):
         g.capture("profile-browser-virtio" if g.controller == "virtio" else "profile-browser")
     else:
         g.wait("READER response=error", after=mark)
-        g.wait("NETWORK idle_kib=512", after=mark)
+        if "NETWORK idle_kib=" in g.log()[mark:]:
+            raise AssertionError("A rejected local address reserved transfer memory")
         mark = len(g.log())
         g.key("ctrl", "l")
         g.type_text("lumen://convert\n")

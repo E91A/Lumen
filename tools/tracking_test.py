@@ -169,6 +169,12 @@ def check_guest(trace, *, control):
                 raise AssertionError("A blocked request started a page or downloaded content")
             if index == 0:
                 check_report(guest)
+        mark = len(guest.log())
+        guest.key("alt", "f4")
+        guest.wait("NETWORK released_kib=512 remaining_kib=0", after=mark, timeout=16)
+        if "NETWORK idle_kib=" in guest.log():
+            raise AssertionError("A blocked address reserved a transfer pool")
+        print("PASS  no transfer pool on denied visits and all network memory released")
         if any(
             value in guest.log()
             for value in (

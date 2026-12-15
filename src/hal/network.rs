@@ -217,9 +217,6 @@ impl Network {
                 self.disabled_report = true;
                 return true;
             }
-            if message.starts_with("GET ") && !self.heap.prepare(arena) {
-                return false;
-            }
             self.disabled_report = false;
             let random = entropy::random::<8>().map(u64::from_le_bytes);
             let time = if message.starts_with("GET ") {
@@ -228,7 +225,7 @@ impl Network {
                 None
             };
             client.request(message, milliseconds(), time, random, &mut self.device);
-            return true;
+            return self.heap.prepare(client, arena);
         }
         self.send_bridge(message)
     }
@@ -264,14 +261,15 @@ impl Network {
         message: &str,
         arena: &mut Arena,
     ) -> bool {
-        if !self.heap.prepare(arena) {
+        if !self.heap.active() {
             return false;
         }
         let Some(client) = self.client.as_mut() else {
             return false;
         };
         let random = entropy::random::<8>().map(u64::from_le_bytes);
-        let accepted = client.resource(page, message, milliseconds(), rtc::utc(), random);
+        let accepted = client.resource(page, message, milliseconds(), rtc::utc(), random)
+            && self.heap.prepare(client, arena);
         if accepted && cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
             crate::log!(
                 "NETWORK resource reused={} dns_hits={}",

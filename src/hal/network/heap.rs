@@ -4,7 +4,7 @@ use core::{
     ptr::{self, NonNull},
     sync::atomic::{compiler_fence, Ordering},
 };
-use lumen_internet::{Heap, LockedHeap};
+use lumen_internet::{Client, Heap, LockedHeap};
 
 const CONTROL: usize = 512 * 1024;
 const TRANSFER: usize = 6 * 1024 * 1024 - CONTROL;
@@ -122,8 +122,14 @@ impl NetworkHeap {
         ok
     }
 
-    pub fn prepare(&mut self, arena: &mut Arena) -> bool {
-        self.active() && self.transfer.attach(arena, &HEAP.transfer)
+    pub fn prepare(&mut self, client: &mut Client, arena: &mut Arena) -> bool {
+        if !client.needs_transfer()
+            || (self.active() && self.transfer.attach(arena, &HEAP.transfer))
+        {
+            return true;
+        }
+        client.cancel();
+        false
     }
 
     pub fn idle(&mut self, arena: &mut Arena) {

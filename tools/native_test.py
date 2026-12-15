@@ -31,7 +31,8 @@ def check(card, live):
             g.wait("READER response=status", after=before, timeout=16)
             g.wait("NETWORK ready_kib=512", after=before, timeout=16)
             g.wait("READER response=error", after=before, timeout=12)
-            g.wait("NETWORK idle_kib=512", after=before, timeout=16)
+            if "NETWORK idle_kib=" in g.log()[before:]:
+                raise AssertionError("A rejected local address reserved transfer memory")
             if live:
                 g.key("ctrl", "l")
                 g.type_text("www.iana.org")
