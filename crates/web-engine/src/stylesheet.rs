@@ -1,56 +1,7 @@
-use alloc::{collections::BTreeSet, string::String, vec::Vec};
+mod names;
 
-struct Names<'a>(BTreeSet<&'a str>);
-
-impl Names<'_> {
-    fn possible(&self, selector: &str) -> bool {
-        if !selector.is_ascii() || selector.contains(['\\', '|']) {
-            return true;
-        }
-        let token = selector.as_bytes();
-        let mut i = 0;
-        while i < token.len() {
-            let first = token[i];
-            if first == b':' || first == b'[' {
-                break;
-            }
-            if first == b'*' || first.is_ascii_whitespace() || matches!(first, b'>' | b'+' | b'~') {
-                i += 1;
-                continue;
-            }
-            let start = i;
-            let name = matches!(first, b'#' | b'.');
-            if name {
-                i += 1;
-            }
-            let ident = i;
-            while i < token.len()
-                && (token[i].is_ascii_alphanumeric() || matches!(token[i], b'_' | b'-'))
-            {
-                i += 1;
-            }
-            if i == ident {
-                return true;
-            }
-            let key = &selector[start..i];
-            if !self.0.contains(key)
-                && (name
-                    || !key.bytes().any(|b| b.is_ascii_uppercase())
-                    || !self.0.contains(key.to_ascii_lowercase().as_str()))
-            {
-                return false;
-            }
-        }
-        true
-    }
-
-    fn keep(&self, list: &str) -> bool {
-        if list.contains(['\'', '"', '\\', '(', '[']) && list.contains(',') {
-            return true;
-        }
-        list.split(',').any(|s| self.possible(s.trim()))
-    }
-}
+use alloc::{string::String, vec::Vec};
+use names::Names;
 
 const MAX_RESULT: usize = 160 * 1024;
 const MAX_GROUPS: usize = 4;
@@ -138,18 +89,21 @@ impl<'a> Rules<'a> {
                 .get(..rule.len())
                 .is_some_and(|s| s.eq_ignore_ascii_case(rule))
         });
-        let include = group
-            || (!selector.starts_with('@') && !selector.is_empty() && self.names.keep(selector));
         let before = self.result.len();
-        if include {
-            if text.len() + 1 > MAX_RESULT - before {
+        if group {
+            if text.len() >= MAX_RESULT - before {
                 return None;
             }
             self.result.try_reserve(text.len() + 1).ok()?;
             self.result.extend_from_slice(text.as_bytes());
-            self.result.push(b'{');
+        } else if !selector.starts_with('@') && !selector.is_empty() {
+            self.names.select(text, &mut self.result)?;
         }
+        let include = self.result.len() > before;
         self.head.clear();
+        if include {
+            self.emit(b'{')?;
+        }
         if group {
             *self.groups.get_mut(self.depth)? = (before, self.result.len());
             self.depth += 1;
@@ -264,14 +218,14 @@ mod tests {
         assert_eq!(
             result,
             r#"div > .item:hover{ color:red }
-@media (max-width: 700px){BODY.item{content:"}"}}#x, .absent { color:green }div:not(.absent){a:b}"#
+@media (max-width: 700px){BODY.item{content:"}"}}#x{ color:green }div:not(.absent){a:b}"#
         );
     }
 
     #[test]
     fn keeps_uncertain_selectors_and_limits_nesting() {
         for selector in [
-            r".test\:a",
+            r".test|a",
             ":is(section,article)",
             "div[title='.unseen']",
             "é",
@@ -301,6 +255,36 @@ mod tests {
         }
         let mut rules = Rules::new("p").unwrap();
         assert!(rules.push("p{x:y}".repeat(30_000).as_bytes()).is_none());
+    }
+
+    #[test]
+    fn filter_ignores_nested_alternatives_and_prunes_irrelevant_siblings() {
+        let css = r#".no[data-a='a,b'],#missing:where(.a,.b){p:q}.here:is(.x,:not([name="]"])),p .gone{c:d}[title='.z'] .absent{g:h}.here:hover + .there{v:w}"#;
+        let output = filter(css, "div\np\n.here\n.there").unwrap();
+        assert_eq!(
+            output,
+            r#".here:is(.x,:not([name="]"])){c:d}.here:hover + .there{v:w}"#
+        );
+    }
+
+    #[test]
+    fn matches_escape_sequences_before_applying_the_page_budget() {
+        let css = r".w-1\/2,.btn\:dark,.m\+4,.not\,listed,.\31 0px,.\26 x{a:b}";
+        let output = filter(css, ".w-1/2\n.btn:dark\n.10px\n.&x").unwrap();
+        assert_eq!(output, r".w-1\/2,.btn\:dark,.\31 0px,.\26 x{a:b}");
+        let mut rules = Rules::new(".w-1/2").unwrap();
+        for n in 0..4000 {
+            rules
+                .push(
+                    alloc::format!(
+                        r".other\:{n}:is(.large,.small),[data-kind='x,y'] .missing{{padding:14px}}"
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+        }
+        rules.push(css.as_bytes()).unwrap();
+        assert_eq!(rules.finish().unwrap(), r".w-1\/2{a:b}");
     }
 
     #[test]
