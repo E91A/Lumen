@@ -1,4 +1,5 @@
     const sheets = new WeakMap();
+    const pendingSheets = new WeakMap();
 
     const packedSheets = new WeakMap();
     let retainedCSS = 0,
@@ -13,6 +14,7 @@
 
     function detachSheet(el) {
         releaseSheet(el);
+        pendingSheets.delete(el);
         sheets.delete(el);
     }
 
@@ -174,8 +176,11 @@
             if (previous === rules.at(-1)) return;
             previous.superseded = true;
         }
-        const text = shared ? previous.text : resource('CSS', link.url, el, integrity).catch(() => '');
+        const text = shared
+            ? previous.text
+            : resource('CSS', link.url, el, integrity).catch(() => null);
         const rule = { el, base: link.base, integrity, url: link.url, text, media, cors };
+        if (page.scripts) pendingSheets.set(el, rule);
         rules.push(rule);
         if (link.url.startsWith('https:') && (previous || cache.size < LIMIT.resources))
             cache.set(link.url, rule);
@@ -196,27 +201,27 @@
         const old = sheets.get(el);
         const integrity = el.getAttribute('integrity') || '';
         if (old?._url === next.url && old._integrity === integrity) return;
-        releaseSheet(el);
-        const sheet = installSheet(el, '', next.base);
-        sheet._url = next.url;
-        sheet._integrity = integrity;
-        resource('CSS', next.url, el).then(
-            source => {
-                if (sheets.get(el) !== sheet || !el.isConnected) return;
-                const text = sheetText(el, source);
-                if (text === null) {
+        const current = pendingSheets.get(el);
+        if (current?.url === next.url && current.integrity === integrity) return;
+        detachSheet(el);
+        const load = { url: next.url, integrity };
+        pendingSheets.set(el, load);
+        resource('CSS', next.url, el, integrity)
+            .catch(() => null)
+            .then(source => {
+                if (pendingSheets.get(el) !== load || !el.isConnected) return;
+                pendingSheets.delete(el);
+                const text = source == null ? null : sheetText(el, source);
+                if (text == null) {
                     el.dispatchEvent(new Event('error'));
                     return;
                 }
-                sheet._text = text;
-                sheet._rules = null;
+                const sheet = installSheet(el, text, next.base);
+                sheet._url = next.url;
+                sheet._integrity = integrity;
                 invalidateSheets();
                 el.dispatchEvent(new Event('load'));
-            },
-            () => {
-                if (sheets.get(el) === sheet) el.dispatchEvent(new Event('error'));
-            }
-        );
+            });
     }
 
     function refreshSheets() {

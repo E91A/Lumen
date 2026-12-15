@@ -285,7 +285,7 @@ mod tests {
         let p = crate::Protection::compile("example.org", "default-src 'self'").unwrap();
         assert_eq!(
             run(Kind::Document, Media::Protected(p), b"<p>Hi").unwrap(),
-            "PROTECTED\thttps://example.org/photos\n9\t\n"
+            "PROTECTED\thttps://example.org/photos\n297\t\n"
         );
         assert!(run(
             Kind::Document,

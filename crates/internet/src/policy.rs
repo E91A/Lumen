@@ -143,7 +143,7 @@ impl Protection {
         }
 
         let mut nonce = Nonce::default();
-        if inline && !override_script && !scripts.complex {
+        if !override_script && !scripts.complex {
             if scripts.eval {
                 flags |= EVALUATE;
             }
@@ -182,8 +182,18 @@ mod tests {
         assert!(!p.permits("CSS a", false));
         assert!(!p.permits("SCRIPT a", true));
         let p = policy("default-src 'self'");
-        assert_eq!(p.flags(), CSS | IMAGE);
-        assert!(!p.scripts());
+        assert_eq!(p.flags(), CSS | IMAGE | SCRIPT | FETCH);
+        assert!(p.scripts());
+        assert_eq!(p.flags() & (INLINE_SCRIPT | INLINE_CSS | EVALUATE), 0);
+        let restricted = policy("style-src 'none'; script-src 'self'; connect-src 'none'");
+        assert!(restricted.scripts());
+        assert!(restricted.permits("SCRIPT a", true));
+        assert!(!restricted.permits("CSS a", false));
+        assert!(!restricted.permits("FETCH a", true));
+        assert_eq!(
+            restricted.flags() & (INLINE_SCRIPT | INLINE_CSS | EVALUATE),
+            0
+        );
         assert_eq!(policy("default-src 'none'").flags(), 0);
         assert_eq!(
             policy("default-src 'none'; style-src 'unsafe-inline' 'self'; style-src-attr 'none'")
@@ -233,7 +243,6 @@ mod tests {
             "script-src 'unsafe-eval' 'strict-dynamic' 'nonce-abc'",
             "script-src 'unsafe-inline' 'unsafe-eval' 'sha256-abc'",
             "script-src 'unsafe-eval' 'self'; script-src-attr 'none'",
-            "script-src 'unsafe-eval' 'self'; style-src 'none'",
             "script-src 'nonce-invalid&bad' 'unsafe-eval' 'unsafe-inline'",
             "script-src 'unsafe-eval' 'nonce-A' 'nonce-B'",
         ] {

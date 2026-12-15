@@ -2222,6 +2222,64 @@ document.querySelector('main').appendChild(icon);
         )
         self.assertEqual(blocked["boxes"], [[775, 199]] * 4 + [[24, 24], [128, 96]])
 
+    def test_inline_style_restrictions_remain_effective_when_scripts_run(self):
+        html = """
+        <title>Waiting</title>
+        <style>#initial{width:211px}</style>
+        <link id=remote rel=stylesheet href=/blocked.css>
+        <link id=embedded rel=stylesheet href='data:text/css,%23initial%7Bwidth%3A612px%7D'>
+        <div id=initial>Initial</div><div style="width:312px">Attribute</div>
+        <div id=dynamic>Dynamic</div><div id=adopt>Adopted</div>
+        <script>
+        const initial=document.querySelector('#initial');
+        const style=document.createElement('style');
+        style.textContent='#dynamic{width:413px}';
+        document.head.appendChild(style);
+        initial.style.width='515px';
+        const sheet=new CSSStyleSheet();
+        sheet.replaceSync('#adopt{width:614px}');
+        document.adoptedStyleSheets=[sheet];
+        const link=document.createElement('link');
+        link.rel='stylesheet';
+        link.href='also-blocked.css';
+        document.head.appendChild(link);
+        const expose=()=>document.styleSheets.length||document.querySelector('#remote').sheet||
+            document.querySelector('#embedded').sheet||link.sheet;
+        if(!expose())link.addEventListener('error',()=>{
+            if(!expose())document.title='Restricted';
+        });
+        </script>
+        """
+        page = dict(mode="ACTIVE", mask=64, nonce="", html=html)
+        restricted, inline = evaluate([page, dict(page, mask=66)])
+        self.assertEqual(restricted["requests"], [])
+        self.assertEqual(restricted["title"], "Restricted", restricted)
+        self.assertEqual(restricted["boxes"], [])
+        self.assertEqual(inline["boxes"], [[515, None], [312, None], [413, None], [614, None]])
+
+    def test_same_origin_scripts_and_sheets_can_run_without_inline_content(self):
+        html = """
+        <title>Waiting</title><p id=t style='width:111px'>Test</p>
+        <style>#t{width:222px}</style><link rel=stylesheet href='/style.css'>
+        <script>document.title='Unexpected inline script';</script>
+        <script src='/test.js'></script>
+        """
+        page = dict(
+            mode="ACTIVE",
+            mask=33,
+            nonce="",
+            html=html,
+            restricted=True,
+            serve={
+                "CSS https://example.org/style.css": "#t{width:333px}",
+                "SCRIPT https://example.org/test.js": "if(document.title==='Waiting' && document.styleSheets.length===1)document.title='Passed'",
+            },
+        )
+        result = evaluate([page])[0]
+        self.assertEqual(result["title"], "Passed", result)
+        self.assertEqual(result["boxes"], [[333, None]])
+        self.assertTrue(result["compilationBlocked"])
+
     def test_external_pictures_have_no_access_to_same_origin_images_or_fetch(self):
         html = """
         <img src='https://cdn.example.org/photo.jpg' width=128 height=96>

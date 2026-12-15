@@ -721,7 +721,7 @@ mod tests {
         }
         assert!(
             matches!(reply("Content-Type: text/html\r\nContent-Security-Policy: default-src 'self'"),
-            Ok(Some(Response::Text(_,Media::Protected(p)))) if !p.scripts())
+            Ok(Some(Response::Text(_,Media::Protected(p)))) if p.scripts() && p.permits("SCRIPT a",true))
         );
         assert!(matches!(
             reply("Content-Type: text/html\r\nContent-Security-Policy: sandbox"),

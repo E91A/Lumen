@@ -232,8 +232,8 @@
         for (const rule of rules) {
             if (rule.superseded) continue;
             const source = typeof rule.text === 'string' ? rule.text : await rule.text;
-            const text = sheetText(rule.el, source) ?? '';
-            if (page.scripts) {
+            const text = source == null ? null : sheetText(rule.el, source);
+            if (page.scripts && text != null) {
                 const sheet = installSheet(rule.el, text, rule.base);
                 sheet._url = rule.url;
                 sheet._integrity = rule.integrity;
@@ -242,7 +242,7 @@
                 stats.sheets++;
                 addStyle(text, rule.media ? [rule.media] : [], 0, rule.base);
             } else stats.unavailable++;
-            if (rule.url) rule.received = !!text;
+            if (rule.url) rule.received = text != null;
             rule.text = null;
             dirty();
             if (batchStyles) deferPaint(300);
@@ -254,7 +254,9 @@
         if (scripts.length) await runScripts(scripts, false);
         if (page.scripts)
             for (const rule of rules) {
-                if (rule.url && rule.el.isConnected && rule.el.sheet?._url === rule.url)
+                if (!rule.url || pendingSheets.get(rule.el) !== rule) continue;
+                pendingSheets.delete(rule.el);
+                if (rule.el.isConnected)
                     rule.el.dispatchEvent(new Event(rule.received ? 'load' : 'error'));
             }
         readyState('interactive');
