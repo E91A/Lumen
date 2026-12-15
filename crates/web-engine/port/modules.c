@@ -2,7 +2,6 @@
 #include "modules.h"
 
 #define MAX_MODULES 16u
-#define MAX_NAME 4096u
 #define MAX_SOURCE (512u * 1024u)
 
 typedef struct {
@@ -34,7 +33,7 @@ static int inert(JSContext *ctx, JSModuleDef *module) {
 static char *specifier(JSContext *ctx, const char *base, const char *name, void *state) {
     (void)base;
     (void)state;
-    if (!name[0] || strlen(name) > MAX_NAME) {
+    if (!name[0] || strlen(name) > MAX_MODULE_NAME) {
         JS_ThrowRangeError(ctx, "Invalid module specifier");
         return NULL;
     }
@@ -105,7 +104,7 @@ static char *resolve(JSContext *ctx, const char *base, const char *name, void *s
         size_t length;
         const char *url = JS_ToCStringLen(ctx, &length, target);
         if (url) {
-            if (length && length <= MAX_NAME && strlen(url) == length)
+            if (length && length <= MAX_MODULE_NAME && strlen(url) == length)
                 result = js_strndup(ctx, url, length);
             JS_FreeCString(ctx, url);
         }
@@ -170,8 +169,8 @@ JSValue page_module(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
     if (!name)
         return JS_EXCEPTION;
     const char *url = JS_ToCStringLen(ctx, &url_length, argv[1]);
-    if (!url || !length || length > MAX_NAME || url_length > MAX_NAME || strlen(name) != length ||
-        strlen(url) != url_length) {
+    if (!url || !length || length > MAX_MODULE_NAME || url_length > MAX_MODULE_NAME ||
+        strlen(name) != length || strlen(url) != url_length) {
         JS_FreeCString(ctx, name);
         if (url)
             JS_FreeCString(ctx, url);

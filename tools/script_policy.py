@@ -24,4 +24,24 @@ def add_compilation_policy(source: bytes) -> bytes:
         b"void web_block_compilation(JSContext *ctx)\n{\n    ctx->block_string_compilation = 1;\n}\n\n"
         + entry,
     )
+    replace(
+        b"    filename = JS_ToCString(ctx, specifier);",
+        b"""    size_t specifier_len;
+    filename = JS_ToCStringLen(ctx, &specifier_len, specifier);
+    if (filename && (specifier_len > 4096 || strlen(filename) != specifier_len)) {
+        JS_ThrowTypeError(ctx, "Invalid module specifier");
+        goto exception;
+    }""",
+    )
+    replace(
+        b"    cname = JS_AtomToCString(ctx, module_name1);",
+        b"""    size_t specifier_len;
+    cname = JS_AtomToCStringLen(ctx, &specifier_len, module_name1);
+    if (cname && (specifier_len > 4096 || strlen(cname) != specifier_len)) {
+        JS_FreeCString(ctx, cname);
+        JS_FreeCString(ctx, base_cname);
+        JS_ThrowTypeError(ctx, "Invalid module specifier");
+        return NULL;
+    }""",
+    )
     return source

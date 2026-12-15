@@ -34,8 +34,8 @@ static struct {
 
 typedef int (*ScriptReader)(const uint8_t *, size_t, size_t, uint8_t *, size_t);
 extern int web_script_slice(const uint8_t *, size_t, size_t, uint8_t *, size_t);
-extern JSValue eval_packed(JSContext *, const char *, size_t, const uint8_t *, size_t,
-                           ScriptReader);
+extern JSValue eval_packed(JSContext *, const char *, size_t, const uint8_t *, size_t, ScriptReader,
+                           const char *);
 
 extern void web_block_compilation(JSContext *);
 
@@ -277,20 +277,31 @@ static JSValue page_request(JSContext *ctx, JSValueConst self, int argc, JSValue
 
 static JSValue page_execute(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     (void)self;
-    if (argc != 1 || !JS_IsString(argv[0]))
+    if (argc != 2 || !JS_IsString(argv[0]) || !JS_IsString(argv[1]))
         return JS_UNDEFINED;
-    size_t length;
-    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
-    if (!text)
+    size_t length, size;
+    const char *name = JS_ToCStringLen(ctx, &size, argv[1]);
+    if (!name)
         return JS_EXCEPTION;
+    if (!size || size > 32 || strlen(name) != size) {
+        JS_FreeCString(ctx, name);
+        return JS_ThrowTypeError(ctx, "Invalid script name");
+    }
+    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (!text) {
+        JS_FreeCString(ctx, name);
+        return JS_EXCEPTION;
+    }
     JSValue result;
     if (length > MAX_SCRIPT)
         result = JS_ThrowRangeError(ctx, "Script exceeds the page limit");
     else if (archive.body && archive.size == length &&
              JS_VALUE_GET_PTR(archive.script) == JS_VALUE_GET_PTR(argv[0]))
-        result = eval_packed(ctx, text, length, archive.body, archive.length, web_script_slice);
+        result =
+            eval_packed(ctx, text, length, archive.body, archive.length, web_script_slice, name);
     else
-        result = JS_Eval(ctx, text, length, "page.js", JS_EVAL_TYPE_GLOBAL);
+        result = JS_Eval(ctx, text, length, name, JS_EVAL_TYPE_GLOBAL);
+    JS_FreeCString(ctx, name);
     JS_FreeCString(ctx, text);
     return result;
 }
@@ -445,9 +456,10 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     bind(ctx, port, "filterStyles", page_filter_css, 2);
     bind(ctx, port, "integrity", page_integrity, 2);
     bind(ctx, port, "unpackStyles", page_unpack_css, 3);
-    bind(ctx, port, "execute", page_execute, 1);
+    bind(ctx, port, "execute", page_execute, 2);
     bind(ctx, port, "dependencies", page_dependencies, 1);
     bind(ctx, port, "module", page_module, 4);
+    bind(ctx, port, "namespace", page_namespace, 1);
     bind(ctx, port, "request", page_request, 2);
     bind(ctx, port, "schedule", page_timer, 1);
     bind(ctx, port, "now", page_now, 0);
@@ -461,6 +473,10 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     JSValue handler = JS_EvalFunction(ctx, unit);
     if (JS_IsException(handler) || !JS_IsFunction(ctx, handler))
         web_stop(2);
+    PageImports imports = {ctx, JS_GetPropertyStr(ctx, handler, "importModule"), 0};
+    if (JS_IsException(imports.callback) || !JS_IsFunction(ctx, imports.callback))
+        web_stop(2);
+    JS_SetDynamicImportFunc(runtime, page_import, &imports);
     for (;;) {
         size_t used = web_receive(input, sizeof(input));
         if (!used || used > MAX_INPUT)

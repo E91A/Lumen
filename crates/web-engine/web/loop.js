@@ -232,7 +232,8 @@
     }
 
     let rejected = false;
-    return function dispatch(input, payload) {
+
+    function dispatch(input, payload) {
         if (input === undefined) {
             if (rejected) throw new RangeError('This document could not be loaded');
             finishTurn();
@@ -330,5 +331,8 @@
             default:
                 throw new TypeError('Unknown message');
         }
-    };
+    }
+
+    dispatch.importModule = importModule;
+    return dispatch;
 })();
