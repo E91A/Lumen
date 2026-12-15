@@ -312,6 +312,21 @@ class DocumentPolicy(unittest.TestCase):
         </script>
         """)
 
+    def test_selector_escapes_remain_part_of_the_compound(self):
+        self.check_script(r"""
+        <title>Waiting</title>
+        <style>.w-1\/2.d\:m {width:50%}.\31 0\+ > .p\~q{color:blue}
+        .c\,1[data-message="a+b > c"] {height:29px} .\E9 { padding:7px }</style>
+        <div class="10+"><span class="w-1/2 d:m p~q c,1 é" data-message="a+b > c">Example</span></div>
+        <script>
+        const el=document.querySelector('span'), view=getComputedStyle(el);
+        const roundtrip=['w-1/2','p~q','c,1','d:m','é'].every(part=>document.querySelector('.'+CSS.escape(part))===el);
+        if(roundtrip && CSS.escape('0a b')==='\\30 a\\ b' && CSS.escape('-')==='\\-' &&
+           CSS.escape('\0')==='\uFFFD' && view.color==='blue' && view.height==='29px' &&
+           view.width==='50%' && view.paddingTop==='7px' && document.querySelector('.'+CSS.escape('10+')+' > span')===el)
+           document.title='Passed';
+        </script>""")
+
     def test_large_stylesheet_single_class_rules_and_theme_variables(self):
         unused = "".join(f".c{i}{{height:{i}px}}" for i in range(900))
         variables = "".join(f"--token{i}:black;" for i in range(384))

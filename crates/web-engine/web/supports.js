@@ -90,4 +90,4 @@
         return supported(input) || (/^[\w-]+\s*:/.test(input) && supported('(' + input + ')'));
     }
 
-    define('CSS', Object.freeze({ supports }));
+    define('CSS', Object.freeze({ supports, escape: escapeIdentifier }));

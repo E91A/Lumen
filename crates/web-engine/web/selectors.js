@@ -1,7 +1,63 @@
-    function splitOutside(s, separator) {
+    function escapeIdentifier(value) {
+        if (!arguments.length) throw new TypeError('Missing identifier');
+        const text = String(value);
+        let output = '';
+        for (let i = 0; i < text.length; i++) {
+            const c = text[i],
+                code = text.charCodeAt(i);
+            if (code === 0) output += '\uFFFD';
+            else if (
+                code <= 31 ||
+                code === 127 ||
+                ((!i || (i === 1 && text[0] === '-')) && code >= 48 && code <= 57)
+            )
+                output += '\\' + code.toString(16) + ' ';
+            else if (text === '-') output += '\\-';
+            else if (code >= 128 || /[\w-]/.test(c)) output += c;
+            else output += '\\' + c;
+        }
+        return output;
+    }
+
+    function escapeEnd(s, start) {
+        let end = start + 1;
+        if (!/[0-9a-f]/i.test(s[end] || '')) return end + 1;
+        while (end < s.length && end <= start + 6 && /[0-9a-f]/i.test(s[end])) end++;
+        if (s[end] === '\r' && s[end + 1] === '\n') end += 2;
+        else if (/[\r\t\n\f ]/.test(s[end] || '')) end++;
+        return end;
+    }
+
+    function identifier(text) {
+        let end = 1,
+            key = '';
+        while (end < text.length) {
+            const ch = text[end];
+            if (ch === '\\') {
+                const next = text[end + 1] || '';
+                if (!next || /[\r\n\f]/.test(next)) return null;
+                const to = escapeEnd(text, end);
+                if (/[0-9a-f]/i.test(next)) {
+                    const code = parseInt(text.slice(end + 1, to), 16);
+                    key +=
+                        !code || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)
+                            ? '\uFFFD'
+                            : String.fromCodePoint(code);
+                } else key += next;
+                end = to;
+            } else if (ch.charCodeAt(0) >= 128 || /[\w-]/.test(ch)) {
+                key += ch;
+                end++;
+            } else break;
+        }
+        return end === 1 ? null : [text.slice(0, end), text[0], key];
+    }
+
+    function splitOutside(s, separator, combinators = false) {
         if (!/[\\"'()[\]]/.test(s))
             return s
-                .split(separator)
+                .split(combinators ? /([>+~])|\s/ : separator)
+                .filter(Boolean)
                 .map(p => p.trim())
                 .filter(Boolean);
         const parts = [];
@@ -11,7 +67,7 @@
         for (let i = 0; i < s.length; i++) {
             const c = s[i];
             if (c === '\\') {
-                i++;
+                i = escapeEnd(s, i) - 1;
                 continue;
             }
             if (quote) {
@@ -24,7 +80,11 @@
             }
             if (c === '(' || c === '[') depth++;
             else if (c === ')' || c === ']') depth--;
-            else if (depth === 0 && separator.test(c)) {
+            else if (depth === 0 && combinators && (c === '>' || c === '+' || c === '~')) {
+                if (i > start) parts.push(s.slice(start, i).trim());
+                parts.push(c);
+                start = i + 1;
+            } else if (depth === 0 && separator.test(c)) {
                 if (i > start) parts.push(s.slice(start, i).trim());
                 start = i + 1;
             }
@@ -50,7 +110,12 @@
             }
         }
         while (source && tests.length < 16) {
-            const ident = /^([.#])([\w-]+)/.exec(source);
+            const ident =
+                source[0] === '#' || source[0] === '.'
+                    ? /[\\\u0080-\uFFFF]/.test(source)
+                        ? identifier(source)
+                        : /^([.#])([\w-]+)/.exec(source)
+                    : null;
             const attr =
                 /^\[\s*([\w:-]+)\s*(?:([~^$*|]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))\s*)?\]/.exec(
                     source
@@ -171,7 +236,7 @@
                 valid = true,
                 index = '*',
                 dynamic = 0;
-            const tokens = splitOutside(raw.replace(/([>+~])(?![=])/g, ' $1 '), /\s/);
+            const tokens = splitOutside(raw, /\s/, true);
             for (const token of tokens) {
                 if (['>', '+', '~'].includes(token)) {
                     relation = token;
