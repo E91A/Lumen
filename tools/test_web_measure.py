@@ -126,7 +126,7 @@ class Measurements(unittest.TestCase):
                 self.assertTrue(case.address.startswith(EXAMPLES))
                 self.assertIn(case.activity, ACTIONS)
         self.assertEqual(len({case.address for case in CASES}), len(CASES))
-        self.assertEqual(len([c for c in CASES if c.activity]), 20)
+        self.assertEqual(len([c for c in CASES if c.activity]), 25)
 
     def test_records_automatic_permissions_and_counts_only_verified_denials(self):
         outcome = describe(

@@ -4,8 +4,12 @@ from paths import OUT
 from web.measure import changed_pixels, describe, observe
 
 TYPED = {"list": "apples", "insert": "lime", "guess": "56", "name": "sunny", "missing": ""}
-ACTIONS = frozenset((*TYPED, "button", "switch", "choice", "chapter", "filter", "resize"))
-EXAMPLES = ("mdn.github.io/learning-area/", "mdn.github.io/dom-examples/")
+ACTIONS = frozenset((*TYPED, "button", "switch", "choice", "chapter", "filter", "resize", "slot"))
+EXAMPLES = (
+    "mdn.github.io/learning-area/",
+    "mdn.github.io/dom-examples/",
+    "mdn.github.io/web-components-examples/",
+)
 
 def key_frame(guest, key):
     mark = len(guest.log())
@@ -13,7 +17,7 @@ def key_frame(guest, key):
     guest.wait("WEB frame=", after=mark, timeout=4)
 
 def prepare(guest, action):
-    if action == "resize":
+    if action in ("resize", "slot"):
         return
     mark = len(guest.log())
     guest.key("tab")
@@ -40,6 +44,8 @@ def activate(browser, action):
     clock = time.monotonic()
     if action == "resize":
         browser.click(1047, 96)
+    elif action == "slot":
+        browser.click(313, 301)
     else:
         guest.key("spc" if action == "switch" else "ret")
     if action in ("filter", "chapter", "choice"):

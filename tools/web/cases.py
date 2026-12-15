@@ -252,12 +252,26 @@ CASES = (
     Visit("sorbonne", "www.sorbonne-universite.fr"),
     Visit("paris", "www.paris.fr"),
     Visit("culture", "www.culture.gouv.fr"),
-    Visit("mdn-defined", "mdn.github.io/web-components-examples/defined-pseudo-class/"),
+    Visit(
+        "mdn-defined",
+        "mdn.github.io/web-components-examples/defined-pseudo-class/",
+        activity="button",
+    ),
     Visit("mdn-simple-template", "mdn.github.io/web-components-examples/simple-template/"),
-    Visit("mdn-slotchange", "mdn.github.io/web-components-examples/slotchange/"),
-    Visit("mdn-element-details", "mdn.github.io/web-components-examples/element-details/"),
-    Visit("mdn-custom-list", "mdn.github.io/web-components-examples/editable-list/"),
-    Visit("mdn-lifecycle", "mdn.github.io/web-components-examples/life-cycle-callbacks/"),
+    Visit("mdn-slotchange", "mdn.github.io/web-components-examples/slotchange/", activity="slot"),
+    Visit(
+        "mdn-element-details",
+        "mdn.github.io/web-components-examples/element-details/",
+        activity="button",
+    ),
+    Visit(
+        "mdn-custom-list", "mdn.github.io/web-components-examples/editable-list/", activity="button"
+    ),
+    Visit(
+        "mdn-lifecycle",
+        "mdn.github.io/web-components-examples/life-cycle-callbacks/",
+        activity="button",
+    ),
     Visit("mdn-composed", "mdn.github.io/web-components-examples/composed-composed-path/"),
     Visit("mdn-edit-word", "mdn.github.io/web-components-examples/edit-word/"),
     Visit("mdn-picture", "developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/picture"),
