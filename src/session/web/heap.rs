@@ -7,7 +7,7 @@ use zeroize::Zeroize;
 const MIB: usize = 1024 * 1024;
 const BLOCK: usize = 256 * 1024;
 const INITIAL: usize = 2 * BLOCK;
-const PASSIVE: usize = 8 * MIB;
+const PASSIVE: usize = 13 * MIB;
 const HEADROOM: usize = 2 * MIB;
 
 #[derive(Default)]

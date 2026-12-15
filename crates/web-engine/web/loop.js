@@ -187,6 +187,19 @@
             if (e.localName === 'img' && e.isConnected) updateImage(e);
         }
         port.stage(12);
+        const firstPaint =
+            lastId > 512 && rules.some(rule => rule.url)
+                ? later(
+                      () => {
+                          page.waitForStyle = false;
+                          dirty();
+                      },
+                      300,
+                      false,
+                      []
+                  )
+                : 0;
+        page.waitForStyle = firstPaint !== 0;
         for (const rule of rules) {
             const source = typeof rule.text === 'string' ? rule.text : await rule.text;
             const text = sheetText(rule.el, source) ?? '';
@@ -203,6 +216,8 @@
             rule.text = null;
             dirty();
         }
+        timers.delete(firstPaint);
+        page.waitForStyle = false;
         page.parsed = true;
         port.stage(13);
         if (scripts.length) await runScripts(scripts, false);

@@ -12,19 +12,27 @@ const vm = require('node:vm');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 async function test(page) {
     const requests = [];
-    let frame, report;
+    let frame, report, clock = 10, pending = [], draws = 0;
     const context = vm.createContext({});
     const evaluate = source => vm.runInContext(source, context, {timeout: 2000});
     context.__lumen = {
         execute: evaluate,
         stage() {},
         collect() {},
-        now: () => 10,
+        now: () => clock,
         image: () => 0,
         bounds: () => null,
         schedule() {},
-        draw(text) {
-            frame = JSON.parse(text);
+        draw(text, batch) {
+            const data = JSON.parse(text);
+            if (batch) {
+                pending.push(...data);
+                return true;
+            }
+            frame = data;
+            frame.nodes = pending.concat(frame.nodes || []);
+            pending = [];
+            draws++;
             return true;
         },
         request(text) {
@@ -38,13 +46,19 @@ async function test(page) {
     handler(header.join('\t') + '\n' + page.html);
     await new Promise(resolve => setImmediate(resolve));
     handler();
-    const before = frame.nodes.flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
+    const waiting = !frame;
+    if (page.timeout) {
+        clock += page.timeout;
+        handler('TIMER');
+        handler();
+    }
+    const before = (frame?.nodes||[]).flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
     for (const key of page.keys||[]) {
         handler('KEY\t0\n'+key);
         await new Promise(resolve=>setImmediate(resolve));
         handler();
     }
-    const first=frame.title;
+    const first=frame?.title;
     if(page.stub && requests.length===1){
         handler('RESOURCE\t1\t1\n'+page.stub);
         await new Promise(resolve=>setImmediate(resolve));
@@ -53,7 +67,7 @@ async function test(page) {
     const text = frame.nodes.flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
     const boxes = frame.nodes.filter(n=> n.css?.size).map(n=>n.css.size);
     const grids = frame.nodes.filter(n => n.css?.columns).map(n => n.css.columns);
-    return {text, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    return {text, waiting, draws, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -296,6 +310,18 @@ class DocumentPolicy(unittest.TestCase):
             )[0]
             self.assertEqual(result["requests"], ["CSS https://example.org/main.css"])
             self.assertIn([128, None], result["boxes"])
+
+    def test_large_pages_wait_briefly_for_linked_css(self):
+        html = "<link rel=stylesheet href=/main.css><p>Visible</p>" + "<i hidden></i>" * 520
+        page = dict(mode="READ", mask=3, nonce="", html=html, stub="p{width:128px}")
+        fast, slow = evaluate([page, dict(page, timeout=301)])
+        for result in (fast, slow):
+            self.assertTrue(result["waiting"])
+            self.assertIn("Visible", result["text"])
+            self.assertIn([128, None], result["boxes"])
+        self.assertEqual(fast["draws"], 1)
+        self.assertEqual(slow["draws"], 2)
+        self.assertIn("Visible", slow["before"])
 
     def test_disclosure_controls_work_without_scripts(self):
         html = """

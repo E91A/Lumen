@@ -5,7 +5,8 @@
     const stringify = JSON.stringify.bind(JSON);
     const parseJSON = JSON.parse.bind(JSON);
     const LIMIT = Object.freeze({
-        nodes: 1536,
+        nodes: 5120,
+        markup: 4096,
         depth: 44,
         get styles() {
             return page.scripts && !page.local ? 2048 : 768;
@@ -16,9 +17,7 @@
         sheetURL: 1536,
         scripts: 96,
         text: 45000,
-        get boxes() {
-            return page.scripts && !page.local ? 704 : 480;
-        },
+        boxes: 704,
     });
     const page = {
         width: 800,

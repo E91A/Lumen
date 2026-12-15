@@ -145,6 +145,7 @@
     function createScene() {
         let remaining = LIMIT.text;
         let password = false;
+        let partial = !!page.incomplete;
         let move = page.moveLink;
         page.moveLink = null;
         let drawn;
@@ -256,8 +257,11 @@
         function truncate(runs) {
             const result = [];
             for (const run of runs) {
-                if (remaining <= 0) break;
-                if (run.text.length > remaining) run.text = run.text.slice(0, remaining);
+                if (run.text.length > remaining) {
+                    partial = true;
+                    if (remaining <= 0) break;
+                    run.text = run.text.slice(0, boundary(run.text, remaining));
+                }
                 remaining -= run.text.length;
                 result.push(run);
             }
@@ -330,7 +334,10 @@
         }
 
         function add(el, parent, depth) {
-            if (count >= LIMIT.boxes || depth > LIMIT.depth || remaining <= 0) return;
+            if (count >= LIMIT.boxes || depth > LIMIT.depth || remaining <= 0) {
+                partial = true;
+                return;
+            }
             const c = el._computed;
             if (!c) return;
             const graphic = el.localName === 'img' || el.localName === 'svg';
@@ -392,8 +399,11 @@
             let pending = [];
 
             function flush() {
-                if (pending.length && count < LIMIT.boxes && pending.some(run => run.text.trim()))
-                    enqueue({ parent: index, ...lineProps(c), runs: truncate(pending) });
+                if (pending.length && pending.some(run => run.text.trim())) {
+                    if (count < LIMIT.boxes)
+                        enqueue({ parent: index, ...lineProps(c), runs: truncate(pending) });
+                    else partial = true;
+                }
                 pending = [];
             }
 
@@ -427,6 +437,7 @@
             title,
             background: html?.background || body?.background || 0xffffffff,
             password,
+            partial,
             retain: !!page.retained,
             links: !!page.keepLinks,
             focus:
@@ -439,7 +450,7 @@
     }
 
     function draw() {
-        if (!page.dirty) return;
+        if (!page.dirty || page.waitForStyle) return;
         refreshSheets();
         if ((page.scripts || page.stylesDirty) && lastId > 512) port.collect();
         page.dirty = false;
