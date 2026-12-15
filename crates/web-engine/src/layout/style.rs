@@ -223,6 +223,11 @@ impl Css {
             && self.grow == 0.
     }
 
+    pub fn constrained_width(&self) -> bool {
+        matches!(self.min.first().and_then(Length::number), Some((0., _)))
+            && matches!(self.max.first().and_then(Length::number), Some((_, true)))
+    }
+
     pub fn preferred(&self, content: f32) -> f32 {
         let absolute = |v: &Length| match v.number() {
             Some((v, false)) => Some(v.max(0.)),

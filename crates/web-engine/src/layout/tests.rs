@@ -354,3 +354,24 @@ fn nested_math_uses_the_inner_size_and_cannot_inflate_percentage_columns() {
     assert_eq!(stream.bounds(24).unwrap().w, 106);
     assert_eq!(Frame::parse(&data).unwrap().width, 840);
 }
+
+#[test]
+fn captions_wrap_within_constrained_intrinsic_image_columns() {
+    let source=br#"{"width":448,"height":420,"nodes":[
+        {},
+        {"css":{"display":"flex","size":[448,null],"justify":"space-between"}},
+        {"element":12,"parent":1,"css":{"display":"flex","direction":"column","padding":[0,5,0,5],"shrink":0,"min":[0,null],"max":["100%",null]}},
+        {"parent":2,"element":21,"natural":210,"css":{"size":["100%",null],"aspect":2}},
+        {"parent":2,"element":31,"line":20,"runs":[{"font":4,"text":"This long caption should fit under the first image"}]},
+        {"element":13,"parent":1,"css":{"display":"flex","direction":"column","padding":[0,5,0,5],"shrink":0,"min":[0,null],"max":["100%",null]}},
+        {"parent":5,"element":22,"natural":210,"css":{"size":["100%",null],"aspect":2}},
+        {"parent":5,"element":32,"line":20,"runs":[{"font":4,"text":"Second image"}]}
+    ]}"#;
+    let mut stream = Stream::default();
+    let data = stream.finish(source, &Pictures::default()).unwrap();
+    assert_eq!(stream.bounds(21).unwrap().w, 210);
+    assert_eq!(stream.bounds(22).unwrap().x, 233);
+    assert_eq!(stream.bounds(31).unwrap().w, 210);
+    assert!(stream.bounds(31).unwrap().h >= 40);
+    assert_eq!(Frame::parse(&data).unwrap().width, 448);
+}

@@ -4,6 +4,7 @@ use alloc::{vec, vec::Vec};
 #[derive(Default, Clone, Copy)]
 pub(super) struct Hint {
     width: f32,
+    minimum: f32,
     percentage_image: bool,
     pub basis: Option<f32>,
 }
@@ -23,18 +24,28 @@ pub(super) fn measure(nodes: &[&Node], flows: &[Flow]) -> Vec<Hint> {
         let mut hint = hints[i];
         if node.natural > 0 {
             hint.width = f32::from(node.natural.min(2048));
+            hint.minimum = hint.width;
             hint.percentage_image = matches!(css.width(), Some((_, true)));
         }
-        let width = css.preferred(hint.width.max(flows[i].preferred_width()));
+        let minimum = css.preferred(hint.minimum.max(flows[i].intrinsic_width(!node.nowrap)));
+        let width = css.preferred(hint.width.max(flows[i].intrinsic_width(false)));
         if row && hint.percentage_image && css.natural_basis() && width > 0. {
-            hints[i].basis = Some(width);
+            hints[i].basis = Some(if css.constrained_width() {
+                minimum
+            } else {
+                width
+            });
         }
         let container = &mut hints[node.parent];
-        container.width = if row {
-            (container.width + width).min(8192.)
-        } else {
-            container.width.max(width)
+        let merge = |current: f32, next: f32| {
+            if row {
+                (current + next).min(8192.)
+            } else {
+                current.max(next)
+            }
         };
+        container.width = merge(container.width, width);
+        container.minimum = merge(container.minimum, minimum);
         if !matches!(css.width(), Some((_, false))) {
             container.percentage_image |= hint.percentage_image;
         }
