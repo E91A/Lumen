@@ -224,6 +224,21 @@ fn element_geometry_stays_local_to_the_last_layout() {
 }
 
 #[test]
+fn observers_can_distinguish_content_padding_and_overflow() {
+    let mut scene = Stream::default();
+    let data = br#"{"width":600,"height":420,"nodes":[{},
+        {"parent":0,"element":22,"css":{"size":[140,38],"padding":[8,6,8,6]}},
+        {"parent":1,"element":23,"css":{"size":[210,80]}}
+    ]}"#;
+    scene.finish(data, &Pictures::default()).unwrap();
+    let [_, _, width, height, x, y, inner_width, inner_height, scroll_width, scroll_height] =
+        scene.metrics(22).unwrap();
+    assert_eq!((width, height), (140, 38));
+    assert_eq!((x, y, inner_width, inner_height), (6, 8, 128, 22));
+    assert!(scroll_width >= 216 && scroll_height >= 88);
+}
+
+#[test]
 fn nested_form_fits_the_dom_depth_budget() {
     fn nested(depth: usize) -> String {
         let mut scene = String::from(r#"{"width":600,"height":420,"nodes":[{}"#);

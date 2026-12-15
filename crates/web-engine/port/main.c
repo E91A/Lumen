@@ -48,7 +48,7 @@ extern size_t web_packed_css(const uint8_t *data, size_t length, const char *nam
                              size_t name_length, char *out, size_t capacity, uint8_t *limited);
 extern int web_integrity(const uint8_t *, size_t, const char *, size_t, int);
 extern size_t web_packed_script(const uint8_t *input, size_t length, uint8_t *out, size_t capacity);
-extern int web_bounds(const void *state, uint32_t element, int32_t *rect);
+extern uint32_t web_bounds(const void *state, uint32_t element, int32_t *rect, uint32_t capacity);
 extern int web_render(void *state, const char *text, size_t length, int batch);
 extern uint32_t web_decode(void *images, const char *encoded, size_t length, int encoding,
                            uint32_t count);
@@ -64,17 +64,19 @@ static int check_time(JSContext *ctx, void *unused) {
 static JSValue page_bounds(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     (void)self;
     uint32_t id;
-    int32_t rect[4];
+    int32_t rect[10];
     if (argc != 1)
         return JS_NULL;
     if (JS_ToUint32(ctx, &id, argv[0]))
         return JS_EXCEPTION;
-    if (!web_bounds(JS_GetContextOpaque(ctx), id, rect))
+    const uint32_t length =
+        web_bounds(JS_GetContextOpaque(ctx), id, rect, sizeof(rect) / sizeof(*rect));
+    if (!length)
         return JS_NULL;
     JSValue result = JS_NewArray(ctx);
     if (JS_IsException(result))
         return result;
-    for (uint32_t i = 0; i < 4; ++i) {
+    for (uint32_t i = 0; i < length; ++i) {
         if (JS_DefinePropertyValueUint32(ctx, result, i, JS_NewInt32(ctx, rect[i]), JS_PROP_C_W_E) <
             0) {
             JS_FreeValue(ctx, result);

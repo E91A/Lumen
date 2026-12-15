@@ -189,7 +189,7 @@ fn layout(
     scene: &Scene,
     nodes: &[&Node],
     images: &Pictures,
-    geometry: &mut Vec<(u16, Bounds)>,
+    geometry: &mut Vec<(u16, [i32; 10])>,
 ) -> Option<(Builder, Option<Target>)> {
     let n = nodes.len();
     if !(1..=MAX_NODES).contains(&n)
@@ -256,14 +256,32 @@ fn layout(
     for (i, node) in nodes.iter().enumerate() {
         let (x, y) = parents[i].map_or((0, 0), |index| (boxes[index].area.x, boxes[index].area.y));
         let m = bounds(tree.layout(i), x, y, &node.css, parents[i]);
-        let element = node.element;
-        if element != 0 {
-            geometry.push((element, m.area));
-        }
         boxes.push(m);
     }
     drop(tree);
     let (width, height) = layers::extents(scene, nodes, &mut boxes);
+    for (node, layout) in nodes.iter().zip(&boxes) {
+        if node.element == 0 {
+            continue;
+        }
+        let a = layout.area;
+        let c = layout.inner;
+        geometry.push((
+            node.element,
+            [
+                a.x,
+                a.y,
+                a.w,
+                a.h,
+                c.x - a.x,
+                c.y - a.y,
+                c.w.max(0),
+                c.h.max(0),
+                (layout.right - a.x).max(a.w),
+                (layout.bottom - a.y).max(a.h),
+            ],
+        ));
+    }
     let mut out = Builder::new(
         width.min(4096) as u16,
         height.min(lumen_page_wire::MAX_HEIGHT as i32) as u32,
@@ -340,15 +358,22 @@ pub(super) struct Stream {
     bytes: usize,
     count: usize,
     groups: Vec<Vec<Node>>,
-    geometry: Vec<(u16, Bounds)>,
+    geometry: Vec<(u16, [i32; 10])>,
     retained: Option<Retained>,
 }
 
 impl Stream {
+    #[cfg(test)]
     pub fn bounds(&self, element: u16) -> Option<Bounds> {
+        let [x, y, w, h, ..] = self.metrics(element)?;
+        Some(Bounds { x, y, w, h })
+    }
+
+    pub fn metrics(&self, element: u16) -> Option<[i32; 10]> {
         self.geometry
             .iter()
-            .find_map(|&(id, area)| (id == element).then_some(area))
+            .find_map(|(id, area)| (*id == element).then_some(area))
+            .copied()
     }
 
     fn account(&mut self, len: usize) -> Option<()> {
