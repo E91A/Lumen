@@ -31,6 +31,10 @@ pub enum Media {
     Other,
 }
 
+fn token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)
+}
+
 fn inline_content(value: &str) -> bool {
     let mut parts = value.split(';');
     if !parts
@@ -63,11 +67,9 @@ fn inline_content(value: &str) -> bool {
         let value = token.unwrap_or(raw);
         if value.is_empty()
             || value.len() > 512
-            || !value.bytes().all(|b| {
-                b.is_ascii_alphanumeric()
-                    || b"!#$%&'*+-.^_`|~".contains(&b)
-                    || token.is_some() && b" ()[]".contains(&b)
-            })
+            || !value
+                .bytes()
+                .all(|b| token_byte(b) || token.is_some() && b" ()[]".contains(&b))
         {
             return false;
         }
@@ -245,8 +247,7 @@ impl Reader {
                     return Err(INVALID);
                 }
                 let (name, value) = line.split_once(':').ok_or(INVALID)?;
-                if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                {
+                if name.is_empty() || !name.bytes().all(token_byte) {
                     return Err(INVALID);
                 }
                 let value = value.trim();
@@ -498,6 +499,41 @@ impl Chunks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn field_names_use_http_tokens_without_aliasing_framing_headers() {
+        let url = Url::parse("https://www.example.org/").unwrap();
+        let reply = |name: &str| {
+            let raw=format!("HTTP/1.1 200 OK\r\n{name}: 2\r\nContent-Type: text/html\r\nContent-Length: 1\r\n\r\nx");
+            Reader::default().feed(&url, raw.as_bytes(), true)
+        };
+        for name in [
+            "X_TEST_TYPE",
+            "Content_Length",
+            "X.a-b",
+            "Metrics!#$%&'*+-.^_~|`",
+        ] {
+            assert!(matches!(
+                reply(name),
+                Ok(Some(Response::Text(_, Media::Html)))
+            ));
+        }
+        for name in [
+            "",
+            "cOnTeNt-LeNgTh",
+            " field",
+            "field ",
+            "x\ty",
+            "x/y",
+            "X=1",
+            "name@host",
+            "(token)",
+            "FOO\u{7f}",
+            "T\u{e9}st",
+        ] {
+            assert!(matches!(reply(name), Err(INVALID)));
+        }
+    }
 
     #[test]
     fn cdn_response_requires_unambiguous_permission_for_the_exact_origin() {
