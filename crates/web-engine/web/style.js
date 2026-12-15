@@ -248,10 +248,51 @@
     }
 
     let candidates;
+    const pendingAttributes = new Map();
+
+    function recordData(el, name) {
+        if (name.length > 64) return;
+        let values = candidates.data.get(name);
+        if (values === null) return;
+        if (!values) {
+            if (candidates.data.size >= 96) return;
+            candidates.data.set(name, (values = new Set()));
+        }
+        const value = el.getAttribute(name);
+        if (typeof value !== 'string' || value.length > 96 || values.size >= 8)
+            candidates.data.set(name, null);
+        else values.add(value);
+    }
+
+    function inactiveData(rule) {
+        if (!rule.parts) return false;
+        for (const part of rule.parts) {
+            if (!part.required) continue;
+            for (const [name, value] of part.required) {
+                const known = candidates.data.get(name);
+                if (known && !known.has(value)) {
+                    pendingAttributes.set(name, known);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    function activateData(el, name) {
+        const previous = pendingAttributes.get(name);
+        if (previous && !previous.has(el.getAttribute(name))) {
+            styleKeysChanged();
+            invalidateSheets();
+        }
+    }
 
     function indexCandidate(el, key) {
         if (page.reduceStyles) {
-            if (key[0] === '[') return;
+            if (key[0] === '[') {
+                if (key.startsWith('[data-')) recordData(el, key.slice(1, -1));
+                return;
+            }
             if (candidates.map.size < 4096) candidates.map.set(key, null);
             else candidates.capped = true;
             return;
@@ -266,6 +307,7 @@
     }
 
     function canMatch(rule) {
+        if (page.reduceStyles && candidates && inactiveData(rule)) return false;
         if (
             !candidates ||
             rule.dynamic ||
@@ -319,7 +361,8 @@
             page.scripts && !page.reduceStyles
                 ? null
                 : new Set(['@', '@open', '@checked', '@value', '@disabled', '@selected', '@style']);
-        if (attributes) candidates = { map: new Map(), capped: false };
+        if (attributes)
+            candidates = { map: new Map(), capped: false, data: page.reduceStyles ? new Map() : null };
         walk(document, el => {
             if (el.nodeType !== 1) return;
             if (attributes) {

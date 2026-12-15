@@ -131,6 +131,7 @@
         )
             styleKeysChanged();
         if (type === 'attributes') {
+            if (pendingAttributes.size && target.hasAttribute(name)) activateData(target, name);
             if (name === 'src' && target.localName === 'img') updateImage(target);
             if (target.localName === 'script' && name === 'src') connectedScript(target);
             if (
@@ -163,6 +164,7 @@
     function inserted(el) {
         if (el.nodeType !== 1) return;
         concealNonce(el);
+        if (pendingAttributes.size) for (const name in el._attributes) activateData(el, name);
         switch (el.localName) {
             case 'script':
                 connectedScript(el);

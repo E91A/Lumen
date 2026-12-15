@@ -117,7 +117,8 @@
         const tests = [];
         let weight = 0,
             index = '*',
-            alternatives;
+            alternatives,
+            required;
         const tag = /^[a-z][\w-]*|^\*/i.exec(source);
         if (tag) {
             source = source.slice(tag[0].length);
@@ -150,6 +151,8 @@
                 const [, key, op] = attr,
                     match = attr[3] ?? attr[4] ?? attr[5] ?? '';
                 if (index === '*') index = '[' + key.toLowerCase() + ']';
+                if (page.reduceStyles && op === '=' && /^data-/i.test(key))
+                    (required ??= []).push([key.toLowerCase(), match]);
                 tests.push(e => {
                     const value = e.getAttribute(key);
                     if (value == null) return false;
@@ -277,7 +280,7 @@
                       for (const test of tests) if (!test(e)) return false;
                       return true;
                   };
-        return { weight, index, alternatives: index === '*' ? alternatives : undefined, ok };
+        return { weight, index, alternatives: index === '*' ? alternatives : undefined, required, ok };
     }
 
     function selectors(input, depth = 0, cache = null) {
@@ -316,7 +319,9 @@
                 }
                 index = simple.index;
                 alternatives = simple.alternatives;
-                parts.push({ ok: simple.ok, relation, index });
+                const part = { ok: simple.ok, relation, index };
+                if (simple.required) part.required = simple.required;
+                parts.push(part);
                 relation = ' ';
                 weight += simple.weight;
             }

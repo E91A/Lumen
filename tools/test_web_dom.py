@@ -1048,6 +1048,49 @@ class DocumentPolicy(unittest.TestCase):
            document.title='Passed';
         </script>""")
 
+    def test_themes_share_the_rule_budget_and_reactivate_when_a_value_changes(self):
+        bulk = "<section hidden>" + "<div>node</div>" * 275 + "</section>"
+        noise = "[data-palette=other] .label{width:7px}" * 2100
+        html = (
+            bulk
+            + "<style>"
+            + noise
+            + """
+        [data-palette=day] .label{height:25px}
+        [data-palette=night] .label{height:36px}
+        [data-palette=new] .label{height:47px}
+        .label:not([data-palette=unused]){width:100px}
+        </style>
+        <div id=box data-palette=day><div class=label>Initial</div></div>
+        <button id=change>Change</button>
+        <script>
+        document.getElementById('change').addEventListener('click',()=>{
+            document.getElementById('box').setAttribute('data-palette','night');
+            const wrapper = document.createElement('div');
+            wrapper.innerHTML='<div data-palette=new><div class=label>Inserted</div></div>';
+            document.body.appendChild(wrapper);
+        });
+        </script>
+        """
+        )
+        page = dict(html=html, mode="ACTIVE", mask=66, nonce="")
+        day, night = evaluate([page, dict(page, keys=[dict(click="Change")])])
+        self.assertIn([100, 25], day["boxes"], day)
+        self.assertIn([100, 36], night["boxes"], night)
+        self.assertIn([100, 47], night["boxes"], night)
+        self.assertNotIn([100, 25], night["boxes"])
+
+    def test_incomplete_attribute_inventory_retains_matching_rules(self):
+        bulk = "<section hidden>" + "<div>node</div>" * 275 + "</section>"
+        html = (
+            bulk
+            + "<style>[data-test=last] {height:29px}</style>"
+            + "".join(f"<p data-test={i}>Text</p>" for i in range(10))
+            + "<p data-test=last>Last</p>"
+        )
+        result = evaluate([dict(html=html, mode="ACTIVE", mask=66, nonce="")])[0]
+        self.assertIn([None, 29], result["boxes"], result)
+
     def test_pseudo_class_index_keeps_cascade_order_and_uses_argument_specificity(self):
         html = """
         <style>

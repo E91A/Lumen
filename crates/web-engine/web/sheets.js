@@ -238,6 +238,7 @@
         page.filteredMedia = false;
         styleReads = null;
         page.stylesDirty = true;
+        pendingAttributes.clear();
         styleIndex.clear();
         mediaCache.clear();
         styles.length = 0;
