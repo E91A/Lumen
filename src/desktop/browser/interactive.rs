@@ -52,6 +52,7 @@ pub(super) struct Interactive {
     pub focus: u16,
     pub keyboard: u16,
     pub tab_pending: bool,
+    edit_pending: bool,
     pub form_blocked: bool,
     pub controls: Option<super::controls::Setting>,
     pub scripts_stopped: bool,
@@ -76,6 +77,7 @@ impl Default for Interactive {
             focus: 0,
             keyboard: 0,
             tab_pending: false,
+            edit_pending: false,
             form_blocked: false,
             controls: None,
             scripts_stopped: false,
@@ -146,6 +148,7 @@ impl Interactive {
         }
         if matches!(event, PageInput::Blur | PageInput::Click(..)) {
             self.tab_pending = false;
+            self.edit_pending = false;
             self.keyboard = 0;
         }
         if matches!(event, PageInput::Hover(_))
@@ -178,8 +181,21 @@ impl Interactive {
         }
     }
 
+    pub(super) fn receive_focus(&mut self, target: u16, editing: bool) -> bool {
+        let tab = core::mem::take(&mut self.tab_pending);
+        let edit = core::mem::take(&mut self.edit_pending);
+        let changed = self.focus != target;
+        if changed {
+            self.focus = target;
+            self.keyboard = if tab { target } else { 0 };
+        }
+        self.editing = editing;
+        target != 0 && (tab || edit && editing && !changed)
+    }
+
     fn next(&mut self) -> Option<Queued> {
         self.tab_pending = false;
+        self.edit_pending = false;
         if self.count == 0 {
             return None;
         }
@@ -188,6 +204,22 @@ impl Interactive {
         self.count -= 1;
         self.events[self.count] = None;
         self.tab_pending = matches!(event.input, PageInput::Key(Stroke { key: Key::Tab, .. }));
+        self.edit_pending = self.editing
+            && matches!(
+                event.input,
+                PageInput::Key(Stroke {
+                    key: Key::Char(_)
+                        | Key::Backspace
+                        | Key::Delete
+                        | Key::Left
+                        | Key::Right
+                        | Key::Up
+                        | Key::Down
+                        | Key::Home
+                        | Key::End,
+                    ..
+                })
+            );
         if matches!(event.input, PageInput::Click(..) | PageInput::Blur) {
             self.keyboard = 0;
         }
@@ -521,6 +553,7 @@ impl Desktop {
     pub fn web_input(&mut self, page: &[u8]) -> Option<PageInput> {
         if self.reader.interactive.count == 0 {
             self.reader.interactive.tab_pending = false;
+            self.reader.interactive.edit_pending = false;
             return None;
         }
         let active =
@@ -607,6 +640,31 @@ mod tests {
         b.page_key(stroke(Key::Enter, false), &[], WINDOW);
         assert!(b.selected_link.is_none());
         assert_eq!(b.request.unwrap().as_str(), "GET https://two.example/");
+    }
+
+    #[test]
+    fn editing_reveals_automatic_focus_only_for_a_matching_keystroke() {
+        let mut state = Interactive::default();
+        assert!(!state.receive_focus(7, true));
+        assert_eq!(state.keyboard, 0);
+        let key = PageInput::Key(stroke(Key::Char('x'), false));
+        state.send(key);
+        assert_eq!(state.next().unwrap().input, key);
+        assert!(state.receive_focus(7, true));
+        assert!(!state.receive_focus(7, true));
+        state.send(key);
+        state.next().unwrap();
+        assert!(!state.receive_focus(8, true));
+        state.send(key);
+        state.next().unwrap();
+        state.send(PageInput::Blur);
+        assert!(!state.receive_focus(8, true));
+        state.next().unwrap();
+        state.send(PageInput::Key(stroke(Key::Tab, false)));
+        state.next().unwrap();
+        assert!(state.receive_focus(9, false));
+        assert_eq!(state.keyboard, 9);
+        assert!(!state.receive_focus(9, false));
     }
 
     #[test]

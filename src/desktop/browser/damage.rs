@@ -80,23 +80,16 @@ impl Desktop {
         state.width = i32::from(frame.width);
         state.left = state.left.min((state.width - viewport.width).max(0));
         state.height = frame.height as i32;
-        state.editing = frame.editing;
         self.reader.scroll = self
             .reader
             .scroll
             .min((state.height - viewport.height).max(0));
-        let keyboard = core::mem::take(&mut state.tab_pending);
-        if state.focus != frame.focus {
-            state.focus = frame.focus;
-            state.keyboard = 0;
-            if keyboard {
-                state.keyboard = frame.focus;
-                region_change |= frame.layered;
-                if let Some(r) = state.regions.reveal(frame) {
-                    state.left = reveal(state.left, viewport.width, state.width, r.x, r.w);
-                    self.reader.scroll =
-                        reveal(self.reader.scroll, viewport.height, state.height, r.y, r.h);
-                }
+        if state.receive_focus(frame.focus, frame.editing) {
+            region_change |= frame.layered;
+            if let Some(r) = state.regions.reveal(frame) {
+                state.left = reveal(state.left, viewport.width, state.width, r.x, r.w);
+                self.reader.scroll =
+                    reveal(self.reader.scroll, viewport.height, state.height, r.y, r.h);
             }
         }
         if let Some((layer, area)) = frame.anchor {
@@ -111,7 +104,6 @@ impl Desktop {
                     viewport.height,
                 );
             }
-            state.tab_pending = false;
         }
         if !viewport.visible {
             return;
