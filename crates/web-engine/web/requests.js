@@ -220,8 +220,7 @@
                 page.local ||
                 url.protocol !== 'https:' ||
                 url.href.length > 480 ||
-                (nextResource >= LIMIT.resources &&
-                    (kind !== 'IMAGE' || nextResource >= LIMIT.resources + 8)) ||
+                nextResource >= LIMIT.resources ||
                 (kind !== 'CSS' && !(kind === 'IMAGE' && page.images) && !page.scripts)
             )
                 throw new TypeError('This request is not allowed');

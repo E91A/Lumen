@@ -1,4 +1,4 @@
-use super::{heap::Heap, Failure};
+use super::{heap::Heap, Failure, Viewport};
 use crate::{
     arch::{
         self,
@@ -76,7 +76,7 @@ impl Worker {
         &mut self,
         arena: &mut Arena,
         kernel: &KernelMap,
-        active: bool,
+        view: Viewport,
         source_size: usize,
     ) -> Result<(), Failure> {
         let seed = entropy::random::<8>()
@@ -104,7 +104,7 @@ impl Worker {
         if !self.map.rebuild(kernel, base, region, perms) {
             return Err(Failure::Protocol);
         }
-        self.heap.init(arena, &mut self.map, active, source_size)?;
+        self.heap.init(arena, &mut self.map, view, source_size)?;
         let mut frame = Frame::new(image.entry, image.stack, Abi::X64);
         frame.thread = self.mem.at(THREAD);
         frame.rcx = WEB_HEAP as u64;

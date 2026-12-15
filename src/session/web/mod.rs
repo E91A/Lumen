@@ -177,9 +177,8 @@ impl BrowserService {
         }
         self.source.begin(view, url)?;
 
-        let active = matches!(view.source, PageSource::Remote { scripts: true });
         self.worker
-            .load(arena, kernel, active, self.source.capacity())?;
+            .load(arena, kernel, view, self.source.capacity())?;
         log!(
             "WEB start isolated=true pool_kib={}",
             arena.allocated() / 1024
@@ -346,8 +345,7 @@ impl BrowserService {
                             };
                         permitted
                             && self.ticket.is_none()
-                            && (self.requests < 16
-                                || (self.requests < 24 && message.starts_with("IMAGE ")))
+                            && self.requests < 24
                             && self.attempts <= 48
                             && ticket != 0
                             && self.inbox.bytes().is_none()

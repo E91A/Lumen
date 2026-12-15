@@ -1,4 +1,4 @@
-use super::{Arena, Failure};
+use super::{Arena, Failure, PageSource, Viewport};
 use crate::arch::paging::{ProcessMap, WEB_HEAP};
 use lumen::pages::PageWindow;
 use lumen_page_wire::MAX_HEAP;
@@ -42,19 +42,20 @@ impl Heap {
         &mut self,
         arena: &mut Arena,
         map: &mut ProcessMap,
-        active: bool,
+        view: Viewport,
         source_size: usize,
     ) -> Result<(), Failure> {
         if self.committed() != 0 {
             return Err(Failure::Protocol);
         }
-        let max = if active {
+        let max = if matches!(view.source, PageSource::Remote { scripts: true }) {
             MAX_HEAP
         } else {
             let extra = source_size
                 .saturating_sub(384 * 1024)
                 .next_multiple_of(BLOCK);
-            (PASSIVE + 3 * extra).min(MAX_HEAP)
+            let assets = if view.external { 4 * MIB } else { 0 };
+            (PASSIVE + assets + 3 * extra).min(MAX_HEAP)
         };
         let available = arena.available().saturating_sub(HEADROOM);
         self.limit = (available / BLOCK * BLOCK).min(max);
