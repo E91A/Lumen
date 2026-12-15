@@ -39,6 +39,7 @@ SCRIPTS = (
     "style",
     "sheets",
     "requests",
+    "blob",
     "history",
     "storage",
     "modules",

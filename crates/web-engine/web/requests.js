@@ -3,17 +3,21 @@
             this.items = [];
         }
 
-        append(k, v) {
-            this.items.push([String(k), String(v)]);
+        entry(value) {
+            return String(value);
+        }
+
+        append(k, v, filename = undefined) {
+            this.items.push([String(k), this.entry(v, filename)]);
         }
 
         delete(k) {
             this.items = this.items.filter(([name]) => name !== k);
         }
 
-        set(k, v) {
+        set(k, v, filename = undefined) {
             const key = String(k),
-                value = String(v);
+                value = this.entry(v, filename);
             const first = this.items.findIndex(([name]) => name === key);
             if (first < 0) this.items.push([key, value]);
             else {

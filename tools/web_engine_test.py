@@ -65,8 +65,13 @@ document.addEventListener('DOMContentLoaded', async function () {
     sessionStorage.setItem('sample', n);
     localStorage.sample='local';
     if (sessionStorage.sample!=='80'||localStorage.getItem('sample')!=='local') return;
-    history.replaceState({answer:n},'');
-    if (history.state.answer!==80) return;
+    const blob=new Blob(['AB',new Uint8Array([67])],{type:'TEXT/PLAIN'});
+    const formFiles=new FormData();
+    formFiles.append('sample',blob,'letters.txt');
+    history.replaceState({answer:n,file:formFiles.get('sample')},'');
+    const record=history.state;
+    if (record.answer!==80 || !(record.file instanceof File) || record.file.name!=='letters.txt' ||
+        record.file.type!=='text/plain' || await record.file.slice(1).text()!=='BC') return;
     if (!window.moduleReady || window.nomoduleRan || window.badModuleRan ||
         typeof privateNumber !== 'undefined' || window.templateRan) return;
     if (!matchMedia('screen and (40em < width <= 64rem)').matches ||

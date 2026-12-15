@@ -54,7 +54,11 @@
             )
                 throw new DOMException('Invalid history state', 'DataCloneError');
             let out;
-            if (value instanceof Date) out = new Date(value.getTime());
+            if (blobData.has(value)) {
+                const data = blobData.get(value);
+                charge(data.bytes.length + 2 * data.type.length + 2 * (data.name?.length ?? 0));
+                out = copyBlob(data);
+            } else if (value instanceof Date) out = new Date(value.getTime());
             else if (value instanceof RegExp) {
                 charge(2 * value.source.length);
                 out = new RegExp(value.source, value.flags);

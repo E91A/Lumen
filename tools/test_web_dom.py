@@ -141,6 +141,46 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
         self.assertEqual(result["title"], "Passed", result)
 
+    def test_in_memory_blobs_and_named_form_values(self):
+        self.check_script(r"""
+        <title>Waiting</title><p>Blob</p><script>
+        (async()=>{
+            const source=new Uint8Array([0,72,105,6]);
+            const blob=new Blob([source.subarray(1,3),'!\r\n','\u00e0'],{type:'Text/Plain',endings:'native'});
+            source.fill(0);
+            const bytes=await blob.bytes();
+            bytes.fill(0);
+            const form=new FormData();
+            form.append('a',blob);
+            form.append('a',blob,'welcome.txt');
+            const [plain,file]=form.getAll('a');
+            const other=new File([blob.slice(-2)],'note.txt',{lastModified:82});
+            form.set('a',other);
+            history.replaceState({file:other},'');
+            const copy=history.state.file;
+            if(blob.size===6&&blob.type==='text/plain'&&plain.name==='blob'&&
+               file instanceof File&&file.name==='welcome.txt'&&await file.text()==='Hi!\n\u00e0'&&
+               new Uint8Array(await blob.slice(0,2).arrayBuffer())[1]===105&&
+               new Blob([],{type:'image\nbad'}).type===''&&
+               form.get('a')===other&&form.getAll('a').length===1&&copy!==other&&
+               copy instanceof File&&copy.name==='note.txt'&&copy.lastModified===82&&await copy.text()==='\u00e0')
+               document.title='Passed';
+        })();
+        </script>
+        """)
+
+    def test_blob_limits_precede_allocation(self):
+        self.check_script("""
+        <title>Waiting</title><p>Limits</p><script>
+        let count=0;
+        for(const parts of [[new Uint8Array(262145)],Array(1025).fill('a')]){
+            try{new Blob(parts);}catch(e){if(e instanceof RangeError)count++;}
+        }
+        try{history.pushState(new Blob(['x'.repeat(32768)]),'');}catch(e){if(e.code===22)count++;}
+        if(count===3&&history.length===1)document.title='Passed';
+        </script>
+        """)
+
     def test_page_scoped_storage_is_separate_and_bounded(self):
         self.check_script("""
         <title>Waiting</title><p>Storage</p><script>

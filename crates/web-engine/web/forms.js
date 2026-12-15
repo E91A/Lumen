@@ -39,6 +39,19 @@
                 constructingForms.delete(form);
             }
         }
+
+        entry(value, filename) {
+            const data = blobData.get(value);
+            if (!data) {
+                if (filename !== undefined) throw new TypeError('Expected a Blob');
+                return String(value);
+            }
+            if (data.name !== undefined && filename === undefined) return value;
+            return new File([value], filename === undefined ? 'blob' : filename, {
+                type: data.type,
+                lastModified: data.modified,
+            });
+        }
     }
     define('FormData', FormData);
     define('FormDataEvent', FormDataEvent);
