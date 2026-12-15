@@ -96,7 +96,7 @@ impl Desktop {
             App::Security => super::security::draw(v, area, ctx),
             App::Devices => super::hardware::draw(v, area, ctx, self.reader.connection().as_str()),
             App::Browser => self.reader.draw(v, area, ctx.web_frame),
-            App::Program(slot) => super::program::draw(v, area, ctx.task(slot)),
+            App::Program(slot) => super::program::draw(v, area, ctx.task(slot), active),
             App::Games => super::games::draw(v, area, ctx, self.client),
         }
         if win.placement == Placement::Floating {

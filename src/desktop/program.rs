@@ -1,7 +1,32 @@
+mod field;
 use super::{Action, App, Context, Desktop, View};
+use crate::compat::broker::window::{ControlKind, Input};
 use crate::ui::{Font, Rect};
 
 impl Desktop {
+    pub(super) fn program_click(
+        &self,
+        ctx: &Context<'_>,
+        slot: super::Slot,
+        index: usize,
+    ) -> Option<Input> {
+        let surface = ctx.task(slot).surface?;
+        let control = surface.controls.get(index)?.as_ref()?;
+        if surface.disabled || !control.enabled() || !control.visible {
+            return None;
+        }
+        match control.kind {
+            ControlKind::Edit(edit) => {
+                let area = super::chrome::content(self.windows.window(App::Program(slot)).bounds);
+                let r = control.rect.move_by(area.x, area.y).intersect(area);
+                let at = field::position(control, edit, r, self.pointer.x);
+                Some(Input::Place(index, at))
+            }
+            ControlKind::Button => Some(Input::Click(index)),
+            ControlKind::Label => None,
+        }
+    }
+
     pub fn sync_program(&mut self, ctx: &Context<'_>) {
         let modal = ctx.modal().map(|(slot, _)| slot);
         if self.modal != modal {
@@ -47,7 +72,7 @@ impl Desktop {
     }
 }
 
-pub(super) fn draw(v: &mut View<'_, '_>, area: Rect, task: super::Task<'_>) {
+pub(super) fn draw(v: &mut View<'_, '_>, area: Rect, task: super::Task<'_>, active: bool) {
     let Some(surface) = task.surface else {
         return;
     };
@@ -86,8 +111,22 @@ pub(super) fn draw(v: &mut View<'_, '_>, area: Rect, task: super::Task<'_>) {
             continue;
         }
         let value = control.text.as_str();
-        if control.button {
-            let disabled = control.style & 0x0800_0000 != 0;
+        let disabled = surface.disabled || !control.enabled();
+        let focused = !disabled && active && surface.focused(i);
+        if let ControlKind::Edit(edit) = control.kind {
+            let hot = !disabled && v.bind(r, Action::ProgramClick(i));
+            field::draw(
+                v,
+                r,
+                &control,
+                edit,
+                field::State {
+                    focused,
+                    hot,
+                    disabled,
+                },
+            );
+        } else if control.kind == ControlKind::Button {
             let hot = !disabled && v.bind(r, Action::ProgramClick(i));
             let (bg, fg) = if disabled {
                 (t.control, t.muted)
@@ -105,6 +144,9 @@ pub(super) fn draw(v: &mut View<'_, '_>, area: Rect, task: super::Task<'_>) {
             };
             v.c.clipped(r, |c| {
                 c.round(r, 6.min(r.w / 2).min(r.h / 2), bg);
+                if focused && r.w > 8 && r.h > 8 {
+                    c.outline(r.inset(3), 3, 1, fg, 165);
+                }
                 c.label(r, value, Font::Bold, fg);
             });
         } else {
@@ -113,10 +155,11 @@ pub(super) fn draw(v: &mut View<'_, '_>, area: Rect, task: super::Task<'_>) {
             } else {
                 Font::Text
             };
+            let fg = if disabled { t.muted } else { t.ink };
             v.c.clipped(r, |c| match control.style & 31 {
-                1 => c.label(r, value, font, t.ink),
-                2 => c.text(r.right() - font.width(value), r.y, value, font, t.ink),
-                _ => c.truncate(r, value, font, t.ink),
+                1 => c.label(r, value, font, fg),
+                2 => c.text(r.right() - font.width(value), r.y, value, font, fg),
+                _ => c.truncate(r, value, font, fg),
             });
         }
     }

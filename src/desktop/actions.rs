@@ -227,10 +227,9 @@ impl Desktop {
             Action::Calc(ch) => self.calc.press(ch),
             Action::ProgramClick(i) => {
                 if let Some(App::Program(slot)) = owner {
-                    self.pending = Some(Command::Program(
-                        slot,
-                        crate::compat::broker::window::Input::Click(i),
-                    ));
+                    if let Some(input) = self.program_click(ctx, slot, i) {
+                        self.pending = Some(Command::Program(slot, input));
+                    }
                 }
             }
             Action::Stop(slot) => self.pending = Some(Command::Stop(slot)),

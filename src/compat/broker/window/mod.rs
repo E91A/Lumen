@@ -1,22 +1,31 @@
 mod changes;
+mod controls;
 mod create;
-pub use changes::Changes;
+mod edit;
+mod input;
 mod messages;
 mod paint;
+mod requests;
 #[cfg(test)]
 mod tests;
+mod text;
 mod timers;
+
+pub use changes::Changes;
+pub use edit::Edit;
 
 use super::{callbacks::Callbacks, strings::terminated, Arguments, Effect, Result, WinError};
 use crate::{
     compat::{abi::Abi, api::Api, memory::Space},
     fixed::Text,
+    input::Key,
     ui::Rect,
 };
 use messages::{Message, Messages};
 
 const HWND: u64 = 0x10001;
 const CHILD: u64 = 0x20001;
+const WS_DISABLED: u32 = 0x0800_0000;
 const ATOM: u64 = 0xc001;
 const WM_DESTROY: u32 = 2;
 const WM_PAINT: u32 = 15;
@@ -29,17 +38,27 @@ const WM_COMMAND: u32 = 0x111;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
     Click(usize),
+    Place(usize, usize),
+    Key(Key, bool),
+    SelectAll,
     Character(char),
     Close,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlKind {
+    Label,
+    Button,
+    Edit(Edit),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Control {
-    id: u16,
-    pub button: bool,
+    id: u32,
+    pub kind: ControlKind,
     pub style: u32,
     pub rect: Rect,
-    pub text: Text<128>,
+    pub text: Text<{ edit::MAX_TEXT }>,
     pub visible: bool,
 }
 
@@ -57,6 +76,8 @@ pub struct Surface {
     pub width: i32,
     pub height: i32,
     pub controls: [Option<Control>; 16],
+    pub(crate) focus: u64,
+    pub disabled: bool,
     pub painting: [Option<Line>; 32],
     pub revision: u64,
     pub changes: Changes,
@@ -87,31 +108,6 @@ impl Window {
         self.visible.then_some(&self.surface)
     }
 
-    pub fn input(&mut self, event: Input) {
-        if !self.visible {
-            return;
-        }
-        let message = match event {
-            Input::Click(index) => {
-                let Some(Some(control)) = self.surface.controls.get(index) else {
-                    return;
-                };
-                if !control.button || !control.visible || control.style & 0x0800_0000 != 0 {
-                    return;
-                }
-                Message::new(WM_COMMAND, u64::from(control.id), CHILD + index as u64)
-            }
-            Input::Character(ch) => {
-                let key = u64::from(ch.to_ascii_uppercase() as u32);
-
-                self.messages.character(key, ch);
-                return;
-            }
-            Input::Close => Message::new(WM_CLOSE, 0, 0),
-        };
-        self.messages.enqueue(message);
-    }
-
     pub fn wake(
         &mut self,
         mem: &mut Space<'_>,
@@ -140,6 +136,7 @@ impl Window {
     }
 
     fn destroy(&mut self) {
+        self.surface.focus = 0;
         self.visible = false;
         self.messages.timers = Default::default();
         self.messages.enqueue(Message::new(WM_DESTROY, 0, 0));
@@ -160,25 +157,8 @@ impl Window {
                 self.register(mem, api, args)?
             }
             CreateWindowExA | CreateWindowExW => return self.create(mem, api, args, callbacks),
-            SetWindowTextA | SetWindowTextW => {
-                let wide = api == SetWindowTextW;
-                if a == HWND {
-                    self.require_handle(a)?;
-                    let value = read_text(mem, b, wide)?;
-                    if value != self.surface.title {
-                        self.surface.title = value;
-                        self.surface.changed(None);
-                    }
-                } else {
-                    let control = self.child(a)?;
-                    let value = read_text(mem, b, wide)?;
-                    if value != control.text {
-                        control.text = value;
-                        let rect = control.rect;
-                        self.surface.changed(Some(rect));
-                    }
-                }
-                1
+            _ if (SetWindowTextA as u16..=SendDlgItemMessageW as u16).contains(&(api as u16)) => {
+                self.control(mem, api, args)?
             }
             ShowWindow => {
                 let value = b as i32 != 0;
@@ -192,6 +172,15 @@ impl Window {
                     core::mem::replace(&mut self.child(a)?.visible, value)
                 };
                 if old != value {
+                    if value && a == HWND && !self.surface.disabled && self.surface.focus == 0 {
+                        self.surface.focus = HWND;
+                    } else if !value && (a == HWND || self.surface.focus == a) {
+                        self.focus(if a == HWND || self.surface.disabled {
+                            0
+                        } else {
+                            HWND
+                        })?;
+                    }
                     let dirty = if a == HWND {
                         None
                     } else {

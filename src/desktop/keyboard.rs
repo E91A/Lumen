@@ -3,6 +3,7 @@ use super::{
     Desktop, Overlay,
 };
 use crate::{
+    compat::broker::window::Input,
     fixed::Text,
     input::{Key, Stroke},
 };
@@ -107,6 +108,12 @@ impl Desktop {
             self.perform(a, None, ctx);
             return;
         }
+        if s.ctrl && !s.alt && matches!(key, Key::Char('a' | 'A')) {
+            if let Some(App::Program(slot)) = self.active() {
+                self.pending = Some(Command::Program(slot, Input::SelectAll));
+                return;
+            }
+        }
         if s.ctrl || s.alt {
             return;
         }
@@ -122,18 +129,22 @@ impl Desktop {
         };
         match active {
             App::Program(slot) => {
-                let ch = match key {
-                    Key::Char(c) => c,
-                    Key::Enter => '\r',
-                    Key::Backspace => '\x08',
-                    Key::Tab => '\t',
-                    Key::Escape => '\x1b',
+                let input = match key {
+                    Key::Char(c) => Input::Character(c),
+                    Key::Enter => Input::Character('\r'),
+                    Key::Backspace => Input::Character('\x08'),
+                    Key::Escape => Input::Character('\x1b'),
+                    Key::Left
+                    | Key::Right
+                    | Key::Home
+                    | Key::End
+                    | Key::Up
+                    | Key::Down
+                    | Key::Delete
+                    | Key::Tab => Input::Key(key, s.shift),
                     _ => return,
                 };
-                self.pending = Some(Command::Program(
-                    slot,
-                    crate::compat::broker::window::Input::Character(ch),
-                ));
+                self.pending = Some(Command::Program(slot, input));
                 return;
             }
             App::Terminal if matches!(key, Key::PageUp | Key::PageDown) => {

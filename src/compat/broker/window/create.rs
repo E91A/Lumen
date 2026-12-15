@@ -1,6 +1,6 @@
 use super::{
-    coordinate, read_text, terminated, Abi, Api, Arguments, Callbacks, Control, Effect, Rect,
-    Result, Space, Surface, WinError, Window, ATOM, CHILD, HWND,
+    coordinate, edit, read_text, terminated, Abi, Api, Arguments, Callbacks, Control, ControlKind,
+    Edit, Effect, Rect, Result, Space, Surface, WinError, Window, ATOM, CHILD, HWND, WS_DISABLED,
 };
 use crate::compat::memory::{PAGE, RUNTIME};
 
@@ -66,10 +66,19 @@ impl Window {
         };
         if style & WS_CHILD != 0 {
             self.require_handle(parent)?;
-            let button = if class == 0x80 || name.as_str().eq_ignore_ascii_case("button") {
-                true
+            let mut value = read_text(mem, text, wide)?;
+            let kind = if class == 0x80 || name.as_str().eq_ignore_ascii_case("button") {
+                ControlKind::Button
+            } else if class == 0x81 || name.as_str().eq_ignore_ascii_case("edit") {
+                if style & edit::MULTILINE != 0 {
+                    return Err(WinError::Parameter);
+                }
+                let mut field = Edit::new(wide);
+                let initial = value;
+                field.set(&mut value, style, initial.as_str())?;
+                ControlKind::Edit(field)
             } else if class == 0x82 || name.as_str().eq_ignore_ascii_case("static") {
-                false
+                ControlKind::Label
             } else {
                 return Err(WinError::Missing);
             };
@@ -86,11 +95,11 @@ impl Window {
                 coordinate(h).max(0),
             );
             self.surface.controls[index] = Some(Control {
-                button,
+                kind,
                 style,
-                id: menu as u16,
+                id: menu as u32,
                 rect,
-                text: read_text(mem, text, wide)?,
+                text: value,
                 visible: style & WS_VISIBLE != 0,
             });
             self.surface.changed(Some(rect));
@@ -120,6 +129,12 @@ impl Window {
             height,
             title,
             revision: 1,
+            disabled: style & WS_DISABLED != 0,
+            focus: if style & (WS_VISIBLE | WS_DISABLED) == WS_VISIBLE {
+                HWND
+            } else {
+                0
+            },
             ..Default::default()
         };
         self.created = true;
