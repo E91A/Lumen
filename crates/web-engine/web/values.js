@@ -171,9 +171,10 @@
         if (font < 13) return bold ? 2 : 1;
         if (font < 14) return bold ? 4 : 3;
         if (font < 15) return bold ? 6 : 5;
-        if (font < 17 && !bold) return 7;
-        if (font < 18) return 8;
-        if (font < 21) return 9;
+        if (font < 16 && !bold) return 7;
+        if (font < 17 && !bold) return 15;
+        if (font < 18 && bold) return 8;
+        if (font < 21) return bold ? 9 : 16;
         if (font < 26) return 10;
         if (font < 33) return 11;
         return 12;

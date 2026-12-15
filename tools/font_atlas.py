@@ -2,7 +2,7 @@ import struct
 
 RECORD = struct.Struct("<IHbbBB")
 
-CLOCK_FACE = 15
+CLOCK_FACE = 17
 CLOCK_GLYPHS = "0123456789:-? "
 
 def trim(data: bytes, width, height):

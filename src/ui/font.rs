@@ -7,7 +7,7 @@ use super::{
 const ATLAS_LEN: usize = include_bytes!("../../assets/generated/type.bin").len();
 static ATLAS: [u8; ATLAS_LEN] = *include_bytes!("../../assets/generated/type.bin");
 const COUNT: usize = 191 + 19;
-const FACES: usize = 19;
+const FACES: usize = Font::Caption as usize + 1;
 const RECORD: usize = 10;
 
 #[repr(usize)]
@@ -28,6 +28,8 @@ pub enum Font {
     Hero,
     Mono,
     Code,
+    Reading,
+    Lead,
     Clock,
     Date,
     Light,
@@ -54,7 +56,7 @@ struct Glyph {
 impl Font {
     pub fn size(self) -> i32 {
         [
-            11, 12, 12, 13, 13, 14, 14, 15, 16, 18, 22, 28, 36, 14, 13, 108, 19, 14, 11,
+            11, 12, 12, 13, 13, 14, 14, 15, 16, 18, 22, 28, 36, 14, 13, 16, 18, 108, 19, 14, 11,
         ][self as usize]
     }
 

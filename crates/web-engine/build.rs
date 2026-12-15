@@ -6,7 +6,7 @@ fn main() {
     let atlas =
         fs::read(source).expect("Generate the Lumen font atlas with python tools/assets.py");
     let mut advances = Vec::new();
-    for glyph in atlas[..15 * 210 * 10].chunks_exact(10) {
+    for glyph in atlas[..17 * 210 * 10].chunks_exact(10) {
         advances.extend_from_slice(&glyph[4..6]);
     }
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());

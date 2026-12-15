@@ -98,7 +98,7 @@ impl Field {
         let Some(s) = node.runs.first() else {
             return Some(());
         };
-        let font = s.font.min(14);
+        let font = s.font.min(super::font::LAST);
         let height = i32::from(node.line.clamp(10, 128))
             .max(font::size(font) + 1)
             .min(area.h);

@@ -223,7 +223,7 @@ impl Flow {
                     };
                     out.push(Item::Text {
                         area: bounds,
-                        font: s.font.min(14),
+                        font: s.font.min(font::LAST),
                         color: s.color,
                         label,
                     })?;

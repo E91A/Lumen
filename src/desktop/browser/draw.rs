@@ -21,6 +21,8 @@ pub(super) const FACES: [Font; lumen_page_wire::FONTS] = [
     Font::Hero,
     Font::Mono,
     Font::Code,
+    Font::Reading,
+    Font::Lead,
 ];
 
 pub(super) fn content(area: Rect) -> Rect {
