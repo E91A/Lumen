@@ -42,6 +42,7 @@ pub fn catalog(arena: &mut Arena, builtins: &[App]) -> Startup {
     let directory = arena.bytes(count * ENTRY_SIZE);
     read(directory);
     let mut attached = 0;
+    let mut attempts = 0;
     let apps = &mut startup.apps;
     for entry in directory.chunks_exact(ENTRY_SIZE) {
         if entry[..4] == 1u32.to_be_bytes() {
@@ -65,22 +66,27 @@ pub fn catalog(arena: &mut Arena, builtins: &[App]) -> Startup {
         let Some(file) = Attachment::from_entry(entry) else {
             continue;
         };
-        if attached >= MAX_ATTACHMENTS || !apps.available(file.name) {
+        if attempts >= MAX_ATTACHMENTS || !apps.available(file.name) {
             continue;
         }
 
-        if file.size.next_multiple_of(4096) + 56 * 1024 * 1024 > arena.remaining() {
+        attempts += 1;
+        let Some(data) = arena.attachment(file.size) else {
+            crate::log!("GUARD attachment exceeds available memory");
             continue;
-        }
-        let data = arena.bytes(file.size);
+        };
         io::write16(SELECT, file.selector);
-        read(data);
-        if let Some(app) = App::from_attachment(file.name, data) {
-            if apps.insert(app) {
-                attached += 1;
+        read(&mut data[..file.size]);
+        match App::from_attachment(file.name, data, file.size) {
+            Ok(app) => {
+                if apps.insert(app) {
+                    attached += 1;
+                }
             }
-        } else {
-            crate::log!("GUARD rejected damaged attachment");
+            Err(unused) => {
+                arena.release(unused);
+                crate::log!("GUARD rejected damaged attachment");
+            }
         }
     }
     crate::log!("CATALOG builtins={} attached={}", builtins.len(), attached);

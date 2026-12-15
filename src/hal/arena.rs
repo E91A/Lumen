@@ -120,6 +120,20 @@ impl Arena {
         self.zeroed(len).expect("boot arena exhausted")
     }
 
+    pub fn attachment(&mut self, len: usize) -> Option<&'static mut [u8]> {
+        let bytes = len.checked_next_multiple_of(PAGE)?;
+        if bytes.checked_add(56 * 1024 * 1024)? > self.available() {
+            return None;
+        }
+        let installable = self.can_install();
+        let storage = self.zeroed(bytes)?;
+        if self.remaining() < 8 * 1024 * 1024 || (installable && !self.can_install()) {
+            self.release(storage);
+            return None;
+        }
+        Some(storage)
+    }
+
     pub fn scratch(&mut self, len: usize) -> Option<&'static mut [u8]> {
         self.allocate(len, false)
     }

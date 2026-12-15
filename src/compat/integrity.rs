@@ -29,11 +29,23 @@ impl App {
         }
     }
 
-    pub fn from_attachment(name: &'static str, copy: &'static [u8]) -> Option<Self> {
+    fn attachment_digest(copy: &[u8]) -> Option<[u8; 32]> {
         let body = copy.strip_prefix(b"LUMENAV1")?;
         let (hash, data) = body.split_at_checked(32)?;
-        let app = Self::imported(name, data, hash.try_into().ok()?);
-        app.intact().then_some(app)
+        let digest = hash.try_into().ok()?;
+        Fingerprint::expected(digest).verify(data).ok()?;
+        Some(digest)
+    }
+
+    pub fn from_attachment(
+        name: &'static str,
+        storage: &'static mut [u8],
+        len: usize,
+    ) -> Result<Self, &'static mut [u8]> {
+        let Some(digest) = storage.get(..len).and_then(Self::attachment_digest) else {
+            return Err(storage);
+        };
+        Ok(Self::imported(name, &storage[40..len], digest))
     }
 
     pub fn external(self) -> bool {
@@ -86,7 +98,24 @@ mod tests {
                 failed: 1
             }
         );
-        assert!(App::from_attachment("x.exe", b"LUMENAV1").is_none());
-        assert!(App::from_attachment("x.exe", b"MZ").is_none());
+        assert!(App::attachment_digest(b"LUMENAV1").is_none());
+        assert!(App::attachment_digest(b"MZ").is_none());
+    }
+
+    #[test]
+    fn rejects_damaged_input_and_returns_the_full_allocation() {
+        let data = std::boxed::Box::leak(std::boxed::Box::new([0u8; 4096]));
+        let body = b"test program";
+        data[..8].copy_from_slice(b"LUMENAV1");
+        data[8..40].copy_from_slice(&Sha256::digest(body));
+        data[40..40 + body.len()].copy_from_slice(body);
+        let data = App::from_attachment("a.exe", data, usize::MAX)
+            .err()
+            .unwrap();
+        let data = App::from_attachment("a.exe", data, 4096).err().unwrap();
+        assert_eq!(data.len(), 4096);
+        let app = App::from_attachment("a.exe", data, 40 + body.len()).unwrap();
+        assert!(app.external() && app.intact());
+        assert_eq!(app.binary, body);
     }
 }
