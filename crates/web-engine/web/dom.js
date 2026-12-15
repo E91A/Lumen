@@ -569,11 +569,29 @@
         }
 
         get innerText() {
-            return this.textContent;
+            let text = '';
+            walk(this, node => {
+                if (node.nodeType === 3) text += node.data;
+                else if (node.localName === 'br') text += '\n';
+            });
+            return text;
         }
 
-        set innerText(s) {
-            this.textContent = s;
+        set innerText(value) {
+            const text = String(value ?? '');
+            if (!/[\r\n]/.test(text)) {
+                this.textContent = text;
+                return;
+            }
+            const fragment = new DocumentFragment();
+            let start = 0;
+            for (const line of text.matchAll(/\r\n?|\n/g)) {
+                if (line.index > start) fragment.appendChild(new Text(text.slice(start, line.index)));
+                fragment.appendChild(makeElement('br'));
+                start = line.index + line[0].length;
+            }
+            if (start < text.length) fragment.appendChild(new Text(text.slice(start)));
+            this.replaceChildren(fragment);
         }
 
         get innerHTML() {
