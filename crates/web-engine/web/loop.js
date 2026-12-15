@@ -228,6 +228,7 @@
         const batchStyles = lastId > 512 && rules.some(rule => rule.url);
         if (batchStyles) deferPaint(300);
         for (const rule of rules) {
+            if (rule.superseded) continue;
             const source = typeof rule.text === 'string' ? rule.text : await rule.text;
             const text = sheetText(rule.el, source) ?? '';
             if (page.scripts) {

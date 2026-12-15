@@ -1610,8 +1610,26 @@ document.querySelector('main').appendChild(icon);
         for page in (first, active):
             self.assertEqual(page["requests"], list(serve))
             self.assertIn([42, 20], page["boxes"])
-        self.assertEqual(first["report"][5], 4)
+        self.assertEqual(first["report"][5], 3)
         self.assertEqual(active["report"][5], 39)
+
+    def test_repeated_passive_sheets_leave_space_for_later_rules_and_keep_cascade_order(self):
+        same = "<link rel=stylesheet href=/theme.css>"
+        html = (
+            (same + "<style>p{width:7px}</style>") * 4
+            + same
+            + "<link rel=stylesheet href=/menu.css><p>Text</p><nav>Menu</nav>"
+        )
+        serve = {
+            "CSS https://example.org/theme.css": "p{width:42px}" * 410,
+            "CSS https://example.org/menu.css": "nav{display:none}",
+        }
+        page = evaluate([dict(mode="READ", mask=3, nonce="", serve=serve, html=html)])[0]
+        self.assertEqual(page["requests"], list(serve))
+        self.assertIn([42, None], page["boxes"])
+        self.assertEqual(page["report"][5], 6)
+        self.assertIn("Menu", page["before"])
+        self.assertNotIn("Menu", page["text"])
 
     def test_stylesheet_integrity_cross_origin_and_media_keep_their_own_rules(self):
         html = """

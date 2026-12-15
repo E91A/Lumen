@@ -170,7 +170,10 @@
         const cors = String(el.crossOrigin || '').toLowerCase();
         const previous = cache.get(link.url);
         const shared = previous && previous.integrity === integrity && previous.cors === cors;
-        if (!page.scripts && shared && previous === rules.at(-1) && previous.media === media) return;
+        if (!page.scripts && shared && previous.media === media) {
+            if (previous === rules.at(-1)) return;
+            previous.superseded = true;
+        }
         const text = shared ? previous.text : resource('CSS', link.url, el, integrity).catch(() => '');
         const rule = { el, base: link.base, integrity, url: link.url, text, media, cors };
         rules.push(rule);
