@@ -2876,6 +2876,22 @@ document.querySelector('main').appendChild(icon);
             )[0]
             self.assertIsNone(result["anchored"])
 
+    def test_inline_block_link_margins_keep_their_own_box(self):
+        html = """
+        <style>
+        ul{display:flex;list-style-type:none}a{display:inline-block}
+        .spaced{margin:4px 12px}
+        </style>
+        <ul><li><a href="/guide" class=spaced>Guide</a></li><li><a href="/docs" class=spaced>Docs</a></li></ul>
+        <p>Open <a href="/plain">plain link</a> here</p>
+        """
+        for mode in ("READ", "ACTIVE"):
+            result = evaluate([dict(mode=mode, mask=67, nonce="", html=html)])[0]
+            self.assertEqual(len(result["groups"]), 3, result)
+            self.assertEqual(result["rows"][-1][1], "Open plain link here")
+            self.assertIn("Guide", result["text"])
+            self.assertIn("Docs", result["text"])
+
     def test_inline_padding_and_nested_labels_stay_on_the_paragraph_line(self):
         html = """
         <style>

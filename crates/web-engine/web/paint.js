@@ -237,7 +237,8 @@
                     (c.raw.display === 'inline-block' &&
                         !c.raw.width &&
                         !c.raw.height &&
-                        e.localName === 'a')) &&
+                        e.localName === 'a' &&
+                        !sides.some(side => px(c.raw['margin-' + side], c.font)))) &&
                     c.raw.position !== 'absolute' &&
                     c.raw.position !== 'fixed' &&
                     !interactive.has(e.localName) &&
