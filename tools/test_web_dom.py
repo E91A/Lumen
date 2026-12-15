@@ -1560,6 +1560,43 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(result["title"], "Safe")
         self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
 
+    def test_duplicate_stylesheets_share_only_equivalent_network_requests(self):
+        same = "<link rel=stylesheet href=/base.css>"
+        html = (
+            same * 36
+            + "<style>p{width:7px}</style>"
+            + same
+            + "<link rel=stylesheet href=/after.css><p>Text</p>"
+        )
+        serve = {
+            "CSS https://example.org/base.css": "p{width:42px}",
+            "CSS https://example.org/after.css": "p{height:20px}",
+        }
+        first, active = evaluate(
+            [
+                dict(mode=mode, mask=67, nonce="", serve=serve, html=html)
+                for mode in ("READ", "ACTIVE")
+            ]
+        )
+        for page in (first, active):
+            self.assertEqual(page["requests"], list(serve))
+            self.assertIn([42, 20], page["boxes"])
+        self.assertEqual(first["report"][5], 4)
+        self.assertEqual(active["report"][5], 39)
+
+    def test_stylesheet_integrity_cross_origin_and_media_keep_their_own_rules(self):
+        html = """
+        <link rel=stylesheet href=/base.css media=print>
+        <link rel=stylesheet href=/base.css media=screen>
+        <link rel=stylesheet href=/base.css crossorigin=anonymous>
+        <link rel=stylesheet href=/base.css integrity="sha256-invalid">
+        <p>Text</p>"""
+        serve = {"CSS https://example.org/base.css": "p{width:63px}"}
+        page = evaluate([dict(mode="READ", mask=3, nonce="", serve=serve, html=html)])[0]
+        self.assertEqual(page["requests"], list(serve) * 3)
+        self.assertIn([63, None], page["boxes"])
+        self.assertEqual(page["report"][5:7], [3, 1])
+
     def test_slow_stylesheets_show_progress_and_batch_the_rest(self):
         html = (
             "".join(f"<link rel=stylesheet href=/s{i}.css>" for i in range(5))

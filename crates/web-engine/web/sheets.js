@@ -161,6 +161,22 @@
         return !page.local && el.href ? { base: el.href, url: el.href } : null;
     }
 
+    function queueSheet(rules, cache, el) {
+        const link = linkedSheet(el);
+        if (!link) return;
+        const integrity = el.getAttribute('integrity') || '';
+        const media = el.media;
+        const cors = String(el.crossOrigin || '').toLowerCase();
+        const previous = cache.get(link.url);
+        const shared = previous && previous.integrity === integrity && previous.cors === cors;
+        if (!page.scripts && shared && previous === rules.at(-1) && previous.media === media) return;
+        const text = shared ? previous.text : resource('CSS', link.url, el, integrity).catch(() => '');
+        const rule = { el, base: link.base, integrity, url: link.url, text, media, cors };
+        rules.push(rule);
+        if (link.url.startsWith('https:') && (previous || cache.size < LIMIT.resources))
+            cache.set(link.url, rule);
+    }
+
     function sheetChanged(el) {
         if (page.noStyle || !el.isConnected) return;
         invalidateSheets();

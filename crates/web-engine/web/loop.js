@@ -171,6 +171,7 @@
         readInformation(elements);
         port.stage(11);
         const rules = [];
+        const linked = new Map();
         const scripts = [];
 
         if (
@@ -196,18 +197,7 @@
 
                 if (!page.scripts) for (const n of e.childNodes) if (n.nodeType === 3) n.data = '';
             }
-            if (e.localName === 'link') {
-                const link = linkedSheet(e);
-                if (link)
-                    rules.push({
-                        el: e,
-                        base: link.base,
-                        integrity: e.getAttribute('integrity') || '',
-                        url: link.url,
-                        text: resource('CSS', link.url, e).catch(() => ''),
-                        media: e.media,
-                    });
-            }
+            if (e.localName === 'link') queueSheet(rules, linked, e);
             if (!page.scripts) continue;
             if (e.localName === 'script') queueScript(e, scripts);
             if (!page.handlers) continue;
@@ -227,6 +217,7 @@
                 if (code) e[attr] = attempt(() => Function('event', code));
             }
         }
+        linked.clear();
         html = null;
         for (const e of elements) {
             if (e.localName === 'img' && e.isConnected) updateImage(e);
