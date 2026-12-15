@@ -263,6 +263,50 @@ mod tests {
     use lumen_page_wire::{Bounds, Builder, Item};
 
     #[test]
+    fn in_page_anchors_align_nested_content_without_becoming_links() {
+        use lumen_page_wire::{Frame, FIRST_REGION};
+        let mut b = Browser::default();
+        let mut list = Builder::new(480, 1600, 0xffffffff, false, "Guide").unwrap();
+        let window = Bounds {
+            x: 20,
+            y: 720,
+            w: 400,
+            h: 180,
+        };
+        let heading = Bounds {
+            x: 30,
+            y: 1090,
+            w: 100,
+            h: 28,
+        };
+        list.push(Item::Region {
+            area: window,
+            node: 8,
+            width: 400,
+            height: 880,
+        })
+        .unwrap();
+        list.push(Item::View {
+            layer: FIRST_REGION,
+            clip: None,
+        })
+        .unwrap();
+        list.push(Item::Anchor { area: heading }).unwrap();
+        let data = list.finish().unwrap();
+        let frame = Frame::parse(&data).unwrap();
+        let regions = &mut b.interactive.regions;
+        regions.sync(frame, 480, 400);
+        let (layer, r) = frame.anchor.unwrap();
+        let mapped = regions.anchor(layer, r).unwrap();
+        assert_eq!(regions.get_mut(8).unwrap().offset.y, 356);
+        assert_eq!(mapped.y, 734);
+        assert_eq!(
+            super::super::damage::reveal(0, 400, 1600, mapped.y, 400),
+            720
+        );
+    }
+
+    #[test]
     fn track_captures_pointer_and_links_follow_both_offsets() {
         let mut b = Browser::default();
         let area = Rect::new(80, 40, 640, 520);

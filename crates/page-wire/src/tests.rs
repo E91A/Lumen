@@ -379,3 +379,19 @@ fn truncated_content_is_distinct_from_password_and_focus_flags() {
     bytes[14] |= 8;
     assert!(Frame::parse(&bytes).is_none());
 }
+
+#[test]
+fn a_scroll_anchor_belongs_to_its_view_and_cannot_capture_input() {
+    let mut list = Builder::new(700, 600, 0xffffffff, false, "Page").unwrap();
+    list.push(Item::View {
+        layer: FIXED,
+        clip: None,
+    })
+    .unwrap();
+    list.push(Item::Anchor { area: R }).unwrap();
+    let page = list.frame().unwrap();
+    assert_eq!(page.anchor, Some((FIXED, R)));
+    assert_eq!(page.target(R.x, R.y), None);
+    list.push(Item::Anchor { area: R }).unwrap();
+    assert!(list.frame().is_none());
+}

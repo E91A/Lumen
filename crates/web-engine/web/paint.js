@@ -7,7 +7,7 @@
         if (e.disabled || e._computed?.raw['pointer-events'] === 'none') return {};
         if (e.localName === 'a' && e.hasAttribute('href')) {
             const url = e.href;
-            return url ? { node: e._id, url } : {};
+            return url ? { node: e._id, url: localFragment(url) === null ? url : undefined } : {};
         }
         if (
             interactive.has(e.localName) ||
@@ -146,6 +146,9 @@
         let remaining = LIMIT.text;
         let password = false;
         let partial = !!page.incomplete;
+        let anchor;
+        const destination = page.destination;
+        page.destination = null;
         let move = page.moveLink;
         page.moveLink = null;
         let drawn;
@@ -250,6 +253,7 @@
         page.tabStops = null;
         page.keepLinks =
             !page.scripts &&
+            !destination &&
             lastId >= 64 &&
             (document.activeElement === document.body || document.activeElement?.localName === 'a');
         drawn = page.scripts ? null : new Uint8Array(lastId + 1);
@@ -370,6 +374,7 @@
             if (page.keyboard && !page.keepLinks && el === document.activeElement && !editable(el))
                 box.ring = true;
             const index = enqueue(box);
+            if (destination && el.contains(destination)) anchor = index;
             if (box.backdrop && c.raw['text-indent'] && px(c.raw['text-indent'], c.font) <= -1000)
                 return;
             if (graphic && box.picture) return;
@@ -438,6 +443,7 @@
             background: html?.background || body?.background || 0xffffffff,
             password,
             partial,
+            anchor,
             retain: !!page.retained,
             links: !!page.keepLinks,
             focus:

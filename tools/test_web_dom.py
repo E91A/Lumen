@@ -68,7 +68,8 @@ async function test(page) {
     const boxes = frame.nodes.filter(n=> n.css?.size).map(n=>n.css.size);
     const grids = frame.nodes.filter(n => n.css?.columns).map(n => n.css.columns);
     const rows = frame.nodes.filter(n => n.runs?.length).map(n => [n.align,n.runs.map(r=>r.text).join(''),n.runs.map(r=>r.url||'')]);
-    return {text, rows, waiting, draws, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const anchored = frame.anchor == null ? null : frame.nodes[frame.anchor]?.runs?.map(r=>r.text).join('');
+    return {text, rows, anchored, waiting, draws, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -311,6 +312,29 @@ class DocumentPolicy(unittest.TestCase):
             )[0]
             self.assertEqual(result["requests"], ["CSS https://example.org/main.css"])
             self.assertIn([128, None], result["boxes"])
+
+    def test_fragment_navigation_is_in_page_and_opens_disclosures(self):
+        html = """
+        <a href="#caf%C3%A9">Section</a>
+        <details><summary>More</summary><h2 id="café">Destination</h2></details>
+        """
+        for mode in ("READ", "ACTIVE"):
+            result = evaluate(
+                [dict(mode=mode, mask=66, nonce="", html=html, keys=["Tab", "Enter"])]
+            )[0]
+            self.assertNotIn("Destination", result["before"])
+            self.assertEqual(result["anchored"], "Destination")
+            self.assertEqual(result["requests"], [])
+
+    def test_external_or_cancelled_anchors_do_not_jump(self):
+        for html in (
+            '<a href="https://elsewhere.invalid/#part">Away</a><h2 id=part>Heading</h2>',
+            '<a href="#part">Here</a><h2 id=part>Heading</h2><script>document.querySelector("a").onclick=e=>e.preventDefault()</script>',
+        ):
+            result = evaluate(
+                [dict(mode="ACTIVE", mask=66, nonce="", html=html, keys=["Tab", "Enter"])]
+            )[0]
+            self.assertIsNone(result["anchored"])
 
     def test_inline_links_keep_their_hit_target_without_splitting_the_line(self):
         html = """

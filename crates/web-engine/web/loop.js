@@ -7,11 +7,44 @@
         }
     }
 
+    function localFragment(url) {
+        const pos = url.indexOf('#');
+        if (pos < 0 || url.slice(0, pos) !== page.baseURL) return null;
+        return url.slice(pos + 1);
+    }
+
+    function revealFragment(name) {
+        if (name === null) return;
+
+        function find(value) {
+            return (
+                document.getElementById(value) ||
+                walk(document, n => {
+                    if (n.localName === 'a' && n.getAttribute('name') === value) return false;
+                })
+            );
+        }
+
+        let target = name ? find(name) : document.body;
+        if (!target && name.includes('%')) {
+            const decoded = attempt(() => decodeURIComponent(name));
+            if (decoded) target = find(decoded);
+        }
+        if (!target && name.toLowerCase() === 'top') target = document.body;
+        if (!target || (page.modal && !page.modal.contains(target))) return;
+        for (let node = target.parentElement; node; node = node.parentElement) {
+            if (closedDetails(node)) node.open = true;
+        }
+        page.destination = target;
+        dirty();
+    }
+
     function activate(e, at, byKey = false, trusted = false) {
         if (!e || !e.isConnected || e.disabled) return;
         focus(e, byKey);
         if (at !== undefined && editable(e)) selectRange(e, at, at);
         if (!e.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))) return;
+        if (trusted && e.localName === 'a') revealFragment(localFragment(e.href));
         if (trusted && e.localName === 'button' && e.id === 'search') submitHome();
         if (e.localName === 'input' && ['checkbox', 'radio'].includes(e.type)) {
             if (e.type === 'radio') {
@@ -107,6 +140,7 @@
 
     async function populate(html, mode, url, fields) {
         page.location = Object.freeze(new URL(url));
+        page.baseURL = page.location.href.split('#')[0];
         page.local = mode === 'LOCAL' || page.location.protocol === 'lumen:';
         permissions(mode, fields);
         define('location', page.location);

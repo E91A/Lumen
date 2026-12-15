@@ -99,6 +99,20 @@ impl Desktop {
                 state.tab_pending = false;
             }
         }
+        if let Some((layer, area)) = frame.anchor {
+            region_change |= frame.layered;
+            if let Some(r) = state.regions.anchor(layer, area) {
+                state.left = reveal(state.left, viewport.width, state.width, r.x, r.w);
+                self.reader.scroll = reveal(
+                    self.reader.scroll,
+                    viewport.height,
+                    state.height,
+                    r.y,
+                    viewport.height,
+                );
+            }
+            state.tab_pending = false;
+        }
         if !viewport.visible {
             return;
         }
@@ -127,6 +141,7 @@ impl Desktop {
             || old.focus != frame.focus
             || frame.title != old.title
             || frame.password != old.password
+            || frame.partial != old.partial
             || hovered_url(frame, state.hovered) != hovered_url(old, state.hovered)
         {
             self.damage.add(footer(area));

@@ -37,6 +37,7 @@ struct Scene {
     focus: u16,
     retain: bool,
     links: bool,
+    anchor: Option<usize>,
     jump: Option<u16>,
     edit: Option<Box<Node>>,
     nodes: Vec<Node>,
@@ -285,8 +286,23 @@ fn layout(
             let Some(view) = layers.select(out, &boxes[i], node)? else {
                 return Some(());
             };
-            let edit =
-                scene.retain && scene.editing && scene.focus != 0 && scene.focus == node.node;
+            if scene.anchor == Some(i) {
+                let area = boxes[i].area;
+                if (-8192..=8192).contains(&area.x) && (-8192..=119800).contains(&area.y) {
+                    out.push(Item::Anchor {
+                        area: Bounds {
+                            w: area.w.max(1),
+                            h: area.h.max(1),
+                            ..area
+                        },
+                    })?;
+                }
+            }
+            let edit = scene.anchor.is_none()
+                && scene.retain
+                && scene.editing
+                && scene.focus != 0
+                && scene.focus == node.node;
             node.paint(
                 out,
                 &boxes[i],
@@ -389,7 +405,7 @@ impl Stream {
         pending.geometry.clear();
         let (mut list, target) = layout(&scene, &nodes, images, &mut pending.geometry)?;
         self.geometry = pending.geometry;
-        if scene.links && !scene.editing && !list.frame()?.layered {
+        if scene.anchor.is_none() && scene.links && !scene.editing && !list.frame()?.layered {
             let end = list.mark();
             let mut active = Retained {
                 list,

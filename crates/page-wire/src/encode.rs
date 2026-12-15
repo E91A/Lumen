@@ -108,6 +108,7 @@ impl Builder {
                 self.bytes.extend_from_slice(&height.to_le_bytes());
             }
             Item::Shield { area } => self.begin(9, area)?,
+            Item::Anchor { area } => self.begin(11, area)?,
             Item::Outline {
                 area,
                 color,

@@ -458,3 +458,16 @@ fn dense_pages_do_not_drop_a_pending_modal() {
     scene.push_str(r#",{"shield":true,"css":{"position":"fixed","size":[160,80]}}]}"#);
     assert!(render(scene.as_bytes()).is_none());
 }
+
+#[test]
+fn an_anchor_marks_the_laid_out_heading_for_only_one_frame() {
+    let mut stream = Stream::default();
+    let message=br#"{"width":600,"height":480,"anchor":2,"links":true,"nodes":[{},{"css":{"size":[300,900]}},{"runs":[{"text":"Heading"}]}]}"#;
+    let data = stream.finish(message, &Pictures::default()).unwrap();
+    let page = Frame::parse(&data).unwrap();
+    let (layer, area) = page.anchor.unwrap();
+    assert_eq!((layer, area.y), (lumen_page_wire::DOCUMENT, 900));
+    assert!(stream
+        .finish(br#"{"jump":1}"#, &Pictures::default())
+        .is_none());
+}

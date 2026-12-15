@@ -247,32 +247,41 @@ impl Regions {
             match item {
                 Item::View { layer: id, .. } => layer = id,
                 Item::Hit { area, node, .. } if node == frame.focus => {
-                    let mut r = Rect::new(area.x, area.y, area.w, area.h);
-                    while layer >= FIRST_REGION {
-                        let window = &mut self.entries[(layer - FIRST_REGION) as usize];
-                        let a = window.area;
-                        window.offset.x = super::damage::reveal(
-                            window.offset.x,
-                            a.w,
-                            a.w + window.limit.x,
-                            r.x - a.x,
-                            r.w,
-                        );
-                        window.offset.y = super::damage::reveal(
-                            window.offset.y,
-                            a.h,
-                            a.h + window.limit.y,
-                            r.y - a.y,
-                            r.h,
-                        );
-                        r = r.move_by(-window.offset.x, -window.offset.y).intersect(a);
-                        layer = window.parent;
-                    }
-                    return (layer == DOCUMENT).then_some(r);
+                    return self.expose(layer, area, false);
                 }
                 _ => (),
             }
         }
         None
+    }
+
+    pub fn anchor(&mut self, layer: u8, area: Bounds) -> Option<Rect> {
+        if self
+            .cover
+            .is_some_and(|first| (layer as usize) < BASE + first)
+        {
+            return None;
+        }
+        self.expose(layer, area, true)
+    }
+
+    fn expose(&mut self, mut layer: u8, area: Bounds, align_top: bool) -> Option<Rect> {
+        let mut r = Rect::new(area.x, area.y, area.w, area.h);
+        while layer >= FIRST_REGION {
+            let window = self.entries[..self.count].get_mut((layer - FIRST_REGION) as usize)?;
+            let a = window.area;
+            window.offset.x =
+                super::damage::reveal(window.offset.x, a.w, a.w + window.limit.x, r.x - a.x, r.w);
+            window.offset.y = super::damage::reveal(
+                window.offset.y,
+                a.h,
+                a.h + window.limit.y,
+                r.y - a.y,
+                if align_top { a.h } else { r.h },
+            );
+            r = r.move_by(-window.offset.x, -window.offset.y).intersect(a);
+            layer = window.parent;
+        }
+        (layer == DOCUMENT).then_some(r)
     }
 }

@@ -47,6 +47,9 @@ pub enum Item<'a> {
     Shield {
         area: Bounds,
     },
+    Anchor {
+        area: Bounds,
+    },
     Outline {
         area: Bounds,
         color: u32,
@@ -96,6 +99,7 @@ pub struct Frame<'a> {
     pub password: bool,
     pub partial: bool,
     pub focus: u16,
+    pub anchor: Option<(u8, Bounds)>,
     pub title: &'a str,
     data: &'a [u8],
     count: u16,
@@ -246,6 +250,7 @@ impl<'a> Reader<'a> {
                 })
             }
             9 => Some(Item::Shield { area }),
+            11 => Some(Item::Anchor { area }),
             10 => {
                 let color = self.u32()?;
                 let radius = self.u8()?;
@@ -304,6 +309,8 @@ impl<'a> Frame<'a> {
         let mut raster = 0usize;
         let mut scaled = 2_400_000u64;
         let mut layered = false;
+        let mut current = DOCUMENT;
+        let mut anchor = None;
         let mut regions = [0; MAX_REGIONS];
         let mut declared = 0;
         for _ in 0..count {
@@ -312,7 +319,13 @@ impl<'a> Frame<'a> {
                     if layer >= FIRST_REGION + declared as u8 {
                         return None;
                     }
+                    current = layer;
                     layered = true;
+                }
+                Item::Anchor { area } => {
+                    if anchor.replace((current, area)).is_some() {
+                        return None;
+                    }
                 }
                 Item::Region { node, .. } => {
                     if declared == MAX_REGIONS || regions[..declared].contains(&node) {
@@ -355,6 +368,7 @@ impl<'a> Frame<'a> {
             password,
             partial,
             focus,
+            anchor,
             title,
             data,
             count,
