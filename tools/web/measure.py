@@ -90,7 +90,9 @@ def observe(guest, mark, start, timeout=70):
         if updates != count:
             changed = now
             count = updates
-        pending = events.count("NETWORK resource") > events.count("WEB subresource=")
+        pending = ("WEB start" in events and "WEB assets " not in events) or events.count(
+            "NETWORK resource"
+        ) > events.count("WEB subresource=")
         if first and not pending and now - max(changed, first) > 1.6:
             break
         if now - start >= timeout:

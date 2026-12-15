@@ -1,12 +1,46 @@
 import unittest
+from unittest.mock import Mock, patch
 
 from web.cases import CASES
 from web.report import render
-from web.measure import changed_pixels, describe
+from web.measure import changed_pixels, describe, observe
 from PIL import Image
 from io import BytesIO
 
 class Measurements(unittest.TestCase):
+    def test_wait_for_the_asset_report_after_a_long_layout_pass(self):
+        first = "WEB start\nWEB frame=1\nWEB surface=content text=15\n"
+        done = first + "WEB assets js=0 css=22\nWEB frame=2\nWEB surface=content text=200\n"
+        guest = Mock()
+        guest.log.side_effect = [first, first, done, done]
+        with (
+            patch("web.measure.time.sleep"),
+            patch("web.measure.time.monotonic", side_effect=[0.1, 2.1, 2.5, 4.2]),
+        ):
+            result, _ = observe(guest, 0, 0)
+        self.assertEqual(result["assets"]["css"], 22)
+        self.assertEqual(result["frames"], 2)
+        self.assertEqual(result["first_ms"], 100)
+        self.assertEqual(result["elapsed_ms"], 4200)
+
+    def test_waiting_for_assets_has_a_deadline_and_text_pages_do_not_need_them(self):
+        guest = Mock()
+        guest.log.return_value = "WEB start\nWEB frame=1\n"
+        with (
+            patch("web.measure.time.sleep"),
+            patch("web.measure.time.monotonic", side_effect=[0.1, 2.1, 3.2]),
+        ):
+            result, _ = observe(guest, 0, 0, timeout=3)
+        self.assertTrue(result["timed_out"])
+        guest.log.return_value = "READER response=page\n"
+        with (
+            patch("web.measure.time.sleep"),
+            patch("web.measure.time.monotonic", side_effect=[0.1, 2.1]),
+        ):
+            result, _ = observe(guest, 0, 0, timeout=3)
+        self.assertEqual(result["state"], "text")
+        self.assertFalse(result["timed_out"])
+
     def test_summary_is_not_treated_as_a_rendered_site(self):
         report = describe(
             "WEB surface=summary text=423 boxes=0 images=0 targets=15 fields=0\n"
