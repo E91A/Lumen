@@ -312,6 +312,52 @@ class DocumentPolicy(unittest.TestCase):
         </script>
         """)
 
+    def test_modal_dialog_focus_cancel_and_local_submission(self):
+        self.check_script("""
+        <title>Waiting</title>
+        <button id=outside>Open</button>
+        <dialog><form method=dialog><input><button autofocus value=done>Confirm</button></form></dialog>
+        <script>
+        const modal=document.querySelector('dialog'), before=document.getElementById('outside');
+        const confirm=modal.querySelector('button');
+        before.focus();
+        modal.showModal();
+        let correct=modal instanceof HTMLDialogElement&&modal.matches(':modal:open')&&document.activeElement===confirm;
+        before.focus();
+        correct&&=document.activeElement===confirm;
+        modal.addEventListener('cancel',e=>e.preventDefault(),{once:true});
+        modal.requestClose('not-yet');
+        correct&&=modal.open&&modal.returnValue==='';
+        confirm.click();
+        correct&&=!modal.open&&modal.returnValue==='done'&&document.activeElement===before;
+        modal.show();
+        try{modal.showModal();correct=false}catch(e){correct&&=e.name==='InvalidStateError'}
+        modal.close();
+        modal.addEventListener('beforetoggle',e=>e.preventDefault(),{once:true});
+        modal.showModal();
+        correct&&=!modal.open;
+        modal.showModal();
+        modal.remove();
+        before.focus();
+        if(correct&&!modal.matches(':modal')&&document.activeElement===before)document.title='Passed';
+        </script>""")
+
+    def test_keyboard_cancels_the_top_dialog_and_restores_the_original_focus(self):
+        html = """
+        <title>Waiting</title><button>Open</button><dialog><p>Inside</p></dialog>
+        <script>
+        const opener=document.querySelector('button'), overlay=document.querySelector('dialog');
+        opener.onclick=()=>overlay.showModal();
+        opener.addEventListener('focus',()=>{if(!overlay.open)document.title='Returned'});
+        overlay.addEventListener('cancel',()=>document.title='Canceled');
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, keys=["Tab", "Enter"])
+        shown, closed = evaluate([case, dict(case, keys=["Tab", "Enter", "Escape"])])
+        self.assertIn("Inside", shown["text"])
+        self.assertNotIn("Inside", closed["text"])
+        self.assertEqual(closed["title"], "Returned")
+        self.assertFalse(closed["requests"])
+
     def test_selector_escapes_remain_part_of_the_compound(self):
         self.check_script(r"""
         <title>Waiting</title>

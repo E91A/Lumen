@@ -158,6 +158,12 @@
                     case 'root':
                         tests.push(e => e === document.documentElement);
                         break;
+                    case 'modal':
+                        tests.push(e => modalStack.includes(e));
+                        break;
+                    case 'open':
+                        tests.push(e => ['dialog', 'details'].includes(e.localName) && e.open);
+                        break;
                     case 'popover-open':
                         tests.push(e => openPopovers.has(e));
                         break;

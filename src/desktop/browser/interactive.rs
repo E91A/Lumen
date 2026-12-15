@@ -194,6 +194,7 @@ impl Browser {
             return None;
         }
         let to_page = key == Key::Tab
+            || key == Key::Escape && !self.loading()
             || editing
                 && matches!(
                     key,

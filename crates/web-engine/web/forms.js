@@ -79,7 +79,14 @@
         const controls = form.querySelectorAll('input,textarea,select,button');
         const submitter = submitButton(control) ? control : controls.find(submitButton);
         const event = new SubmitEvent('submit', { submitter, bubbles: true, cancelable: true });
-        if (!form.dispatchEvent(event) || !trusted || page.local) return;
+        if (!form.dispatchEvent(event)) return;
+        const method = submitter?.getAttribute('formmethod') ?? form.getAttribute('method');
+        if (method?.toLowerCase() === 'dialog') {
+            const dialog = form.closest('dialog');
+            if (dialog) closeDialog(dialog, submitter?.value);
+            return;
+        }
+        if (!trusted || page.local) return;
         const result = attempt(() => searchTarget(form, controls, submitter, control));
         port.request('FORM ' + (result || ''), 0);
     }

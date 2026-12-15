@@ -41,6 +41,7 @@
 
     function activate(e, at, byKey = false, trusted = false) {
         if (!e || !e.isConnected || e.disabled) return;
+        if (trusted && activeDialog() && !activeDialog().contains(e)) return;
         if (trusted && openPopovers.size) dismissPopovers(e, 'outside');
         focus(e, byKey);
         if (at !== undefined && editable(e)) selectRange(e, at, at);

@@ -46,8 +46,10 @@
 
     function cleanupPopovers(changed) {
         for (const [el, item] of openPopovers) {
-            if (!el.isConnected || (el === changed && popoverMode(el) !== item.mode))
+            if (!el.isConnected || (el === changed && popoverMode(el) !== item.mode)) {
                 openPopovers.delete(el);
+                topLayers.delete(el);
+            }
         }
     }
 
@@ -92,9 +94,11 @@
                 if (mode !== 'manual') dismissPopovers(source || e, mode);
                 if (!e.isConnected || popoverMode(e) !== mode) return false;
                 openPopovers.set(e, { mode, source });
+                topLayers.add(e);
             } else {
                 const button = openPopovers.get(e)?.source;
                 openPopovers.delete(e);
+                topLayers.delete(e);
                 if (e.contains(document.activeElement)) focus(button?.isConnected ? button : null);
             }
             invalidateStyle();

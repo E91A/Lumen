@@ -176,6 +176,7 @@
     const constructors = Object.assign(Object.create(null), {
         script: HTMLScriptElement,
         link: HTMLLinkElement,
+        dialog: HTMLDialogElement,
         form: HTMLFormElement,
         button: HTMLButtonElement,
         style: HTMLStyleElement,
@@ -224,6 +225,10 @@
             'blur',
             'focus',
             'submit',
+            'cancel',
+            'close',
+            'beforetoggle',
+            'toggle',
             'message',
             'keydown',
             'keyup',

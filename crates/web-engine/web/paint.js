@@ -243,9 +243,11 @@
             }
             changes.clear();
         }
-        page.modal = page.scripts
-            ? document.querySelectorAll('[aria-modal="true"]').filter(rendered).at(-1)
-            : null;
+        page.modal =
+            activeDialog() ??
+            (page.scripts
+                ? document.querySelectorAll('[aria-modal="true"]').filter(rendered).at(-1)
+                : null);
         information.visible = needsSummary(document.body);
         if (information.visible) {
             nodes.clear();
@@ -346,7 +348,8 @@
             };
         }
 
-        function add(el, parent, depth, cell = null) {
+        function add(el, parent, depth, cell = null, layer = false) {
+            if (!layer && topLayers.has(el)) return;
             if (count >= LIMIT.boxes || depth > LIMIT.depth || remaining <= 0) {
                 partial = true;
                 return;
@@ -360,6 +363,14 @@
                     ? tableGrid(el, css)
                     : null;
             const box = { parent, css: table?.css ?? css, ...lineProps(c), ...target(el) };
+            if (
+                layer &&
+                css.position === 'fixed' &&
+                css.inset?.every(n => n === 0) &&
+                css.margin?.every(n => n == null)
+            ) {
+                box.css = { ...css, position: 'relative', inset: undefined, margin: undefined };
+            }
             if (cell) {
                 box.css = { ...box.css, column: cell.column, row: cell.row };
                 if (cell.relative && box.css.size) box.css.size = [null, box.css.size[1]];
@@ -458,6 +469,28 @@
             body = document.body._computed;
         enqueue(page.scripts ? { parent: 0, element: document.documentElement._id } : { parent: 0 });
         if (html && body) add(document.body, 0, 1);
+        for (const el of topLayers) {
+            if (!rendered(el)) continue;
+            if (count + 1 >= LIMIT.boxes) {
+                partial = true;
+                break;
+            }
+            const modal = modalStack.includes(el);
+            const layer = enqueue({
+                parent: 0,
+                css: {
+                    position: 'fixed',
+                    display: 'flex',
+                    direction: 'column',
+                    align: 'center',
+                    justify: 'center',
+                    inset: [0, 0, 0, 0],
+                },
+                background: modal ? 0x40000000 : undefined,
+                shield: modal,
+            });
+            add(el, layer, 1, null, true);
+        }
         if (count > batch.length && batch.length) transfer();
         else markHits();
         page.drawn = drawn;

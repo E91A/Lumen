@@ -56,7 +56,8 @@
 
     function focus(element, byKey = false) {
         const previous = document.activeElement;
-        element = element || document.body;
+        element = element || activeDialog() || document.body;
+        if (activeDialog() && !activeDialog().contains(element)) return;
         const jump =
             page.keepLinks && byKey && !page.dirty && element.localName === 'a' && !!element.href;
         if (page.keyboard !== byKey) {
@@ -206,7 +207,7 @@
             ctrl = !!(mods & 2);
         const options = { key, bubbles: true, cancelable: true, shiftKey: shift, ctrlKey: ctrl };
         if (e.dispatchEvent(new KeyboardEvent('keydown', options))) {
-            if (key === 'Escape' && openPopovers.size) dismissPopovers(null, 'escape');
+            if (key === 'Escape') escapeLayer();
             else if (key === 'Tab') tabFocus(e, shift);
             else if (editable(e) && rendered(e)) edit(e, key, shift, ctrl);
             else if ((key === 'Enter' || key === ' ') && e !== document.body)
