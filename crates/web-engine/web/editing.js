@@ -206,7 +206,8 @@
             ctrl = !!(mods & 2);
         const options = { key, bubbles: true, cancelable: true, shiftKey: shift, ctrlKey: ctrl };
         if (e.dispatchEvent(new KeyboardEvent('keydown', options))) {
-            if (key === 'Tab') tabFocus(e, shift);
+            if (key === 'Escape' && openPopovers.size) dismissPopovers(null, 'escape');
+            else if (key === 'Tab') tabFocus(e, shift);
             else if (editable(e) && rendered(e)) edit(e, key, shift, ctrl);
             else if ((key === 'Enter' || key === ' ') && e !== document.body)
                 activate(e, undefined, true, true);

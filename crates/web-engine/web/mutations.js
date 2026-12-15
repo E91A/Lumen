@@ -63,6 +63,8 @@
     ) {
         if (!page.parsed) return;
         ++page.version;
+        if (openPopovers.size && (removed.length || name === 'popover'))
+            cleanupPopovers(name === 'popover' ? target : null);
         if (type === 'childList' || name === 'src' || name === 'width' || name === 'height')
             page.pictureCount = 0;
         if (page.scripts && target.isConnected) invalidateStyle();

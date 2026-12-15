@@ -341,8 +341,9 @@
         }
         const align = el.getAttribute('align')?.toLowerCase();
         const hints = tableHints(el);
+        const popup = el.hasAttribute('popover');
         let table, key;
-        if (cache && parent && !el._inline) {
+        if (cache && parent && !el._inline && !popup) {
             table = cache.get(parent);
             if (!table) cache.set(parent, (table = new Map()));
             key =
@@ -403,6 +404,19 @@
 
         if (defaults[el.localName]) for (const props of defaults[el.localName]) apply(props, -2);
         if (hints) apply(hints, -1);
+        if (popup && openPopovers.has(el))
+            apply(
+                [
+                    ['position', 'fixed'],
+                    ['inset', '0'],
+                    ['margin', 'auto'],
+                    ['padding', '4px'],
+                    ['border', '1px solid currentColor'],
+                    ['background-color', '#fff'],
+                    ['color', '#20242a'],
+                ],
+                -2
+            );
         if (el.localName === 'input' && ['submit', 'button', 'reset'].includes(el.type.toLowerCase()))
             apply(buttonDefaults, -2);
         if (
@@ -414,6 +428,7 @@
             raw['text-align'] = align;
         for (const { rule, declarations } of matched) apply(declarations, rule.weight);
         if (inline) apply(inline, 2000000);
+        if (popup && hiddenPopover(el)) raw.display = 'none';
         const font = clamp(px(raw['font-size'], parent?.font || 16) || parent?.font || 16, 10, 64);
         raw['font-size'] = font + 'px';
         if (!parent) page.rootFont = font;

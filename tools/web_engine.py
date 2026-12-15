@@ -27,6 +27,7 @@ SCRIPTS = (
     "events",
     "dom",
     "elements",
+    "popovers",
     "geometry",
     "mutations",
     "selectors",

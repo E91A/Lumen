@@ -522,6 +522,52 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(no["masks"], [])
         self.assertEqual(yes["requests"] + no["requests"], [])
 
+    def test_closed_popovers_and_declarative_controls_work_without_scripts(self):
+        html = """
+        <p>Page</p>
+        <button popovertarget=panel>More</button>
+        <div id=panel popover>Extra information</div>
+        <div popover=manual>Form sent</div>
+        """
+        page = dict(mode="READ", mask=2, nonce="", html=html)
+        opened, closed, escaped = evaluate(
+            [
+                dict(page, keys=[{"click": "More"}]),
+                dict(page, keys=[{"click": "More"}, {"click": "More"}]),
+                dict(page, keys=[{"click": "More"}, "Escape"]),
+            ]
+        )
+        self.assertNotIn("Form sent", opened["text"])
+        self.assertNotIn("Extra information", opened["before"])
+        self.assertIn("Extra information", opened["text"])
+        for result in (closed, escaped):
+            self.assertNotIn("Extra information", result["text"])
+
+    def test_popover_modes_and_cancelable_events(self):
+        self.check_script("""
+        <title>Waiting</title><p>Events</p>
+        <div popover=manual id=m>Manual</div>
+        <div popover id=a>Auto</div>
+        <div popover=hint id=b>Hint</div>
+        <script>
+        const [m,a,b]=['m','a','b'].map(id=>document.getElementById(id));
+        if(m.popover!=='manual'||a.popover!=='auto'||getComputedStyle(b).display!=='none')throw Error();
+        m.showPopover();
+        a.showPopover();
+        b.showPopover();
+        if(document.querySelectorAll(':popover-open').length!==3)throw Error();
+        b.hidePopover();
+        b.addEventListener('beforetoggle',e=>{
+            if(e.newState==='open'&&e.oldState==='closed')e.preventDefault();
+        });
+        if(b.togglePopover(true))throw Error();
+        a.popover='manual';
+        if(a.matches(':popover-open')||!m.matches(':popover-open'))throw Error();
+        m.remove();
+        if(!m.matches(':popover-open')&&!document.querySelector(':popover-open'))document.title='Passed';
+        </script>
+        """)
+
     def test_percentage_hints_apply_to_whole_columns_once(self):
         html = """
         <table><tr><td width="25%"></td><td><input></td><td width="25%">About</td></tr></table>

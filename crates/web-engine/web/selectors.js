@@ -93,6 +93,9 @@
                     case 'root':
                         tests.push(e => e === document.documentElement);
                         break;
+                    case 'popover-open':
+                        tests.push(e => openPopovers.has(e));
+                        break;
                     case 'first-child':
                         tests.push(e => e.parentNode?.firstElementChild === e);
                         break;

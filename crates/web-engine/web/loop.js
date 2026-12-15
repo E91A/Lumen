@@ -41,6 +41,7 @@
 
     function activate(e, at, byKey = false, trusted = false) {
         if (!e || !e.isConnected || e.disabled) return;
+        if (trusted && openPopovers.size) dismissPopovers(e, 'outside');
         focus(e, byKey);
         if (at !== undefined && editable(e)) selectRange(e, at, at);
         if (!e.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))) return;
@@ -73,7 +74,7 @@
                     if (other !== details && other.getAttribute('name') === name) other.open = false;
             page.stylesDirty = true;
         }
-        if (submitButton(e)) submitForm(e, trusted);
+        if (!invokePopover(e) && submitButton(e)) submitForm(e, trusted);
         dirty();
     }
 

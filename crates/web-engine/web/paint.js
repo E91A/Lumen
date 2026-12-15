@@ -192,7 +192,8 @@
                 level > LIMIT.depth ||
                 invisible.has(e.localName) ||
                 e.hidden ||
-                (e.localName === 'dialog' && !e.open) ||
+                (e.localName === 'dialog' && !e.open && !openPopovers.has(e)) ||
+                hiddenPopover(e) ||
                 (e.localName === 'noscript' && page.scripts) ||
                 (e.localName === 'input' && e.type.toLowerCase() === 'hidden')
             ) {
