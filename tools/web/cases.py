@@ -115,4 +115,77 @@ CASES = (
     Visit("openstreetmap", "www.openstreetmap.org", True),
     Visit("github-learning", "skills.github.com", external=True),
     Visit("mozilla-developer", "developer.mozilla.org/en-US/docs/Web/HTML"),
+    Visit("mdn-color", "mdn.github.io/dom-examples/auxclick/", True, activity="button"),
+    Visit(
+        "mdn-dialog", "mdn.github.io/dom-examples/htmldialogelement-basic/", True, activity="button"
+    ),
+    Visit(
+        "mdn-popover",
+        "mdn.github.io/dom-examples/popover-api/basic-declarative/",
+        activity="button",
+    ),
+    Visit("mdn-blur", "mdn.github.io/dom-examples/popover-api/blur-background/", activity="button"),
+    Visit("mdn-auto", "mdn.github.io/dom-examples/popover-api/multiple-auto/", activity="button"),
+    Visit(
+        "mdn-manual", "mdn.github.io/dom-examples/popover-api/multiple-manual/", activity="button"
+    ),
+    Visit(
+        "mdn-nested",
+        "mdn.github.io/dom-examples/popover-api/nested-popovers/",
+        True,
+        activity="button",
+    ),
+    Visit(
+        "mdn-hint", "mdn.github.io/dom-examples/popover-api/popover-hint/", True, activity="button"
+    ),
+    Visit(
+        "mdn-toast",
+        "mdn.github.io/dom-examples/popover-api/toast-popovers/",
+        True,
+        activity="button",
+    ),
+    Visit(
+        "mdn-greeting",
+        "mdn.github.io/learning-area/javascript/apis/client-side-storage/web-storage/personal-greeting.html",
+        True,
+        activity="name",
+    ),
+    Visit(
+        "mdn-dom",
+        "mdn.github.io/learning-area/javascript/apis/document-manipulation/dom-example-manipulated.html",
+        True,
+    ),
+    Visit(
+        "mdn-prevent",
+        "mdn.github.io/learning-area/javascript/building-blocks/preventdefault/",
+        True,
+        activity="missing",
+    ),
+    Visit("mdn-fetch", "mdn.github.io/dom-examples/fetch/basic-fetch/", True),
+    Visit("mdn-media", "mdn.github.io/dom-examples/mediaquerylist/", True),
+    Visit("mdn-resize", "mdn.github.io/dom-examples/resize-event/", True),
+    Visit(
+        "mdn-switch",
+        "mdn.github.io/learning-area/html/forms/toggle-switch-example/",
+        activity="switch",
+    ),
+    Visit(
+        "mdn-spending",
+        "mdn.github.io/learning-area/html/tables/advanced/spending-record-finished.html",
+    ),
+    Visit("mdn-planets", "mdn.github.io/learning-area/html/tables/planets-data/"),
+    Visit("npr", "text.npr.org"),
+    Visit("guardian", "www.theguardian.com/international"),
+    Visit("lemonde", "www.lemonde.fr"),
+    Visit("franceinfo", "www.franceinfo.fr"),
+    Visit("laliga", "www.laliga.com/en-GB"),
+    Visit("docker", "docs.docker.com"),
+    Visit("android", "developer.android.com"),
+    Visit("stackoverflow-blog", "stackoverflow.blog"),
+    Visit("mozilla-blog", "blog.mozilla.org"),
+    Visit("mastodon", "joinmastodon.org"),
+    Visit("apple", "www.apple.com"),
+    Visit("ikea", "www.ikea.com/fr/fr/"),
+    Visit("wikivoyage", "en.wikivoyage.org/wiki/Paris"),
+    Visit("svelte-guide", "svelte.dev/docs/svelte/overview", True),
 )

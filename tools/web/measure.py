@@ -2,6 +2,18 @@ import re
 from collections import Counter
 import time
 
+from PIL import Image, ImageChops
+
+def changed_pixels(before, after):
+    bounds = (237, 178, 1109, 631)
+    with Image.open(before) as a, Image.open(after) as b:
+        if a.size != b.size or a.width < bounds[2] or a.height < bounds[3]:
+            raise ValueError("Unexpected guest display dimensions")
+        diff = ImageChops.difference(a.crop(bounds).convert("RGB"), b.crop(bounds).convert("RGB"))
+    r, g, b = diff.split()
+    strongest = ImageChops.lighter(r, ImageChops.lighter(g, b))
+    return sum(strongest.histogram()[1:])
+
 def last(pattern, text, default=None):
     results = re.findall(pattern, text)
     return results[-1] if results else default

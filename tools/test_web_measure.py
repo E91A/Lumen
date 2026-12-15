@@ -1,7 +1,9 @@
 import unittest
 
 from web.cases import CASES
-from web.measure import describe
+from web.measure import changed_pixels, describe
+from PIL import Image
+from io import BytesIO
 
 class Measurements(unittest.TestCase):
     def test_summary_is_not_treated_as_a_rendered_site(self):
@@ -42,10 +44,30 @@ class Measurements(unittest.TestCase):
         self.assertEqual(len({case.name for case in CASES}), len(CASES))
         for case in CASES:
             if case.activity:
-                self.assertTrue(case.scripts)
-                self.assertTrue(case.address.startswith("mdn.github.io/learning-area/"))
-                self.assertIn(case.activity, ("guess", "list"))
+                self.assertTrue(
+                    case.address.startswith(
+                        ("mdn.github.io/learning-area/", "mdn.github.io/dom-examples/")
+                    )
+                )
+                self.assertIn(
+                    case.activity, ("guess", "list", "name", "missing", "switch", "button")
+                )
+                if case.activity not in ("button", "switch"):
+                    self.assertTrue(case.scripts)
+        self.assertEqual(len({case.address for case in CASES}), len(CASES))
         self.assertTrue(any(c.external and not c.scripts for c in CASES))
+
+    def test_changes_are_measured_inside_the_page(self):
+        def frame(*pixels):
+            stream = BytesIO()
+            image = Image.new("RGB", (1280, 800))
+            for pixel in pixels:
+                image.putpixel(pixel, (0, 0, 1))
+            image.save(stream, format="PNG")
+            return stream
+
+        self.assertEqual(changed_pixels(frame(), frame((913, 758), (995, 145))), 0)
+        self.assertEqual(changed_pixels(frame(), frame((550, 340), (607, 344), (1112, 420))), 2)
 
     def test_partial_and_image_only_frames_are_identified(self):
         partial = describe(

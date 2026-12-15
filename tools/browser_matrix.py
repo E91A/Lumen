@@ -11,7 +11,7 @@ from optical import ISO
 from paths import OUT
 from vm import Guest
 from web.cases import CASES
-from web.measure import observe
+from web.measure import changed_pixels, observe
 
 class Browser:
     def __init__(self, guest):
@@ -59,21 +59,46 @@ class Browser:
         self.guest.capture(info["capture"][:-4])
         return info, events
 
-    def interact(self, case):
+    def interact(self, case, stage):
+        if not case.address.startswith(
+            ("mdn.github.io/learning-area/", "mdn.github.io/dom-examples/")
+        ):
+            raise ValueError("Only MDN examples have input tests")
         g = self.guest
         mark = len(g.log())
         g.key("tab")
-        if "editing=true" not in g.log()[mark:]:
-            g.wait("editing=true", after=mark, timeout=5)
-        g.type_text("apples" if case.activity == "list" else "56")
-        g.key("tab")
-        before = len(g.log())
-        g.key("ret")
-        g.wait("WEB frame=", after=before, timeout=5)
-        time.sleep(0.4)
-        g.capture(f"survey-{case.name}-after")
-        events = g.log()[before:]
-        return "WEB page stopped" not in g.log()[mark:] and "WEB surface=content " in events
+        text = {"list": "apples", "guess": "56", "name": "sunny", "missing": ""}
+        if case.activity in text:
+            g.wait("editing=true", after=mark, timeout=4)
+            g.type_text(text[case.activity])
+            g.key("tab")
+            if case.activity == "missing":
+                g.key("tab")
+        elif case.activity not in ("button", "switch"):
+            raise ValueError("Unknown input scenario")
+        time.sleep(0.25)
+        before = f"survey-{case.name}-before"
+        after = f"survey-{case.name}-after"
+        g.capture(before)
+        start = len(g.log())
+        g.key("spc" if case.activity == "switch" else "ret")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            events = g.log()[start:]
+            if "WEB frame=" in events or "WEB page stopped" in events:
+                break
+            time.sleep(0.05)
+        time.sleep(0.42)
+        g.capture(after)
+        events = g.log()[start:]
+        pixels = changed_pixels(OUT / (before + ".png"), OUT / (after + ".png"))
+        stage.update(
+            input_before=before + ".png", input_after=after + ".png", input_changed_pixels=pixels
+        )
+        if "WEB page stopped" in g.log()[mark:]:
+            stage["state"] = "stopped"
+            return False
+        return "WEB surface=content " in events and pixels > 0
 
     def visit(self, case):
         self.address(case.address)
@@ -99,9 +124,13 @@ class Browser:
             x = 766 if permission[1] == "true" else 895
             external, _ = self.measure(case, "external", lambda: self.click(x, 649))
             stages.append(external)
-        if case.activity and case.scripts and len(stages) > 1 and stages[-1]["state"] == "content":
+        if (
+            case.activity
+            and (not case.scripts or stages[-1]["stage"] == "active")
+            and stages[-1]["state"] == "content"
+        ):
             try:
-                stages[-1]["input_changed_frame"] = self.interact(case)
+                stages[-1]["input_changed_frame"] = self.interact(case, stages[-1])
             except TimeoutError:
                 stages[-1]["input_changed_frame"] = False
         return dict(name=case.name, address=case.address, stages=stages)
