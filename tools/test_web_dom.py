@@ -1066,6 +1066,58 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(r["requests"], ["SCROLL 0 5 250"])
         self.assertEqual(r["title"], "Passed", r)
 
+    def test_fragment_markers_preserve_hydration_positions_without_painting_text(self):
+        html = """<title>Initial</title>
+        <main><!--[--><span>Visible</span><!--]--></main>
+        <p id=blank><!--marker--></p>
+        <script>
+        const main = document.querySelector('main');
+        const open = main.firstChild, close = main.lastChild;
+        const blank = document.getElementById('blank');
+        const copy = main.cloneNode(true);
+        const child = open.nextSibling;
+        if (main.hasChildNodes() && main.childNodes.length === 3 && main.childElementCount === 1 &&
+            open.nodeType === 8 && open instanceof Comment && open instanceof CharacterData &&
+            open.nodeValue === '[' && close.textContent === ']' && !open.hasChildNodes() &&
+            child === main.firstElementChild && child.nextSibling === close &&
+            child.matches(':only-child') && copy.isEqualNode(main) &&
+            blank.matches(':empty') && blank.hasChildNodes() && blank.textContent === '' &&
+            main.textContent === 'Visible') document.title='Passed';
+        </script>"""
+        page = dict(html=html, mode="ACTIVE", mask=66, nonce="")
+        active, styled = evaluate([page, dict(page, mode="STYLED")])
+        self.assertEqual(active["title"], "Passed")
+        for item in (active, styled):
+            self.assertEqual(item["text"].strip(), "Visible")
+            self.assertNotIn("marker", item["text"])
+            self.assertEqual(item["requests"], [])
+
+    def test_character_data_tracks_edits_splits_and_comment_boundaries(self):
+        self.check_script("""
+        <section>ABCDEF<!--stop-->End</section>
+        <script>
+        const section=document.querySelector('section');
+        const first=section.firstChild, end=section.lastChild, marker=end.previousSibling;
+        const watch=new MutationObserver(()=>{});
+        watch.observe(marker,{characterData:true,characterDataOldValue:true});
+        marker.replaceData(1,2,'ta');
+        const changed=watch.takeRecords();
+        const tail=first.splitText(3);
+        tail.deleteData(1,1);
+        tail.insertData(1,'X');
+        tail.appendData('!');
+        let errors=0;
+        try { first.substringData(-1,2); } catch(e) { if(e.name==='IndexSizeError')errors++ }
+        try { tail.splitText(9); } catch(e) { if(e.code===1)errors++ }
+        try { marker.appendChild(document.createTextNode('bad')); } catch(e) { errors++ }
+        if (first.data==='ABC' && tail.data==='DXF!' && tail.substringData(2,999)==='F!' &&
+            tail.wholeText==='ABCDXF!' && first.wholeText===tail.wholeText &&
+            end.wholeText==='End' && marker.textContent==='stap' && marker.length===4 &&
+            changed.length===1 && changed[0].oldValue==='stop' && errors===3 &&
+            section.textContent==='ABCDXF!End' && marker.previousSibling===tail)
+            document.title='Passed';
+        </script>""")
+
     def test_element_siblings_ignore_intervening_text(self):
         self.check_script("""
         <title>Waiting</title><article>first<p>A</p>middle<p>B</p>last</article>
