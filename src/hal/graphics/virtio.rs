@@ -1,9 +1,9 @@
 use super::{queue::Queue, Registers};
 use crate::{
-    hal::{arena::Arena, dma::Buffer, pci::Function},
+    hal::{arena::Arena, pci::Function},
     log,
 };
-use lumen::ui::Rect;
+use lumen::{devices::virtio::gpu::backing, ui::Rect};
 
 const CREATE: u32 = 0x101;
 const UNREF: u32 = 0x102;
@@ -12,11 +12,9 @@ const FLUSH: u32 = 0x104;
 const TRANSFER: u32 = 0x105;
 const ATTACH: u32 = 0x106;
 const BGRA_X: u32 = 2;
-const MAX_PIXELS: usize = 1920 * 1080;
 
 pub(super) struct Virtio {
     queue: Queue,
-    scanout: Buffer,
     id: u32,
     width: u32,
     height: u32,
@@ -30,6 +28,7 @@ impl Virtio {
         arena: &mut Arena,
         width: usize,
         height: usize,
+        frame: &[u32],
     ) -> Option<Self> {
         if !card.is_virtio_vga() {
             return None;
@@ -37,13 +36,12 @@ impl Virtio {
         let queue = Queue::start(card, regs, arena)?;
         let mut gpu = Self {
             queue,
-            scanout: Buffer::try_new(arena, MAX_PIXELS * 4)?,
             id: 0,
             width: 0,
             height: 0,
             valid: true,
         };
-        if !gpu.mode(width, height) {
+        if !gpu.mode(width, height, frame) {
             gpu.queue.stop();
             return None;
         }
@@ -51,31 +49,25 @@ impl Virtio {
         Some(gpu)
     }
 
-    pub fn address(&self) -> usize {
-        self.scanout.address() as usize
-    }
-
-    pub fn mode(&mut self, width: usize, height: usize) -> bool {
-        if !self.valid || width == 0 || height == 0 || width > 1920 || height > 1080 {
+    pub fn mode(&mut self, width: usize, height: usize, frame: &[u32]) -> bool {
+        let Some((address, bytes)) = backing(frame.as_ptr() as usize, frame.len(), width, height)
+        else {
+            return false;
+        };
+        if !self.valid {
             return false;
         }
+        self.valid = false;
         let (w, h) = (width as u32, height as u32);
         let next = if self.id == 1 { 2 } else { 1 };
-        if !self.queue.execute(CREATE, &[next, BGRA_X, w, h]) {
-            return false;
-        }
-        let buffer = self.scanout.address();
-        if !self
-            .queue
-            .execute(ATTACH, &[next, 1, buffer, 0, w * h * 4, 0])
+        if !self.queue.execute(CREATE, &[next, BGRA_X, w, h])
+            || !self.queue.execute(ATTACH, &[next, 1, address, 0, bytes, 0])
             || !self.queue.execute(SCANOUT, &[0, 0, w, h, 0, next])
+            || (self.id != 0 && !self.queue.execute(UNREF, &[self.id, 0]))
         {
-            self.queue.execute(UNREF, &[next, 0]);
             return false;
         }
-        if self.id != 0 {
-            self.queue.execute(UNREF, &[self.id, 0]);
-        }
+        self.valid = true;
         self.id = next;
         self.width = w;
         self.height = h;

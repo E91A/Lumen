@@ -1,4 +1,8 @@
-use super::{arena::Arena, graphics::Driver, uefi::Video};
+use super::{
+    arena::Arena,
+    graphics::{Driver, ModeError},
+    uefi::Video,
+};
 use lumen::devices::pixel::Format;
 use lumen::ui::{wallpaper, Canvas, Damage, Icon, Point, Rect};
 
@@ -20,9 +24,13 @@ pub struct Display {
 }
 
 impl Display {
-    pub fn new(video: Video, driver: Driver, arena: &mut Arena) -> Self {
-        let count = video.width * video.height;
-        let buffer = arena.frame(count).expect("display buffer");
+    pub fn new(
+        video: Video,
+        driver: Driver,
+        buffer: &'static mut [u32],
+        arena: &mut Arena,
+    ) -> Self {
+        assert!(buffer.len() >= video.width * video.height);
         let wallpaper = Self::cache(arena);
         Self {
             video,
@@ -62,9 +70,13 @@ impl Display {
             return false;
         };
 
-        let Some(video) = self.driver.apply(mode, self.video) else {
-            arena.release_pixels(buffer);
-            return false;
+        let video = match self.driver.apply(mode, self.video, buffer) {
+            Ok(video) => video,
+            Err(ModeError::Unchanged) => {
+                arena.release_pixels(buffer);
+                return false;
+            }
+            Err(ModeError::BackingInUse) => return false,
         };
         arena.release_pixels(core::mem::replace(&mut self.buffer, buffer));
         if self.wallpaper.is_empty() {
@@ -127,6 +139,16 @@ impl Display {
         if area.empty() {
             return;
         }
+        if self.driver.direct() {
+            assert_eq!(self.video.address, self.buffer.as_ptr() as usize);
+        } else {
+            self.blit(area);
+        }
+        self.counters.pixels += area.pixels();
+        self.driver.present(area);
+    }
+
+    fn blit(&self, area: Rect) {
         for y in area.y as usize..area.bottom() as usize {
             let from = y * self.video.width + area.x as usize;
             let src = &self.buffer[from..from + area.w as usize];
@@ -149,8 +171,6 @@ impl Display {
                 }
             }
         }
-        self.counters.pixels += area.pixels();
-        self.driver.present(area);
     }
 
     pub fn present(&mut self, changes: impl Into<Damage>, point: Point) {

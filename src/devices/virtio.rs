@@ -1,4 +1,5 @@
 pub mod block;
+pub mod gpu;
 pub mod net;
 mod pending;
 use super::pci::VIRTIO_BYTES;

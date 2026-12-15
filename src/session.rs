@@ -207,7 +207,7 @@ pub fn run(
     } = crate::hal::firmware::catalog(arena, APPS);
     let network = Network::connect(bridge, bus.network, maps.lan.take(), arena);
     let audio = Output::init(bus.audio, maps.hda.take(), arena);
-    let video = driver.activate(bus.display, maps.gpu.take(), maps.fifo.take(), arena);
+    let (video, frame) = driver.activate(bus.display, maps.gpu.take(), maps.fifo.take(), arena);
     let devices = lumen::devices::Devices {
         graphics: driver.name,
         bits: boot.video.format.bytes() * 8,
@@ -237,7 +237,7 @@ pub fn run(
         devices.full_hd,
         devices.sound.unwrap_or("none")
     );
-    let mut display = Display::new(video, driver, arena);
+    let mut display = Display::new(video, driver, frame, arena);
     let usb = crate::hal::usb::start(bus.xhci, maps.usb.take(), arena);
     let mut input = Input::init(usb);
     let (disk, profile, drives) = setup::start(

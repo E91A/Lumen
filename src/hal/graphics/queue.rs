@@ -9,6 +9,7 @@ use crate::{
     },
     log,
 };
+use lumen::devices::virtio::gpu::{completed, FENCE};
 
 const RESPONSE: usize = 512;
 const REPLY_BYTES: usize = 512;
@@ -17,6 +18,7 @@ pub(super) struct Queue {
     dev: Transport,
     ring: virtio::Queue<8>,
     data: Buffer,
+    fence: u64,
 }
 
 impl Queue {
@@ -25,7 +27,12 @@ impl Queue {
         let ring = dev.queue(0, arena)?;
         let data = Buffer::try_new(arena, RESPONSE + REPLY_BYTES)?;
         dev.activate()?;
-        Some(Self { dev, ring, data })
+        Some(Self {
+            dev,
+            ring,
+            data,
+            fence: 0,
+        })
     }
 
     pub fn stop(&mut self) {
@@ -45,11 +52,17 @@ impl Queue {
     }
 
     fn command(&mut self, opcode: u32, fields: &[u32]) -> Option<()> {
+        self.fence = self.fence.checked_add(1)?;
         self.data.set(0, opcode);
+        self.data.set(4, FENCE);
+        self.data.set(8, self.fence as u32);
+        self.data.set(12, (self.fence >> 32) as u32);
         for (i, &word) in fields.iter().enumerate() {
             self.data.set(24 + i * 4, word);
         }
-        self.data.set(RESPONSE, 0);
+        for at in (0..24).step_by(4) {
+            self.data.set(RESPONSE + at, 0);
+        }
         let length = 24 + core::mem::size_of_val(fields);
         self.ring.offer(
             0,
@@ -62,14 +75,14 @@ impl Queue {
         let deadline = timer::ticks() + timer::HZ / 2;
         for _ in 0..2_000_000 {
             if let Some((id, len)) = self.ring.take().ok()? {
-                let response = self.data.dword(RESPONSE);
-                if id == 0 && (24..=REPLY_BYTES).contains(&len) && response == 0x1100 {
+                let response = core::array::from_fn(|i| self.data.dword(RESPONSE + 4 * i));
+                if id == 0 && (24..=REPLY_BYTES).contains(&len) && completed(self.fence, response) {
                     return Some(());
                 }
                 log!(
                     "GPU response error command={:#x} reply={:#x} bytes={}",
                     opcode,
-                    response,
+                    response[0],
                     len
                 );
                 return None;

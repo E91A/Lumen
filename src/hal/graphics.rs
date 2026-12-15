@@ -8,6 +8,11 @@ pub type Fifo = super::mmio::Registers<65536>;
 use svga::{Adapter, Svga};
 use virtio::Virtio;
 
+pub enum ModeError {
+    Unchanged,
+    BackingInUse,
+}
+
 enum Backend {
     Firmware,
     Bochs,
@@ -94,39 +99,53 @@ impl Driver {
         registers: Option<Registers>,
         fifo: Option<Fifo>,
         arena: &mut Arena,
-    ) -> Video {
+    ) -> (Video, &'static mut [u32]) {
         let video = self.native;
+        let count = video.width * video.height;
+        let frame = arena.frame(count).expect("display buffer");
         if let (Some(adapter), Some(fifo)) = (self.vmware, fifo) {
             if let Some(output) = Svga::start(adapter, fifo, video) {
                 self.backend = Backend::Svga(output);
                 self.switchable = true;
                 self.full_hd = true;
                 self.name = "VMware SVGA II";
-                return Video {
-                    stride: video.width,
-                    ..video
-                };
+                return (
+                    Video {
+                        stride: video.width,
+                        ..video
+                    },
+                    frame,
+                );
             }
         }
         if let (Some(card), Some(regs)) = (card, registers) {
             if video.format == lumen::devices::pixel::Format::Bgrx
-                && arena.remaining() >= video.width * video.height * 8 + 16 * 1024 * 1024
+                && arena.remaining() >= count * 4 + 8 * 1024 * 1024
             {
-                if let Some(gpu) = Virtio::bind(card, regs, arena, video.width, video.height) {
-                    let address = gpu.address();
+                if let Some(gpu) = Virtio::bind(card, regs, arena, video.width, video.height, frame)
+                {
+                    let address = frame.as_ptr() as usize;
                     self.backend = Backend::Virtio(gpu);
                     self.switchable = true;
                     self.full_hd = true;
                     self.name = "Virtio GPU 2D";
-                    return Video {
-                        address,
-                        stride: video.width,
-                        ..video
-                    };
+                    return (
+                        Video {
+                            address,
+                            stride: video.width,
+                            ..video
+                        },
+                        frame,
+                    );
                 }
+                return (video, arena.frame(count).expect("fallback display buffer"));
             }
         }
-        video
+        (video, frame)
+    }
+
+    pub fn direct(&self) -> bool {
+        matches!(self.backend, Backend::Virtio(_))
     }
 
     pub fn present(&mut self, area: lumen::ui::Rect) {
@@ -170,34 +189,40 @@ impl Driver {
             && reg(ENABLE) & 1 != 0
     }
 
-    pub fn apply(&mut self, mode: Resolution, previous: Video) -> Option<Video> {
+    pub fn apply(
+        &mut self,
+        mode: Resolution,
+        previous: Video,
+        frame: &[u32],
+    ) -> Result<Video, ModeError> {
         let (width, height) = mode.size();
         if !self.switchable || width * height > self.capacity() {
-            return None;
+            return Err(ModeError::Unchanged);
         }
         let mut address = self.native.address;
         match &mut self.backend {
             Backend::Virtio(gpu) => {
-                if !gpu.mode(width, height) {
-                    return None;
+                if !gpu.mode(width, height, frame) {
+                    self.switchable = false;
+                    return Err(ModeError::BackingInUse);
                 }
-                address = gpu.address();
+                address = frame.as_ptr() as usize;
             }
             Backend::Svga(gpu) => {
                 if !gpu.mode(width, height) {
                     gpu.mode(previous.width, previous.height);
-                    return None;
+                    return Err(ModeError::Unchanged);
                 }
             }
             Backend::Bochs => {
                 if !Self::configure(width as u16, height as u16) {
                     Self::configure(previous.width as u16, previous.height as u16);
-                    return None;
+                    return Err(ModeError::Unchanged);
                 }
             }
-            Backend::Firmware => return None,
+            Backend::Firmware => return Err(ModeError::Unchanged),
         }
-        Some(Video {
+        Ok(Video {
             address,
             width,
             height,
