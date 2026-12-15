@@ -25,7 +25,7 @@ use alloc::{boxed::Box, format, string::String, vec::Vec};
 use http::Response;
 use resource::Kind;
 use smoltcp::{socket::tcp, time::Instant};
-use stack::Stack;
+use stack::{Connection, Stack};
 use tls::{Exchange, Progress};
 
 pub fn reader_copy(address: &str, html: &str) -> Option<String> {
@@ -228,13 +228,18 @@ impl<'a> Packet<'a> {
     }
 }
 
+enum Target<'a> {
+    Document(&'a mut dyn Hardware),
+    Asset(Kind, Option<String>),
+}
+
 pub struct Client {
     report: BlockReport,
     fresh: Option<FreshImage>,
     assets: AssetPolicy,
     payload: Vec<u8>,
     mac: [u8; 6],
-    stack: Option<Box<Stack>>,
+    connection: Connection,
     visit: Option<Visit>,
     idle: Option<Idle>,
     reused: bool,
@@ -257,7 +262,7 @@ impl Client {
             report: BlockReport::default(),
             payload: Vec::new(),
             mac,
-            stack: None,
+            connection: Connection::Off,
             visit: None,
             idle: None,
             reused: false,
@@ -267,15 +272,15 @@ impl Client {
     }
 
     fn status(&self) -> &'static str {
-        if self.stack.is_some() {
-            ON
-        } else {
+        if matches!(self.connection, Connection::Off) {
             OFF
+        } else {
+            ON
         }
     }
 
     pub fn cancel(&mut self) {
-        if let Some(stack) = self.stack.as_mut() {
+        if let Some(stack) = self.connection.active() {
             stack.cancel();
             stack.forget_names();
         }
@@ -307,9 +312,11 @@ impl Client {
             return false;
         }
         if let Some((kind, url)) = Kind::resource(page.address, message, page.scripts) {
-            self.begin(kind, url, ms, utc, random, None).is_ok()
+            self.begin(Target::Asset(kind, None), url, ms, utc, random)
+                .is_ok()
         } else if let Some((kind, url, origin)) = page.external_request(message) {
-            self.begin(kind, url, ms, utc, random, Some(origin)).is_ok()
+            self.begin(Target::Asset(kind, Some(origin)), url, ms, utc, random)
+                .is_ok()
         } else {
             false
         }
@@ -324,7 +331,7 @@ impl Client {
     }
 
     pub fn cached_lookups(&self) -> u16 {
-        self.stack.as_ref().map_or(0, |s| s.cached_lookups())
+        self.connection.cached_lookups()
     }
 
     pub fn reused_connection(&self) -> bool {
@@ -333,19 +340,32 @@ impl Client {
 
     fn begin(
         &mut self,
-        kind: Kind,
+        target: Target<'_>,
         mut url: Url,
         ms: u64,
         utc: Option<u64>,
         random: Option<u64>,
-        origin: Option<String>,
     ) -> Result<()> {
-        let stack = self.stack.as_mut().ok_or("Turn on web access first.")?;
+        if matches!(self.connection, Connection::Off) {
+            return Err("Turn on web access first.");
+        }
+        let kind = match &target {
+            Target::Document(_) => Kind::Document,
+            Target::Asset(kind, _) => *kind,
+        };
         self.report.guard(&mut url, kind)?;
         let time = utc
             .filter(|t| *t >= 1_704_067_200)
             .ok_or("Check the hardware clock.")?;
         let port_bits = random.ok_or("Hardware randomness is unavailable.")?;
+        let origin = match target {
+            Target::Document(nic) => {
+                self.connection.open(self.mac, now(ms), nic);
+                None
+            }
+            Target::Asset(_, origin) => origin,
+        };
+        let stack = self.connection.active().ok_or("Open a page first.")?;
         let candidate = self.idle.take().filter(|idle| {
             kind != Kind::Document && idle.host == url.host && idle.available(stack, ms)
         });
@@ -403,11 +423,11 @@ impl Client {
                 self.report = BlockReport::default();
                 self.visit = None;
                 self.idle = None;
-                self.stack = None;
+                self.connection = Connection::Off;
             }
-            "ON" if self.stack.is_none() => {
+            "ON" if matches!(self.connection, Connection::Off) => {
                 let seed = random.ok_or("Hardware randomness is unavailable.")?;
-                self.stack = Some(Box::new(Stack::new(self.mac, seed, now(ms), nic)));
+                self.connection = Connection::Ready(seed);
             }
             "ON" => (),
             _ => {
@@ -417,7 +437,7 @@ impl Client {
                     .strip_prefix("GET ")
                     .and_then(Url::parse)
                     .ok_or("Use a public HTTPS address.")?;
-                return self.begin(Kind::Document, url, ms, utc, random, None);
+                return self.begin(Target::Document(nic), url, ms, utc, random);
             }
         }
         self.reply.push_str(self.status());
@@ -445,7 +465,7 @@ impl Client {
             self.reply = String::new();
             self.payload = Vec::new();
         }
-        let stack = self.stack.as_mut()?;
+        let stack = self.connection.active()?;
         let link = stack.poll(now(ms), nic);
         if self
             .idle
@@ -550,7 +570,7 @@ mod tests {
         c.request("ON", 0, None, Some(123), &mut nic);
         assert_eq!(c.poll(0, &mut nic), Some(ON));
         assert!(c.poll(1, &mut nic).is_none());
-        assert!(nic.0 > 0);
+        assert_eq!(nic.0, 0);
         let time = 1_800_000_000;
         c.request(
             "GET https://example.org/",
@@ -559,7 +579,9 @@ mod tests {
             Some(9),
             &mut nic,
         );
+        assert!(c.poll(10, &mut nic).is_none());
         let sent = nic.0;
+        assert!(sent > 0);
         let v = c.visit.as_mut().unwrap();
         v.redirect(Url::parse("https://example.org/news").unwrap())
             .unwrap();
@@ -591,17 +613,24 @@ mod tests {
         let mut nic = Nic::default();
         c.request("ON", 0, None, Some(123), &mut nic);
         assert_eq!(c.poll(0, &mut nic), Some(ON));
+        c.request(
+            "GET https://example.org/",
+            1,
+            Some(1_800_000_000),
+            Some(9),
+            &mut nic,
+        );
+        c.cancel();
         c.begin(
-            Kind::Style,
+            Target::Asset(Kind::Style, Some("https://example.org".into())),
             Url::parse("https://static.example.org/main.css").unwrap(),
             5,
             Some(1_800_000_000),
             Some(78),
-            Some("https://example.org".into()),
         )
         .unwrap();
         let v = c.visit.as_mut().unwrap();
-        v.reconnect(c.stack.as_mut().unwrap()).unwrap();
+        v.reconnect(c.connection.active().unwrap()).unwrap();
         assert_eq!(v.origin.as_deref(), Some("https://example.org"));
         assert_eq!(v.kind, Kind::Style);
         assert_eq!(v.url.full(), "https://static.example.org/main.css");
@@ -760,6 +789,53 @@ mod tests {
     }
 
     #[test]
+    fn permission_and_denied_destinations_do_not_start_the_network() {
+        let mut c = Client::new([2, 0, 1, 2, 3, 4]).unwrap();
+        let mut nic = Nic::default();
+        c.request("ON", 0, None, Some(123), &mut nic);
+        assert_eq!(c.poll(0, &mut nic), Some(ON));
+        c.request("ON", 1, None, None, &mut nic);
+        assert_eq!(c.poll(1, &mut nic), Some(ON));
+        let page = Page {
+            address: "https://example.org/",
+            scripts: true,
+            external: None,
+        };
+        assert!(!c.resource(
+            page,
+            "SCRIPT https://example.org/app.js",
+            2,
+            Some(1_800_000_000),
+            Some(5)
+        ));
+        for (request, time, random) in [
+            (
+                "GET https://stats.doubleclick.net/img",
+                Some(1_800_000_000),
+                Some(2),
+            ),
+            (
+                "GET https://example.org/pixel.gif",
+                Some(1_800_000_000),
+                Some(3),
+            ),
+            ("GET https://127.0.0.1/", Some(1_800_000_000), Some(4)),
+            ("GET https://example.org/", None, Some(5)),
+            ("GET https://example.org/", Some(1_800_000_000), None),
+        ] {
+            c.request(request, 3, time, random, &mut nic);
+            assert!(c.poll(3, &mut nic).unwrap().starts_with("ERROR\t"));
+            assert!(c.poll(50_000, &mut nic).is_none());
+            assert!(matches!(c.connection, Connection::Ready(123)));
+            assert_eq!(nic.0, 0);
+        }
+        c.request("OFF", 51_000, None, None, &mut nic);
+        assert_eq!(c.poll(51_000, &mut nic), Some(OFF));
+        assert!(matches!(c.connection, Connection::Off));
+        assert_eq!(nic.0, 0);
+    }
+
+    #[test]
     fn opt_in_silence_timeout_and_disable() {
         let mut c = Client::new([2, 0, 1, 2, 3, 4]).unwrap();
         let mut nic = Nic::default();
@@ -771,7 +847,7 @@ mod tests {
         c.request("ON", 2, None, Some(123), &mut nic);
         assert_eq!(c.poll(2, &mut nic), Some(ON));
         assert!(c.poll(10, &mut nic).is_none());
-        assert!(nic.0 > 0);
+        assert_eq!(nic.0, 0);
         c.request(
             "GET https://www.iana.org/",
             100,
@@ -779,6 +855,8 @@ mod tests {
             Some(123),
             &mut nic,
         );
+        assert!(c.poll(101, &mut nic).is_none());
+        assert!(nic.0 > 0);
         assert!(c.poll(25_101, &mut nic).unwrap().contains("timed out"));
         c.request("OFF", 26_000, None, None, &mut nic);
         assert_eq!(c.poll(26_000, &mut nic), Some(OFF));

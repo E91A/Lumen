@@ -123,13 +123,18 @@ def check_report(g):
 def check():
     with tempfile.TemporaryDirectory(dir=OUT) as directory:
         trace = Path(directory) / "guest.pcap"
-        check_guest(trace)
-        count = check_frames(trace.read_bytes())
+        check_guest(trace, control=False)
+        if check_frames(trace.read_bytes()):
+            raise AssertionError("A denied address sent traffic on the isolated hub")
+        print(f"PASS  {len(CASES)} blocked addresses, zero Ethernet frames including DHCP and DNS")
+        control = Path(directory) / "control.pcap"
+        check_guest(control, control=True)
+        count = check_frames(control.read_bytes())
         if not count:
             raise AssertionError("Missing DHCP traffic to confirm the hub recorded frames")
-        print(f"PASS  {count} DHCP broadcasts after submission and no other frames")
+        print(f"PASS  separate control guest sent DHCP after an allowed address ({count} frames)")
 
-def check_guest(trace):
+def check_guest(trace, *, control):
     with (
         patch("vm.native_link", side_effect=lambda card: isolated_link(card, trace)) as adapter,
         Guest(image=ISO, native="e1000", ram=128, sound="off") as guest,
@@ -142,6 +147,16 @@ def check_guest(trace):
         guest.wait("READER response=status")
         guest.key("ctrl", "b")
         guest.wait("WEB frame=1", timeout=30)
+        if control:
+            guest.key("ctrl", "l")
+            guest.type_text("www.iana.org")
+            mark = len(guest.log())
+            guest.key("ret")
+            guest.wait("READER response=status", after=mark, timeout=16)
+            deadline = time.monotonic() + 8
+            while not check_frames(trace.read_bytes()) and time.monotonic() < deadline:
+                time.sleep(0.25)
+            return
         check_typing(guest, trace)
         for index, value in enumerate(CASES):
             guest.key("ctrl", "l")
@@ -169,9 +184,6 @@ def check_guest(trace):
             raise AssertionError("An address reached the system log")
         print(
             "PASS  tracker details agree for keyboard and pointer and do not enter the system log"
-        )
-        print(
-            f"PASS  {len(CASES)} blocked addresses on a guest-only Ethernet hub with no DNS or internet"
         )
 
 if __name__ == "__main__":

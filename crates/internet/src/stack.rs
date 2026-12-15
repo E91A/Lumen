@@ -5,7 +5,7 @@ use super::{
     ethernet::{Buffers, Hardware},
     Result,
 };
-use alloc::vec;
+use alloc::{boxed::Box, vec};
 use resolver::Resolver;
 use smoltcp::{
     iface::{Config, Interface, SocketHandle, SocketSet},
@@ -18,6 +18,34 @@ const DNS: &str = "Could not find this site.";
 const LINK: &str = "Network configuration unavailable.";
 const PEER: &str = "Only public HTTPS sites are available.";
 const TCP: &str = "Could not connect to the site.";
+
+pub(super) enum Connection {
+    Off,
+    Ready(u64),
+    Active(Box<Stack>),
+}
+
+impl Connection {
+    pub fn active(&mut self) -> Option<&mut Stack> {
+        match self {
+            Self::Active(stack) => Some(stack),
+            _ => None,
+        }
+    }
+
+    pub fn cached_lookups(&self) -> u16 {
+        match self {
+            Self::Active(stack) => stack.cached_lookups(),
+            _ => 0,
+        }
+    }
+
+    pub fn open(&mut self, mac: [u8; 6], now: Instant, nic: &mut dyn Hardware) {
+        if let Self::Ready(seed) = *self {
+            *self = Self::Active(Box::new(Stack::new(mac, seed, now, nic)));
+        }
+    }
+}
 
 pub(super) struct Stack {
     iface: Interface,
