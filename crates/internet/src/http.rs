@@ -26,6 +26,7 @@ pub enum Media {
     Png,
     Jpeg,
     Webp,
+    Gif,
     Svg,
     Other,
 }
@@ -126,6 +127,7 @@ fn content_type(value: &str) -> (Media, Encoding) {
         "image/png" => Media::Png,
         "image/jpeg" => Media::Jpeg,
         "image/webp" => Media::Webp,
+        "image/gif" => Media::Gif,
         "image/svg+xml" => Media::Svg,
         _ => Media::Other,
     };
@@ -143,7 +145,7 @@ pub fn request(url: &Url, origin: Option<&str>) -> String {
     let origin = origin
         .map(|value| format!("Origin: {value}\r\n"))
         .unwrap_or_default();
-    format!("GET {} HTTP/1.1\r\nHost: {}\r\n{origin}User-Agent: Lumen/0.1\r\nAccept: text/html, text/plain, text/css, text/javascript, application/javascript, application/json, image/png, image/jpeg, image/webp, image/svg+xml\r\nAccept-Encoding: gzip, deflate\r\nConnection: keep-alive\r\n\r\n",url.path,url.host)
+    format!("GET {} HTTP/1.1\r\nHost: {}\r\n{origin}User-Agent: Lumen/0.1\r\nAccept: text/html, text/plain, text/css, text/javascript, application/javascript, application/json, image/png, image/jpeg, image/webp, image/gif, image/svg+xml\r\nAccept-Encoding: gzip, deflate\r\nConnection: keep-alive\r\n\r\n",url.path,url.host)
 }
 
 fn status_error(code: &str, challenge: bool) -> &'static str {

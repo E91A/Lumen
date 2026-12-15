@@ -66,7 +66,7 @@ impl BrowserService {
                 && kind == "BINARY"
                 && matches!(
                     field,
-                    "image/png" | "image/jpeg" | "image/webp" | "image/svg+xml"
+                    "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/svg+xml"
                 )
                 && (1..=120 * 1024).contains(&delivery.payload.len())
             {

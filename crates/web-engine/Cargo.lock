@@ -175,6 +175,7 @@ dependencies = [
  "taffy",
  "tiny-skia",
  "webpkit",
+ "weezl",
  "zune-core",
  "zune-jpeg",
  "zune-png",
@@ -417,6 +418,12 @@ name = "webpkit"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a44c05a5c09ec3ec51597212cbcca62c2d8f4adf80d24794cacf597b13855c8f"
+
+[[package]]
+name = "weezl"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4ca08e5ef825b65b056d9efbd95c8750683f0a6d0466d02e96dc2e4e360f3d2"
 
 [[package]]
 name = "zmij"

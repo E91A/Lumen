@@ -67,6 +67,7 @@
             type === 'image/png' ||
             type === 'image/jpeg' ||
             type === 'image/webp' ||
+            type === 'image/gif' ||
             type === 'image/svg+xml'
         );
     }
