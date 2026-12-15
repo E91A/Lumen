@@ -9,6 +9,7 @@ description = "Freestanding ring-3 HTML, CSS and JavaScript renderer for Lumen"
 crate-type = ["staticlib"]
 
 [dependencies]
+webpkit = { version = "=0.1.0", default-features = false, features = ["alloc"] }
 sha2 = { version = "=0.10.9", default-features = false, features = ["force-soft"] }
 crc32fast = { version = "=1.5.6", default-features = false }
 miniz_oxide = { version = "=0.9.1", default-features = false }

@@ -63,7 +63,12 @@
     }
 
     function imageType(type) {
-        return type === 'image/png' || type === 'image/jpeg' || type === 'image/svg+xml';
+        return (
+            type === 'image/png' ||
+            type === 'image/jpeg' ||
+            type === 'image/webp' ||
+            type === 'image/svg+xml'
+        );
     }
 
     function binaryBody(bytes, type, request) {

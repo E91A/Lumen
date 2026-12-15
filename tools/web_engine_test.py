@@ -31,6 +31,8 @@ input { width: 250px; height: 42px; margin: 12px; }
 <svg width="72" height="48" viewBox="0 0 36 24">
 <path fill="#f3a927" d="M0 0 H36 V24 H0Z"/><script>window.svgRan=true</script></svg>
 <div style="width:72px;height:48px;filter:invert(100%);background-image:linear-gradient(transparent,transparent),url('data:image/svg+xml,%3Csvg%20viewBox%3D%220%200%2072%2096%22%3E%3Crect%20width%3D%2272%22%20height%3D%2296%22%20fill%3D%22red%22%2F%3E%3Csvg%20y%3D%2248%22%20width%3D%2272%22%20height%3D%2248%22%20viewBox%3D%220%200%2036%2024%22%3E%3Crect%20width%3D%2236%22%20height%3D%2224%22%20fill%3D%22%23b98b66%22%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E');background-position:0 -48px;background-repeat:no-repeat"></div>
+<img alt="Lossless" width="72" height="48" src="data:image/webp;base64,UklGRhgAAABXRUJQVlA4TAwAAAAvA8AAAChkQxre/wA=">
+<img alt="Lossy" width="72" height="48" src="data:image/webp;base64,UklGRjYAAABXRUJQVlA4ICoAAADwAACdASoEAAQAAkA0AAANwP7Xlf//nEv/oF/4C9D///z8z/+B//dPcAA=">
 <img alt="Unsupported" width="72" height="48" src="data:image/png;base64,YmFk">
 </div>
 <noscript><div style="background:#5b37a0;height:26px">No page scripts</div></noscript>
@@ -394,6 +396,8 @@ def local(g, p, total):
             ((345, 377), (202, 57, 79)),
             ((429, 377), (243, 169, 39)),
             ((513, 377), (70, 116, 153)),
+            ((597, 377), (33, 144, 225)),
+            ((681, 377), (33, 144, 225)),
             ((550, 414), (91, 55, 160)),
         ]:
             actual = screen.getpixel(point)[:3]
@@ -402,7 +406,7 @@ def local(g, p, total):
                     f"Image or noscript paint at {point} expected {expected}, got {actual}"
                 )
     print(
-        "PASS  isolated PNG alpha, JPEG, inline SVG and inverted nested sprite crop, invalid image fallback and noscript paint",
+        "PASS  isolated PNG alpha, JPEG, lossless and lossy WebP, inline SVG and inverted nested sprite crop, invalid image fallback and noscript paint",
         flush=True,
     )
     p.click(895, 649)

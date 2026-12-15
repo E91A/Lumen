@@ -51,13 +51,18 @@ impl Kind {
         let failure = "The reply does not match the requested resource.";
         match self {
             Self::Picture | Self::Fetch
-                if matches!(mime, Media::Jpeg | Media::Png | Media::Svg) =>
+                if matches!(mime, Media::Jpeg | Media::Png | Media::Webp | Media::Svg) =>
             {
                 if data.len() > 120 * 1024 {
                     return Err(failure);
                 }
                 let media = match mime {
                     Media::Png if data.starts_with(b"\x89PNG\r\n\x1a\n") => "image/png",
+                    Media::Webp
+                        if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") =>
+                    {
+                        "image/webp"
+                    }
                     Media::Jpeg if data.starts_with(b"\xff\xd8\xff") => "image/jpeg",
                     Media::Svg
                         if core::str::from_utf8(&data).is_ok_and(|s| {
@@ -211,6 +216,7 @@ mod tests {
             let mut payload = Vec::new();
             for (mime, bytes, expected) in [
                 (Media::Jpeg, b"\xff\xd8\xff\0".as_slice(), "image/jpeg"),
+                (Media::Webp, b"RIFF\x04\0\0\0WEBP", "image/webp"),
                 (Media::Png, b"\x89PNG\r\n\x1a\n\0", "image/png"),
                 (Media::Svg, b"<svg/>", "image/svg+xml"),
             ] {
@@ -226,6 +232,14 @@ mod tests {
             }
             assert!(kind
                 .render(&url, vec![0; 120 * 1024 + 1], Media::Jpeg, &mut payload)
+                .is_err());
+            assert!(kind
+                .render(
+                    &url,
+                    b"RIFF\x04\0\0\0WAVE".to_vec(),
+                    Media::Webp,
+                    &mut payload
+                )
                 .is_err());
             assert!(kind
                 .render(&url, b"<svg/>".to_vec(), Media::Jpeg, &mut payload)

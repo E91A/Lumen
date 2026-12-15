@@ -8,7 +8,9 @@
         if (!page.images || !src || src.length > 163900) return '';
         if (src.startsWith('blob:')) return objectImage(src) ? src : '';
         if (/^data:/i.test(src))
-            return page.dataImages && /^data:image\/(?:jpeg|png|svg\+xml)[;,]/i.test(src) ? src : '';
+            return page.dataImages && /^data:image\/(?:jpeg|png|webp|svg\+xml)[;,]/i.test(src)
+                ? src
+                : '';
         if (page.local || !permitNetwork('IMAGE') || src.length > 480 || src.startsWith('#')) return '';
         const url = URL.parse(src, page.location.href);
         if (
@@ -52,7 +54,7 @@
         if (!src) return null;
         if (pictureCache.has(src)) return pictureCache.get(src);
         if (pictureCache.size >= 12) return null;
-        const match = /^data:image\/(?:jpeg|png|svg\+xml);base64,/i.exec(src);
+        const match = /^data:image\/(?:jpeg|png|webp|svg\+xml);base64,/i.exec(src);
         let value = null;
         if (src.startsWith('blob:')) {
             const bytes = objectImage(src);

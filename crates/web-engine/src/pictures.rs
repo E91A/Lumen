@@ -1,3 +1,5 @@
+mod webp;
+
 use alloc::vec::Vec;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use lumen_page_wire::{Bounds, Builder, MAX_RASTER_BYTES};
@@ -83,7 +85,9 @@ fn decode(data: &[u8]) -> Option<Bitmap> {
         .jpeg_set_max_scans(20)
         .jpeg_set_out_colorspace(ColorSpace::RGB);
     let stream = ZCursor::new(data);
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+    if data.starts_with(b"RIFF") {
+        webp::decode(data)
+    } else if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         let mut reader = PngDecoder::new_with_options(stream, options);
         reader.decode_headers().ok()?;
         let mut output = buffer(
@@ -229,7 +233,10 @@ impl Pictures {
         {
             return None;
         }
-        if data.starts_with(b"\x89PNG") || data.starts_with(b"\xff\xd8") {
+        if data.starts_with(b"\x89PNG")
+            || data.starts_with(b"\xff\xd8")
+            || data.starts_with(b"RIFF")
+        {
             let bitmap = decode(data)?;
             let natural = (bitmap.width, bitmap.height);
             self.retain(bitmap, natural, count)

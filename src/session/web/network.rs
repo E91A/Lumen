@@ -64,7 +64,10 @@ impl BrowserService {
         if let Some(ticket) = self.ticket.take() {
             if native
                 && kind == "BINARY"
-                && matches!(field, "image/png" | "image/jpeg" | "image/svg+xml")
+                && matches!(
+                    field,
+                    "image/png" | "image/jpeg" | "image/webp" | "image/svg+xml"
+                )
                 && (1..=120 * 1024).contains(&delivery.payload.len())
             {
                 let header = text!(64, "BINARY\t{}\t{}\n", ticket, field);
