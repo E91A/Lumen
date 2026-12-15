@@ -99,7 +99,7 @@ impl Visit {
             Phase::Resolving => {
                 let port =
                     49152 + ((self.port_bits >> (u32::from(self.redirects) * 16)) as u16 & 0x3fff);
-                if stack.connect(&self.url.host, port)? {
+                if stack.connect(&self.url.host, port, ms)? {
                     self.phase = Phase::Connecting;
                 }
             }

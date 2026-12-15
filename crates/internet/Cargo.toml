@@ -6,10 +6,11 @@ publish = false
 description = "Lumen's native read-only HTTPS client with tracking protection"
 
 [dependencies]
+getrandom = { version = "=0.4.4", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["custom-provider", "tls12"] }
 rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = ["alloc", "zeroize", "tls12"] }
 webpki-roots = { version = "1.0", default-features = false }
-smoltcp = { version = "=0.12.0", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-tcp", "socket-dhcpv4", "socket-dns"] }
+smoltcp = { version = "=0.12.0", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-tcp", "socket-dhcpv4", "proto-dns", "socket-udp"] }
 linked_list_allocator = { version = "=0.10.6" }
 crc32fast = { version = "=1.5.6", default-features = false }
 miniz_oxide = { version = "=0.9.1", default-features = false }

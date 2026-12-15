@@ -64,10 +64,23 @@ def parse(raw: str) -> Target:
     return Target(host, path + ("?" + query if query else ""), url)
 
 def resolve(host: str) -> tuple[int, str]:
+    if privacy.blocked(host):
+        raise Blocked("Tracking protection blocked this address.")
     addresses = []
-    for family, _, _, _, address in socket.getaddrinfo(
-        host + ".", 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP
+    for family, _, _, canonical, address in socket.getaddrinfo(
+        host + ".",
+        443,
+        type=socket.SOCK_STREAM,
+        proto=socket.IPPROTO_TCP,
+        flags=socket.AI_CANONNAME,
     ):
+        if canonical:
+            name = canonical.removesuffix(".").lower()
+            labels = name.split(".")
+            if len(name) > 253 or not name.isascii() or any(not LABEL.fullmatch(x) for x in labels):
+                raise Blocked("Invalid canonical name.")
+            if privacy.blocked(name):
+                raise Blocked("Tracking protection blocked this address.")
         ip = ipaddress.ip_address(address[0])
         if (
             family not in (socket.AF_INET, socket.AF_INET6)

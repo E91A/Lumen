@@ -94,10 +94,16 @@ fn tracker_path(host: &str, path: &str) -> bool {
         || (route == b"tr" && (host == "facebook.com" || host.ends_with(".facebook.com")))
 }
 
-pub(super) fn guard(url: &mut Url, kind: Kind) -> Result<()> {
-    if domains::blocked(&url.host) {
-        return Err(BLOCKED);
+pub(super) fn guard_host(host: &str) -> Result<()> {
+    if domains::blocked(host) {
+        Err(BLOCKED)
+    } else {
+        Ok(())
     }
+}
+
+pub(super) fn guard(url: &mut Url, kind: Kind) -> Result<()> {
+    guard_host(&url.host)?;
     let (path, query) = url.path.split_once('?').unwrap_or((&url.path, ""));
     if tracker_path(&url.host, path) {
         return Err(BLOCKED);

@@ -1,14 +1,17 @@
+mod resolver;
+
 use super::{
     address::public_ip,
     ethernet::{Buffers, Hardware},
     Result,
 };
 use alloc::vec;
+use resolver::Resolver;
 use smoltcp::{
     iface::{Config, Interface, SocketHandle, SocketSet},
-    socket::{dhcpv4, dns, tcp},
+    socket::{dhcpv4, tcp},
     time::{Duration, Instant},
-    wire::{DnsQueryType, EthernetAddress, IpAddress, IpCidr, Ipv4Address, Ipv4Cidr},
+    wire::{EthernetAddress, IpAddress, IpCidr, Ipv4Address, Ipv4Cidr},
 };
 
 const DNS: &str = "Could not find this site.";
@@ -21,9 +24,8 @@ pub(super) struct Stack {
     buffers: Buffers,
     sockets: SocketSet<'static>,
     lease: SocketHandle,
-    resolver: SocketHandle,
+    resolver: Resolver,
     stream: SocketHandle,
-    query: Option<dns::QueryHandle>,
     network: Option<Ipv4Cidr>,
 }
 
@@ -35,7 +37,7 @@ impl Stack {
         let iface = Interface::new(config, &mut buffers.borrow(nic), now);
         let mut sockets = SocketSet::new(vec![]);
         let lease = sockets.add(dhcpv4::Socket::new());
-        let resolver = sockets.add(dns::Socket::new(&[], vec![]));
+        let resolver = Resolver::new(&mut sockets);
         let mut tcp = tcp::Socket::new(
             tcp::SocketBuffer::new(vec![0; 48 * 1024]),
             tcp::SocketBuffer::new(vec![0; 16 * 1024]),
@@ -50,7 +52,6 @@ impl Stack {
             lease,
             resolver,
             stream,
-            query: None,
             network: None,
         }
     }
@@ -60,11 +61,7 @@ impl Stack {
     }
 
     pub fn cancel(&mut self) {
-        if let Some(q) = self.query.take() {
-            self.sockets
-                .get_mut::<dns::Socket>(self.resolver)
-                .cancel_query(q);
-        }
+        self.resolver.cancel(&mut self.sockets);
         self.socket().abort();
         self.buffers = Buffers::new();
     }
@@ -109,11 +106,6 @@ impl Stack {
         {
             return Err(LINK);
         }
-        let mut servers = [IpAddress::v4(0, 0, 0, 0); 3];
-        let count = config.dns_servers.len().min(servers.len());
-        for (out, ip) in servers.iter_mut().zip(config.dns_servers.iter()) {
-            *out = IpAddress::Ipv4(*ip);
-        }
         let mut assigned = false;
         self.iface.update_ip_addrs(|addresses| {
             assigned = addresses.push(IpCidr::Ipv4(local)).is_ok();
@@ -125,9 +117,8 @@ impl Stack {
             .routes_mut()
             .add_default_ipv4_route(router)
             .map_err(|_| LINK)?;
-        self.sockets
-            .get_mut::<dns::Socket>(self.resolver)
-            .update_servers(&servers[..count]);
+        let servers = config.dns_servers;
+        self.resolver.configure(&mut self.sockets, &servers);
         self.network = Some(local);
         if previous.is_some_and(|p| p != local) {
             return Err(LINK);
@@ -135,28 +126,16 @@ impl Stack {
         Ok(())
     }
 
-    pub fn connect(&mut self, host: &str, port: u16) -> Result<bool> {
+    pub fn connect(&mut self, host: &str, port: u16, ms: u64) -> Result<bool> {
         let Some(network) = self.network else {
             return Ok(false);
         };
-        let socket = self.sockets.get_mut::<dns::Socket>(self.resolver);
-        let Some(handle) = self.query.take() else {
-            self.query = Some(
-                socket
-                    .start_query(self.iface.context(), host, DnsQueryType::A)
-                    .map_err(|_| DNS)?,
-            );
+        let Some(address) = self
+            .resolver
+            .resolve(&mut self.sockets, network, host, ms)?
+        else {
             return Ok(false);
         };
-        let addresses = match socket.get_query_result(handle) {
-            Ok(ips) => ips,
-            Err(dns::GetQueryResultError::Pending) => {
-                self.query = Some(handle);
-                return Ok(false);
-            }
-            Err(_) => return Err(DNS),
-        };
-        let address = peer(network, &addresses)?;
         self.sockets
             .get_mut::<tcp::Socket>(self.stream)
             .connect(self.iface.context(), (address, 443), port)

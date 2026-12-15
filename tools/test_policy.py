@@ -240,6 +240,21 @@ class ReaderTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(Blocked):
                 parse(value)
 
+    def test_tracking_protection_checks_the_system_canonical_name(self):
+        def answer(canonical):
+            return (socket.AF_INET, 1, 6, canonical, ("93.184.216.34", 443))
+
+        with patch("socket.getaddrinfo") as lookup:
+            with self.assertRaisesRegex(Blocked, "Tracking protection"):
+                resolve("logs.doubleclick.net")
+            lookup.assert_not_called()
+            lookup.return_value = [answer(""), answer("Edge.Google-Analytics.COM.")]
+            with self.assertRaisesRegex(Blocked, "Tracking protection"):
+                resolve("assets.example.org")
+            self.assertEqual(lookup.call_args.kwargs["flags"], socket.AI_CANONNAME)
+            lookup.return_value = [answer("assets.example.org.")]
+            self.assertEqual(resolve("assets.example.org"), (socket.AF_INET, "93.184.216.34"))
+
     def test_one_private_dns_answer_rejects_the_entire_destination(self):
         def answer(ip):
             return (socket.AF_INET6 if ":" in ip else socket.AF_INET, 1, 6, "", (ip, 443))
