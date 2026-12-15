@@ -142,7 +142,7 @@
     function outsideViewport(el, c) {
         const r = c.raw;
         if (
-            page.scripts ||
+            (page.scripts && (!page.reduceStyles || lastId <= LIMIT.boxes)) ||
             r.position !== 'fixed' ||
             topLayers.has(el) ||
             (!r.transform && !r.translate)

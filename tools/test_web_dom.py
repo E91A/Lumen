@@ -1012,6 +1012,30 @@ class DocumentPolicy(unittest.TestCase):
         self.assertNotIn("Hidden item", p["text"])
         self.assertFalse(p["partial"])
 
+    def test_large_scripted_pages_restore_drawers_when_they_open(self):
+        html = (
+            """
+        <style>aside{position:fixed;overflow:hidden;left:0;top:0;width:100vw;height:100dvh;transform:translateX(-100%)}
+        aside.shown{transform:translateX(0)}</style>
+        <aside>"""
+            + ("<div>Menu item</div>" * 760)
+            + """</aside>
+        <main>Visible article</main>
+        <script>
+        const drawer=document.querySelector('aside');
+        setTimeout(()=>drawer.className='shown',5);
+        setTimeout(()=>drawer.className='',15);
+        </script>"""
+        )
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+        steps = [dict(advance=8), dict(advance=12)]
+        closed, opened, again = evaluate([dict(case, steps=steps[:i]) for i in range(3)])
+        for page in [closed, again]:
+            self.assertIn("Visible article", page["text"])
+            self.assertNotIn("Menu item", page["text"])
+            self.assertFalse(page["partial"])
+        self.assertIn("Menu item", opened["text"])
+
     def test_only_fully_clipped_passive_panels_are_skipped(self):
         html = """
         <style>aside{position:fixed;overflow:hidden;left:0;transform:translateX(-100%)}</style>
