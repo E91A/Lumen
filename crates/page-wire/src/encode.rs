@@ -12,7 +12,9 @@ pub struct Builder {
     bytes: Vec<u8>,
     count: u16,
     raster: usize,
+    exhausted: bool,
 }
+
 impl Builder {
     pub fn new(
         width: u16,
@@ -36,6 +38,7 @@ impl Builder {
             bytes,
             count: 0,
             raster: 0,
+            exhausted: false,
         };
         this.text(title)?;
         Some(this)
@@ -45,14 +48,24 @@ impl Builder {
         self.bytes[14] |= 2;
     }
 
+    pub fn mark_partial(&mut self) {
+        self.bytes[14] |= 4;
+    }
+
     pub fn set_focus(&mut self, node: u16) {
         self.bytes[17..19].copy_from_slice(&node.to_le_bytes());
     }
 
-    fn text(&mut self, s: &str) -> Option<()> {
-        if s.len() + 2 > MAX_FRAME.checked_sub(self.bytes.len())? {
+    fn room(&mut self, commands: usize, bytes: usize) -> Option<()> {
+        if self.count as usize + commands > MAX_COMMANDS || bytes > MAX_FRAME - self.bytes.len() {
+            self.exhausted = true;
             return None;
         }
+        Some(())
+    }
+
+    fn text(&mut self, s: &str) -> Option<()> {
+        self.room(0, s.len() + 2)?;
         self.bytes
             .extend_from_slice(&u16::try_from(s.len()).ok()?.to_le_bytes());
         self.bytes.extend_from_slice(s.as_bytes());
@@ -60,9 +73,7 @@ impl Builder {
     }
 
     fn begin(&mut self, tag: u8, area: Bounds) -> Option<()> {
-        if self.count as usize >= MAX_COMMANDS || self.bytes.len() > MAX_FRAME - 20 {
-            return None;
-        }
+        self.room(1, 21)?;
         let x = i16::try_from(area.x).ok()?;
         let w = u16::try_from(area.w).ok()?;
         let h = u16::try_from(area.h).ok()?;
@@ -80,9 +91,7 @@ impl Builder {
                 if let Some(area) = clip {
                     self.begin(6, area)?;
                 } else {
-                    if self.count as usize >= MAX_COMMANDS || self.bytes.len() > MAX_FRAME - 2 {
-                        return None;
-                    }
+                    self.room(1, 2)?;
                     self.bytes.push(7);
                 }
                 self.bytes.push(layer);
@@ -180,13 +189,10 @@ impl Builder {
         let end = (usize::from(height) - 1)
             .checked_mul(stride)?
             .checked_add(row)?;
-        if stride < row
-            || end > source.len()
-            || bytes > self.raster_remaining()
-            || self.bytes.len() + 15 + bytes > MAX_FRAME
-        {
+        if stride < row || end > source.len() || bytes > self.raster_remaining() {
             return None;
         }
+        self.room(1, 15 + bytes)?;
         self.bytes.try_reserve(15 + bytes).ok()?;
         self.begin(4, area)?;
         self.bytes.extend_from_slice(&width.to_le_bytes());
@@ -214,6 +220,31 @@ impl Builder {
             count: self.count,
             raster: self.raster,
         }
+    }
+
+    pub fn try_segment(&mut self, draw: impl FnOnce(&mut Self) -> Option<()>) -> Option<bool> {
+        let start = self.mark();
+        self.exhausted = false;
+        let result = draw(self);
+        if !self.exhausted {
+            result?;
+            if self.count as usize + 4 <= MAX_COMMANDS
+                && self.bytes.len() - self.raster + 64 <= super::MAX_COMMAND_BYTES
+            {
+                return Some(true);
+            }
+        }
+        self.bytes.truncate(start.offset);
+        self.raster = start.raster;
+        self.count = start.count;
+        self.exhausted = false;
+        self.mark_partial();
+        Some(false)
+    }
+
+    pub fn limit_height(&mut self, maximum: u32) {
+        let height = u32::from_le_bytes(self.bytes[6..10].try_into().unwrap());
+        self.bytes[6..10].copy_from_slice(&height.min(maximum.max(1)).to_le_bytes());
     }
 
     pub fn replace(
@@ -254,9 +285,13 @@ impl Builder {
         Some(())
     }
 
-    pub fn checked(&mut self) -> Option<&[u8]> {
+    pub fn frame(&mut self) -> Option<Frame<'_>> {
         self.bytes[15..17].copy_from_slice(&self.count.to_le_bytes());
-        Frame::parse(&self.bytes)?;
+        Frame::parse(&self.bytes)
+    }
+
+    pub fn checked(&mut self) -> Option<&[u8]> {
+        self.frame()?;
         Some(&self.bytes)
     }
 

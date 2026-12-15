@@ -1,5 +1,5 @@
 use super::{Bounds, Builder, Item, Node};
-use lumen_page_wire::{Frame, Mark};
+use lumen_page_wire::Mark;
 
 pub(super) struct Target {
     pub id: u16,
@@ -50,7 +50,7 @@ impl Retained {
             return None;
         };
         self.list.set_focus(id);
-        let frame = Frame::parse(self.list.checked()?)?;
+        let frame = self.list.frame()?;
         let area = frame
             .focused()
             .and_then(|(r, url)| (!url.is_empty()).then_some(r));

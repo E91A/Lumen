@@ -367,3 +367,15 @@ fn invalid_scrollers_and_paint_commands_are_rejected() {
         assert!(list.finish().is_none());
     }
 }
+
+#[test]
+fn truncated_content_is_distinct_from_password_and_focus_flags() {
+    let mut list = Builder::new(700, 600, 0xffffffff, false, "Web").unwrap();
+    list.mark_partial();
+    let mut bytes = list.finish().unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    assert!(frame.partial);
+    assert!(!frame.password && !frame.editing);
+    bytes[14] |= 8;
+    assert!(Frame::parse(&bytes).is_none());
+}

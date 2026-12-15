@@ -94,6 +94,7 @@ pub struct Frame<'a> {
     pub layered: bool,
     pub editing: bool,
     pub password: bool,
+    pub partial: bool,
     pub focus: u16,
     pub title: &'a str,
     data: &'a [u8],
@@ -282,11 +283,12 @@ impl<'a> Frame<'a> {
         let height = r.u32()?;
         let background = r.u32()?;
         let flags = r.u8()?;
-        if flags & !3 != 0 {
+        if flags & !7 != 0 {
             return None;
         }
         let editing = flags & 1 != 0;
         let password = flags & 2 != 0;
+        let partial = flags & 4 != 0;
         let count = r.u16()?;
         let focus = r.u16()?;
         if !(64..=4096).contains(&width)
@@ -351,6 +353,7 @@ impl<'a> Frame<'a> {
             layered,
             editing,
             password,
+            partial,
             focus,
             title,
             data,

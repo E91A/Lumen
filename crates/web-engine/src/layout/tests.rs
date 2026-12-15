@@ -416,3 +416,45 @@ fn repeated_one_pixel_tracks_have_a_hard_upper_bound() {
     assert_eq!(stream.bounds(22).unwrap().x, 32);
     assert_eq!(stream.bounds(22).unwrap().h, 10);
 }
+
+#[test]
+fn dense_pages_stop_on_a_complete_element_without_losing_the_first_links() {
+    for size in [4, 360] {
+        let mut scene = String::from(r#"{"width":720,"height":480,"links":true,"nodes":[{}"#);
+        for id in 1..=650 {
+            scene.push_str(&std::format!(r#",{{"element":{id},"line":20,"background":4294967295,"runs":[{{"node":{id},"url":"https://test.invalid/{}","underline":true,"text":"link","font":4}}]}}"#,"a".repeat(size)));
+        }
+        scene.push_str("]}");
+        let mut stream = Stream::default();
+        let data = stream
+            .finish(scene.as_bytes(), &Pictures::default())
+            .unwrap();
+        let page = Frame::parse(&data).unwrap();
+        assert!(page.partial);
+        let count = page
+            .items()
+            .filter(|it| matches!(it, Item::Hit { .. }))
+            .count();
+        assert!((200..650).contains(&count));
+        assert_eq!(page.items().count(), count * 4);
+        assert!(stream.bounds(count as u16).is_some());
+        assert!(stream.bounds(count as u16 + 1).is_none());
+        assert_eq!(page.height, count as u32 * 20);
+        let focused = stream
+            .finish(br#"{"jump":1}"#, &Pictures::default())
+            .unwrap();
+        assert!(Frame::parse(&focused).unwrap().focused().is_some());
+    }
+}
+
+#[test]
+fn dense_pages_do_not_drop_a_pending_modal() {
+    let mut scene = String::from(r#"{"width":640,"height":480,"nodes":[{}"#);
+    for _ in 0..600 {
+        scene.push_str(
+            r#",{"background":4294967295,"runs":[{"node":2,"underline":true,"text":"a link"}]}"#,
+        );
+    }
+    scene.push_str(r#",{"shield":true,"css":{"position":"fixed","size":[160,80]}}]}"#);
+    assert!(render(scene.as_bytes()).is_none());
+}

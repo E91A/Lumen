@@ -33,6 +33,7 @@ struct Scene {
     background: u32,
     editing: bool,
     password: bool,
+    partial: bool,
     focus: u16,
     retain: bool,
     links: bool,
@@ -272,21 +273,47 @@ fn layout(
     if scene.password {
         out.block_password();
     }
+    if scene.partial {
+        out.mark_partial();
+    }
     let mut target = None;
     let mut layers = layers::Layers::new(n);
+    let mut bottom = i32::from(scene.height);
     for (i, node) in nodes.iter().enumerate() {
-        let Some(view) = layers.select(&mut out, &boxes[i], node)? else {
-            continue;
-        };
-        let edit = scene.retain && scene.editing && scene.focus != 0 && scene.focus == node.node;
-        node.paint(
-            &mut out,
-            &boxes[i],
-            &flows[i],
-            images,
-            edit.then_some(&mut target),
-        )?;
-        layers.children(&mut out, view, &boxes[i], node)?;
+        let mut extent = bottom;
+        let complete = out.try_segment(|out| {
+            let Some(view) = layers.select(out, &boxes[i], node)? else {
+                return Some(());
+            };
+            let edit =
+                scene.retain && scene.editing && scene.focus != 0 && scene.focus == node.node;
+            node.paint(
+                out,
+                &boxes[i],
+                &flows[i],
+                images,
+                edit.then_some(&mut target),
+            )?;
+            layers.children(out, view, &boxes[i], node)?;
+            if !node.runs.is_empty() || node.picture != 0 || node.field.is_some() {
+                let area = boxes[i].area;
+                extent = extent.max(area.y + area.h);
+            }
+            Some(())
+        })?;
+        if !complete {
+            if i == 0
+                || nodes[i..]
+                    .iter()
+                    .any(|n| n.shield || scene.editing && n.node == scene.focus)
+            {
+                return None;
+            }
+            out.limit_height(bottom as u32);
+            geometry.truncate(nodes[..i].iter().filter(|n| n.element != 0).count());
+            break;
+        }
+        bottom = extent;
     }
     Some((out, target))
 }
@@ -362,13 +389,7 @@ impl Stream {
         pending.geometry.clear();
         let (mut list, target) = layout(&scene, &nodes, images, &mut pending.geometry)?;
         self.geometry = pending.geometry;
-        if scene.links
-            && !list
-                .checked()
-                .and_then(lumen_page_wire::Frame::parse)?
-                .layered
-            && !scene.editing
-        {
+        if scene.links && !scene.editing && !list.frame()?.layered {
             let end = list.mark();
             let mut active = Retained {
                 list,

@@ -19,13 +19,14 @@ pub(super) fn surface(frame: Frame<'_>) {
         _ => "content",
     };
     crate::log!(
-        "WEB surface={} text={} boxes={} images={} targets={} fields={}",
+        "WEB surface={} text={} boxes={} images={} targets={} fields={} partial={}",
         kind,
         text,
         boxes,
         images,
         targets,
-        fields
+        fields,
+        u8::from(frame.partial)
     );
 }
 
