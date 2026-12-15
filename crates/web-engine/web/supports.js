@@ -8,6 +8,8 @@
                 return /^(none|block|inline|inline-block|contents|table-cell|table-row|(?:inline-)?(?:grid|flex|table))$/.test(
                     v
                 );
+            case 'z-index':
+                return v === 'auto' || /^[+-]?\d+$/.test(v);
             case 'position':
                 return /^(static|absolute|relative|fixed)$/.test(v);
             case 'box-sizing':

@@ -284,6 +284,8 @@
                     ? tableGrid(el, css)
                     : null;
             const box = { parent, css: table?.css ?? css, ...lineProps(c), ...target(el) };
+            const stack = stackLevel(el, c, css);
+            if (stack !== undefined) box.stack = stack;
             if (
                 layer &&
                 css.position === 'fixed' &&
@@ -417,6 +419,7 @@
             const modal = modalStack.includes(el);
             const layer = enqueue({
                 parent: 0,
+                stack: topLayerLevel,
                 css: {
                     position: 'fixed',
                     display: 'flex',

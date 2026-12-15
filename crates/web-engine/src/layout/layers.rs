@@ -94,7 +94,7 @@ pub(super) struct Layers {
 impl Layers {
     pub fn new(n: usize) -> Self {
         Self {
-            views: Vec::with_capacity(n),
+            views: alloc::vec![None; n],
             active: View::ROOT,
             regions: 0,
         }
@@ -110,7 +110,6 @@ impl Layers {
             None => Some(View::ROOT),
         };
         let Some(view) = inherited.filter(|_| !node.transparent) else {
-            self.views.push(None);
             return Some(None);
         };
         if self.active != view {
@@ -127,6 +126,7 @@ impl Layers {
         &mut self,
         out: &mut Builder,
         view: View,
+        index: usize,
         b: &Measured,
         node: &Node,
     ) -> Option<()> {
@@ -154,7 +154,7 @@ impl Layers {
             let id = if node.element != 0 {
                 node.element
             } else {
-                0x8000 + self.views.len() as u16
+                0x8000 + index as u16
             };
             out.push(Item::Region {
                 area: r,
@@ -168,7 +168,7 @@ impl Layers {
         } else {
             view.intersect(r, [x, y])
         };
-        self.views.push(child);
+        self.views[index] = child;
         Some(())
     }
 }

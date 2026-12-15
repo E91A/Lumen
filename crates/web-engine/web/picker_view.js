@@ -60,6 +60,7 @@
         const stroke = dark ? 0xff5d6066 : 0xffaeb3bd;
         const parent = enqueue({
             parent: 0,
+            stack: topLayerLevel,
             css: {
                 position: 'fixed',
                 inset: [Math.round(y), null, null, Math.round(x)],

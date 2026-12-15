@@ -794,3 +794,19 @@ fn anchor_placement_rejects_forward_or_invalid_edges() {
         assert!(render(data).is_none());
     }
 }
+
+#[test]
+fn stacking_changes_hit_order_without_changing_parent_clips() {
+    let frame = render(br#"{
+        "width": 320, "height": 240, "nodes": [
+            {},
+            {"parent":0,"css":{"size":[150,70],"position":"relative","overflow":[1,1]}},
+            {"parent":1,"stack":5,"css":{"position":"absolute","size":[200,100],"inset":[0,null,null,0]},"node":4,"runs":[{"text":"Front"}]},
+            {"parent":0,"stack":2,"css":{"position":"absolute","size":[220,110],"inset":[0,null,null,0]},"node":7,"runs":[{"text":"Behind"}]}
+        ]
+    }"#).unwrap();
+    let page = Frame::parse(&frame).unwrap();
+    assert_eq!(page.target(10, 10), Some((4, "")));
+    assert_eq!(page.target(149, 69), Some((4, "")));
+    assert_eq!(page.target(151, 71), Some((7, "")));
+}

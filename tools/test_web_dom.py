@@ -117,7 +117,8 @@ async function test(page) {
     const paints=frame.nodes.filter(n=>n.runs?.length).map(n=>[n.runs[0].color,n.background??0]);
     const gradients=frame.nodes.filter(n=>n.gradients).map(n=>n.gradients);
     const placements=frame.nodes.filter(n=>n.placement).map(n=>n.placement);
-    return {text, groups, rows, decorated, cells, masks, vectors, tints, paints, gradients, placements, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const ranks=frame.nodes.filter(n=>n.stack!==undefined).map(n=>n.stack);
+    return {text, groups, rows, decorated, cells, masks, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, partial: !!frame.partial, before, first, report, requests, boxes, grids, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -1456,6 +1457,20 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(before["groups"][0], opened["groups"][0])
         self.assertEqual(opened["groups"][1][0], "column")
         self.assertEqual(before["groups"], closed["groups"])
+
+    def test_stack_level_is_limited_to_positioned_boxes_and_flex_or_grid_items(self):
+        html = """
+        <div style="z-index:90">ordinary</div>
+        <div style="position:relative;z-index:+3">raised</div>
+        <div style="display:grid"><div style="z-index:-1">grid</div></div>
+        <div style="display:flex"><div style="z-index:5">flex</div></div>
+        <div style="position:absolute;z-index:4000000000">clamped</div>
+        <div style="isolation:isolate">group</div>
+        <div style="position:fixed;z-index:auto">fixed</div>
+        <div style="position:relative;z-index:1.5">bad</div>
+        """
+        page = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]
+        self.assertEqual(page["ranks"], [3, -1, 5, 2147483646, 0, 0])
 
     def test_implicit_popover_insets_use_the_triggering_button(self):
         def anchor(style):

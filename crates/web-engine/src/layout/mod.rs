@@ -9,6 +9,7 @@ mod intrinsic;
 mod labels;
 mod layers;
 mod math;
+mod stacking;
 mod style;
 #[cfg(test)]
 mod tests;
@@ -74,6 +75,7 @@ struct Node {
     texture: Option<Box<background::Texture>>,
     gradients: Box<[gradient::Layer]>,
     placement: Option<Box<anchor::Placement>>,
+    stack: Option<i32>,
     css: style::Css,
     background: u32,
     stroke: u32,
@@ -310,28 +312,6 @@ fn layout(
     }
     drop(tree);
     let (width, height) = layers::extents(scene, nodes, &mut boxes);
-    for (node, layout) in nodes.iter().zip(&boxes) {
-        if node.element == 0 {
-            continue;
-        }
-        let a = layout.area;
-        let c = layout.inner;
-        geometry.push((
-            node.element,
-            [
-                a.x,
-                a.y,
-                a.w,
-                a.h,
-                c.x - a.x,
-                c.y - a.y,
-                c.w.max(0),
-                c.h.max(0),
-                (layout.right - a.x).max(a.w),
-                (layout.bottom - a.y).max(a.h),
-            ],
-        ));
-    }
     let mut out = Builder::new(
         width.min(4096) as u16,
         height.min(lumen_page_wire::MAX_HEIGHT as i32) as u32,
@@ -349,7 +329,10 @@ fn layout(
     let mut target = None;
     let mut layers = layers::Layers::new(n);
     let mut bottom = i32::from(scene.height);
-    for (i, node) in nodes.iter().enumerate() {
+    let order = stacking::paint_order(nodes);
+    for (step, &index) in order.iter().enumerate() {
+        let i = usize::from(index);
+        let node = nodes[i];
         let mut extent = bottom;
         let complete = out.try_segment(|out| {
             let Some(view) = layers.select(out, &boxes[i], node)? else {
@@ -379,7 +362,7 @@ fn layout(
                 images,
                 edit.then_some(&mut target),
             )?;
-            layers.children(out, view, &boxes[i], node)?;
+            layers.children(out, view, i, &boxes[i], node)?;
             if !node.runs.is_empty() || node.picture != 0 || node.field.is_some() {
                 let area = boxes[i].area;
                 extent = extent.max(area.y + area.h);
@@ -388,17 +371,37 @@ fn layout(
         })?;
         if !complete {
             if i == 0
-                || nodes[i..]
+                || order[step..]
                     .iter()
+                    .map(|&index| nodes[usize::from(index)])
                     .any(|n| n.shield || scene.editing && n.node == scene.focus)
             {
                 return None;
             }
             out.limit_height(bottom as u32);
-            geometry.truncate(nodes[..i].iter().filter(|n| n.element != 0).count());
             break;
         }
         bottom = extent;
+        if node.element != 0 {
+            let layout = &boxes[i];
+            let a = layout.area;
+            let c = layout.inner;
+            geometry.push((
+                node.element,
+                [
+                    a.x,
+                    a.y,
+                    a.w,
+                    a.h,
+                    c.x - a.x,
+                    c.y - a.y,
+                    c.w.max(0),
+                    c.h.max(0),
+                    (layout.right - a.x).max(a.w),
+                    (layout.bottom - a.y).max(a.h),
+                ],
+            ));
+        }
     }
     Some((out, target))
 }

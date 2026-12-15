@@ -118,6 +118,27 @@
         if (dx || dy) css.translate = [dx, dy];
     }
 
+    const topLayerLevel = 2147483647;
+
+    function stackLevel(el, style, css) {
+        const raw = style.raw;
+        const rank = raw['z-index'];
+        if (rank && /^[+-]?\d+$/.test(rank)) {
+            const positioned = /^(relative|absolute|fixed|sticky)$/.test(raw.position);
+            const parent = el.parentElement?._computed?.raw.display;
+            if (positioned || /^(inline-)?(flex|grid)$/.test(parent))
+                return clamp(Number(rank), -2147483648, topLayerLevel - 1);
+        }
+        if (
+            css.containing ||
+            raw.position === 'fixed' ||
+            raw.position === 'sticky' ||
+            raw.isolation === 'isolate' ||
+            Number(raw.opacity) < 1
+        )
+            return 0;
+    }
+
     function outsideViewport(el, c) {
         const r = c.raw;
         if (
