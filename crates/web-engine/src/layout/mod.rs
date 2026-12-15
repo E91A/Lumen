@@ -4,9 +4,11 @@ mod flow;
 mod font;
 mod intrinsic;
 mod layers;
+mod math;
 mod style;
 #[cfg(test)]
 mod tests;
+mod tree;
 mod update;
 
 use crate::pictures::Pictures;
@@ -14,7 +16,7 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use flow::Flow;
 use lumen_page_wire::{Bounds, Builder, Item};
 use serde::Deserialize;
-use taffy::{compute_leaf_layout, prelude::*};
+use taffy::prelude::*;
 use update::{Layer, Retained, Target};
 
 const MAX_NODES: usize = 736;
@@ -192,19 +194,7 @@ fn layout(
     {
         return None;
     }
-    let mut tree = TaffyTree::<usize>::with_capacity(n + 1);
-    let root = tree
-        .new_leaf(Style {
-            display: Display::Block,
-            size: Size {
-                width: length(scene.width as f32),
-                height: length(scene.height as f32),
-            },
-            ..Style::DEFAULT
-        })
-        .ok()?;
     let mut parents = Vec::with_capacity(n);
-    let mut ids = Vec::with_capacity(n);
     let mut depth = Vec::with_capacity(n);
     let mut flows = Vec::with_capacity(n);
     let mut budget = MAX_TEXT;
@@ -226,9 +216,21 @@ fn layout(
         }
         flows.push(Flow::shape(node)?);
     }
+    let mut tree = tree::Tree::new(
+        nodes,
+        &flows,
+        Style {
+            display: Display::Block,
+            size: Size {
+                width: length(scene.width as f32),
+                height: length(scene.height as f32),
+            },
+            ..Style::DEFAULT
+        },
+    );
     let preferred = intrinsic::measure(nodes, &flows);
     for (i, node) in nodes.iter().enumerate() {
-        let mut style = node.css.taffy();
+        let mut style = node.css.taffy(&mut tree.math);
         if let Some(width) = preferred.get(i).and_then(|hint| hint.basis) {
             style.flex_basis = length(width);
         }
@@ -236,37 +238,21 @@ fn layout(
             style.size.width = length(scene.width as f32);
             style.min_size.height = length(scene.height as f32);
         }
-        let id = tree.new_leaf_with_context(style, i).ok()?;
         let parent = layers::container(nodes, i);
         parents.push(parent);
-        let target = parent.map_or(root, |index| ids[index]);
-        tree.add_child(target, id).ok()?;
-        ids.push(id);
+        tree.append(style, parent);
     }
     drop(preferred);
     let viewport = Size {
         width: AvailableSpace::Definite(scene.width as f32),
         height: AvailableSpace::MaxContent,
     };
-    tree.compute_layout_with_measure(root, viewport, |input, _, ctx, style| {
-        compute_leaf_layout(
-            input,
-            style,
-            |_, _| 0.,
-            |known, available| {
-                let Some(&mut i) = ctx else {
-                    return Size::ZERO;
-                };
-                flows[i].measure(nodes[i], known, available)
-            },
-        )
-    })
-    .ok()?;
+    tree.measure(viewport);
     let mut boxes = Vec::<Measured>::with_capacity(n);
-    for (i, id) in ids.into_iter().enumerate() {
+    for (i, node) in nodes.iter().enumerate() {
         let (x, y) = parents[i].map_or((0, 0), |index| (boxes[index].area.x, boxes[index].area.y));
-        let m = bounds(tree.layout(id).ok()?, x, y, &nodes[i].css, parents[i]);
-        let element = nodes[i].element;
+        let m = bounds(tree.layout(i), x, y, &node.css, parents[i]);
+        let element = node.element;
         if element != 0 {
             geometry.push((element, m.area));
         }

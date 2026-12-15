@@ -24,7 +24,7 @@ roxmltree = { version = "=0.21.3", default-features = false }
 svgtypes = { version = "=0.16.2", default-features = false, features = ["libm"] }
 tiny-skia = { version = "=0.12.0", default-features = false, features = ["no-std-float"] }
 taffy = { version = "=0.16.1", default-features = false, features = [
-    "alloc", "taffy_tree", "flexbox", "grid", "block_layout", "content_size",
+    "alloc", "calc", "flexbox", "grid", "block_layout", "content_size",
 ] }
 
 [dev-dependencies]

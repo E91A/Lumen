@@ -409,7 +409,7 @@
 
     function boxCSS(style) {
         const { raw: r, font } = style;
-        const convert = k => unit(r[k], font);
+        const convert = k => layoutUnit(r[k], font);
         const result = { display: r.display };
         if (r['box-sizing'] !== 'border-box') result.content_box = true;
         for (const key of ['', 'min-', 'max-']) {

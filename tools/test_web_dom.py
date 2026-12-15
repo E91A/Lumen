@@ -45,7 +45,8 @@ async function test(page) {
         handler();
     }
     const text = frame.nodes.flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
-    return {text, first, report, requests, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const boxes = frame.nodes.filter(n=> n.css?.size).map(n=>n.css.size);
+    return {text, first, report, requests, boxes, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -236,6 +237,29 @@ class DocumentPolicy(unittest.TestCase):
         self.assertNotIn("hidden", result["text"])
         self.assertNotIn("unavailable", result["text"])
         self.assertLessEqual(result["nodes"], 5)
+
+    def test_relative_calculations_wait_for_the_containing_box(self):
+        html = """
+        <style>
+        .outer{width:300px}
+        .inner{width:calc(100% + 6px);height:clamp(20px,calc(50% - 1rem),80px)}
+        .invalid{width:calc(2% * 8px);height:calc(50% / 0)}
+        .absolute{width:calc(1rem + 4px);height:calc(10vh + 4px)}
+        </style>
+        <div class=outer><div class=inner>Hi</div></div>
+        <div class=invalid>Broken</div><div class=absolute>OK</div>
+        """
+        sizes = evaluate([dict(mode="READ", mask=2, nonce="", html=html)])[0]["boxes"]
+        self.assertIn([300, None], sizes)
+        self.assertIn(
+            [
+                {"calc": [[0, 1], [6, 0], "add"]},
+                {"calc": [[20, 0], [0, 0.5], [16, 0], "sub", [80, 0], "clamp"]},
+            ],
+            sizes,
+        )
+        self.assertIn([20, 49], sizes)
+        self.assertEqual(len(sizes), 3)
 
     def test_inserted_script_nonce(self):
         cases = [

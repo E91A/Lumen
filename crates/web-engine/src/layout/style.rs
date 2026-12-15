@@ -1,4 +1,5 @@
-use alloc::{string::String, vec::Vec};
+use super::math::{Calculations, Step};
+use alloc::{boxed::Box, string::String, vec::Vec};
 use serde::Deserialize;
 use taffy::{prelude::*, style::Overflow};
 
@@ -7,6 +8,9 @@ use taffy::{prelude::*, style::Overflow};
 pub(super) enum Length {
     Px(f32),
     Value(String),
+    Math {
+        calc: Box<[Step]>,
+    },
     #[default]
     Auto,
 }
@@ -24,7 +28,10 @@ impl Length {
         }
     }
 
-    fn unit(&self) -> LengthPercentage {
+    fn unit<'a>(&'a self, math: &mut Calculations<'a>) -> LengthPercentage {
+        if let Self::Math { calc } = self {
+            return LengthPercentage::calc(math.register(calc, true));
+        }
         match self.number() {
             Some((v, true)) => percent(v.max(0.)),
             Some((v, false)) => length(v.max(0.)),
@@ -32,7 +39,14 @@ impl Length {
         }
     }
 
-    fn optional(&self) -> LengthPercentageAuto {
+    fn optional<'a>(
+        &'a self,
+        math: &mut Calculations<'a>,
+        nonnegative: bool,
+    ) -> LengthPercentageAuto {
+        if let Self::Math { calc } = self {
+            return LengthPercentageAuto::calc(math.register(calc, nonnegative));
+        }
         match self.number() {
             Some((v, true)) => percent(v),
             Some((v, false)) => length(v),
@@ -41,7 +55,7 @@ impl Length {
     }
 }
 
-fn edges<T>(values: &[Length], convert: impl Fn(&Length) -> T) -> Rect<T>
+fn edges<'a, T>(values: &'a [Length], mut convert: impl FnMut(&'a Length) -> T) -> Rect<T>
 where
     T: TaffyZero,
 {
@@ -56,8 +70,11 @@ where
     }
 }
 
-fn sizes<T: From<LengthPercentageAuto>>(values: &[Length]) -> Size<T> {
-    let read = |i: usize| T::from(values.get(i).map_or_else(auto, Length::optional));
+fn sizes<'a, T: From<LengthPercentageAuto>>(
+    values: &'a [Length],
+    math: &mut Calculations<'a>,
+) -> Size<T> {
+    let mut read = |i: usize| T::from(values.get(i).map_or_else(auto, |v| v.optional(math, true)));
     Size {
         width: read(0),
         height: read(1),
@@ -200,8 +217,8 @@ impl Css {
     }
 
     pub fn natural_basis(&self) -> bool {
-        self.width().is_none()
-            && self.basis.number().is_none()
+        matches!(self.size.first(), None | Some(Length::Auto))
+            && matches!(self.basis, Length::Auto)
             && self.shrink == Some(0.)
             && self.grow == 0.
     }
@@ -243,12 +260,14 @@ impl Css {
         width.min(max).max(min).min(8192.)
     }
 
-    pub fn taffy(&self) -> Style {
+    pub fn taffy<'a>(&'a self, math: &mut Calculations<'a>) -> Style {
         let sides = self
             .edges
             .unwrap_or([self.border; 4])
             .map(|value| length(f32::from(value.min(32))));
-        let gap = |i| self.gap.get(i).map_or_else(zero, Length::unit);
+        let gap = |i: usize, table: &mut Calculations<'a>| {
+            self.gap.get(i).map_or_else(zero, |v| v.unit(table))
+        };
         Style {
             display: match self.display.as_str() {
                 "flex" | "inline-flex" => Display::Flex,
@@ -261,19 +280,19 @@ impl Css {
             } else {
                 BoxSizing::BorderBox
             },
-            size: sizes(&self.size),
-            min_size: sizes(&self.min),
-            max_size: sizes(&self.max),
+            size: sizes(&self.size, math),
+            min_size: sizes(&self.min, math),
+            max_size: sizes(&self.max, math),
             aspect_ratio: self.aspect.filter(|a| (0.01..=100.).contains(a)),
-            padding: edges(&self.padding, Length::unit),
-            margin: edges(&self.margin, Length::optional),
+            padding: edges(&self.padding, |v| v.unit(math)),
+            margin: edges(&self.margin, |v| v.optional(math, false)),
             position: match self.position.as_str() {
                 "relative" => Position::Relative,
                 "absolute" | "fixed" => Position::Absolute,
                 _ => Position::Static,
             },
             inset: if self.inset.len() == 4 {
-                edges(&self.inset, Length::optional)
+                edges(&self.inset, |v| v.optional(math, false))
             } else {
                 Rect::auto()
             },
@@ -288,8 +307,8 @@ impl Css {
                 y: overflow(self.overflow[1]),
             },
             gap: Size {
-                width: gap(1),
-                height: gap(0),
+                width: gap(1, math),
+                height: gap(0, math),
             },
             flex_direction: match self.direction.as_str() {
                 "column" => FlexDirection::Column,
@@ -304,7 +323,7 @@ impl Css {
             },
             flex_grow: self.grow.clamp(0., 100.),
             flex_shrink: self.shrink.unwrap_or(1.).clamp(0., 100.),
-            flex_basis: self.basis.optional().into(),
+            flex_basis: self.basis.optional(math, true).into(),
             align_items: items(&self.align),
             align_self: (!self.align_self.is_empty() && self.align_self != "auto")
                 .then(|| items(&self.align_self)),

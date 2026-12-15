@@ -331,3 +331,26 @@ fn percentage_images_use_intrinsic_width_in_automatic_flex_bases() {
     assert_eq!(stream.bounds(22).unwrap().x, 285);
     assert_eq!(Frame::parse(&data).unwrap().width, 600);
 }
+
+#[test]
+fn nested_math_uses_the_inner_size_and_cannot_inflate_percentage_columns() {
+    let source=br#"{"width":840,"height":420,"nodes":[
+        {},
+        {"css":{"display":"flex","size":[480,null],"justify":"space-between"}},
+        {"element":12,"parent":1,"css":{"display":"flex","direction":"column","padding":[0,5,0,5],"shrink":0,"max":["100%",null]}},
+        {"parent":2,"css":{"size":["100%",null]}},
+        {"parent":3,"element":21,"natural":210,"css":{"size":["100%",null],"aspect":2}},
+        {"parent":3,"element":22,"css":{"size":[{"calc":[[0,1],[6,0],"add"]},20],"margin":[0,-3,0,-3]}},
+        {"element":13,"parent":1,"css":{"display":"flex","direction":"column","padding":[0,5,0,5],"shrink":0,"max":["100%",null]}},
+        {"parent":6,"element":23,"natural":210,"css":{"size":["100%",null],"aspect":2}},
+        {"parent":6,"element":24,"css":{"size":[{"calc":[[32,0],[0,0.5],[1,0],"add",[120,0],"clamp"]},20]}}
+    ]}"#;
+    let mut stream = Stream::default();
+    let data = stream.finish(source, &Pictures::default()).unwrap();
+    assert_eq!(stream.bounds(21).unwrap().w, 210);
+    assert_eq!(stream.bounds(22).unwrap().w, 216);
+    assert_eq!(stream.bounds(22).unwrap().x, 2);
+    assert_eq!(stream.bounds(23).unwrap().x, 265);
+    assert_eq!(stream.bounds(24).unwrap().w, 106);
+    assert_eq!(Frame::parse(&data).unwrap().width, 840);
+}
