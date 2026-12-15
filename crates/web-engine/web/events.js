@@ -296,53 +296,6 @@
     ])
         define(cls.name, cls);
 
-    const timers = new Map();
-    let lastTimer = 0;
-
-    function later(fn, ms, repeat, args) {
-        if (typeof fn !== 'function' || timers.size >= LIMIT.timers) return 0;
-        const id = ++lastTimer;
-        const delay = clamp(ms, 1, 3600000);
-        timers.set(id, { fn, args, due: port.now() + delay, repeat: repeat ? delay : 0 });
-        return id;
-    }
-
-    function runTimers() {
-        const now = port.now();
-        if (summaryDeadline && now >= summaryDeadline) dirty();
-        for (const [id, timer] of [...timers]) {
-            if (timer.due > now || !timers.has(id)) continue;
-            if (timer.repeat) timer.due = now + timer.repeat;
-            else timers.delete(id);
-            attempt(() => timer.fn(...timer.args));
-        }
-    }
-
-    let paintDeadline = 0;
-
-    function deferPaint(delay) {
-        if (!paintDeadline) paintDeadline = port.now() + delay;
-    }
-
-    function armTimers() {
-        if (!timers.size && !paintDeadline && !summaryDeadline) {
-            port.schedule(0);
-            return;
-        }
-        let next = Math.min(paintDeadline || Infinity, summaryDeadline || Infinity);
-        for (const timer of timers.values()) next = Math.min(next, timer.due);
-        port.schedule(Math.max(1, Math.ceil(next - port.now())));
-    }
-
-    define('setTimeout', (fn, delay = 0, ...args) => later(fn, delay, false, args));
-    define('setInterval', (fn, delay = 0, ...args) => later(fn, delay, true, args));
-    define('requestAnimationFrame', fn => later(() => fn(port.now()), 16, false, []));
-    for (const name of ['clearTimeout', 'clearInterval', 'cancelAnimationFrame'])
-        define(name, id => {
-            timers.delete(Number(id));
-        });
-    define('queueMicrotask', fn => Promise.resolve().then(fn));
-    define('performance', Object.freeze({ now: () => port.now() }));
     define(
         'console',
         Object.freeze(

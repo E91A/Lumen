@@ -119,7 +119,7 @@
         queueScript(el, batch);
         if (!batch.length) return;
 
-        const run = runScripts(batch, batch[0].defer).catch(() => {
+        const run = runScripts(batch, { defer: batch[0].defer }).catch(() => {
             stats.other++;
         });
         if (batch[0].src !== null || batch[0].module) holdLoad(run);
@@ -190,7 +190,7 @@
         });
     }
 
-    async function runScripts(scripts, defer) {
+    async function runScripts(scripts, { defer, initial = false }) {
         for (const script of scripts) {
             if (script.defer !== defer) continue;
             const el = script.el;
@@ -207,6 +207,13 @@
                         continue;
                     }
                     large = text.length >= 65536;
+                    if (
+                        initial &&
+                        large &&
+                        !page.local &&
+                        port.now() - turnStarted >= turnLimit.scriptStart
+                    )
+                        await nextScriptTurn();
                     const parent = document.currentScript || null;
                     document.currentScript = el;
                     try {

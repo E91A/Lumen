@@ -261,7 +261,7 @@
         paintDeadline = 0;
         page.parsed = true;
         port.stage(13);
-        if (scripts.length) await runScripts(scripts, false);
+        if (scripts.length) await runScripts(scripts, { defer: false, initial: true });
         if (page.scripts)
             for (const rule of rules) {
                 if (!rule.url || pendingSheets.get(rule.el) !== rule) continue;
@@ -270,7 +270,7 @@
                     rule.el.dispatchEvent(new Event(rule.received ? 'load' : 'error'));
             }
         readyState('interactive');
-        if (scripts.length) await runScripts(scripts, true);
+        if (scripts.length) await runScripts(scripts, { defer: true, initial: true });
         document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
         page.loaded = true;
         contentReady = true;
@@ -283,11 +283,10 @@
     return function dispatch(input, payload) {
         if (input === undefined) {
             if (rejected) throw new RangeError('This document could not be loaded');
-            draw();
-            if (page.scripts) collectObservations();
-            armTimers();
+            finishTurn();
             return;
         }
+        beginTurn();
         if (typeof input !== 'string') {
             const bytes = new Uint8Array(input);
             let at = 6,
@@ -355,7 +354,7 @@
                 keyInput(content, Number(fields[1]) || 0);
                 break;
             case 'TIMER':
-                runTimers();
+                wakePage();
                 break;
             case 'SCRIPT':
                 resourceReady(Number(fields[1]), typeof payload === 'string', payload);

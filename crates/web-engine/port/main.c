@@ -10,9 +10,18 @@
 #define MAX_IMAGE_FILE (384u * 1024u)
 #define MAX_SCRIPT (5u * 1024u * 1024u)
 #define MAX_TREE (1024u * 1024u)
+#define PHASE_MS 3500u
+#define EVENT_LIMIT_MS 6500u
+#define PHASE_POLLS 640u
 
 static uint8_t input[512];
-static uint64_t deadline;
+
+static struct {
+    uint64_t soft;
+    uint64_t hard;
+    uint32_t polls_left;
+} budget;
+
 static int expired;
 static uint32_t stage;
 
@@ -67,10 +76,24 @@ extern uint32_t web_image_room(void *images, uint32_t batch);
 extern uint32_t web_decode(void *images, const char *encoded, size_t length, int encoding,
                            uint32_t count);
 
+static void begin_phase(uint64_t now) {
+    budget.soft = now + PHASE_MS;
+    budget.polls_left = PHASE_POLLS;
+}
+
+static void begin_event(void) {
+    const uint64_t now = web_milliseconds();
+    budget.hard = now + EVENT_LIMIT_MS;
+    begin_phase(now);
+}
+
 static int check_time(JSContext *ctx, void *unused) {
     (void)ctx;
     (void)unused;
-    if (web_milliseconds() > deadline)
+    const uint64_t now = web_milliseconds();
+    if (budget.polls_left)
+        --budget.polls_left;
+    if (now > budget.hard || (!budget.polls_left && now > budget.soft))
         expired = 1;
     return expired != 0;
 }
@@ -391,7 +414,7 @@ static void dispatch(JSContext *ctx, JSValue handler, JSValue value, JSValue pay
 __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *images) {
     __security_cookie = seed;
     clock_start(epoch_ms);
-    deadline = web_milliseconds() + 6000;
+    budget.soft = budget.hard = web_milliseconds() + 6000;
     JSRuntime *runtime = JS_NewRuntime();
     if (!runtime)
         web_stop(1);
@@ -450,7 +473,7 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
             if (web_receive(message, used) != used)
                 web_stop(4);
         }
-        deadline = web_milliseconds() + 3500;
+        begin_event();
         JSValue payload = JS_UNDEFINED;
         JSValue text = read_message(ctx, message, used, &payload);
         if (!archive.body && message != input)
@@ -476,7 +499,7 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
             if (message != input)
                 free(message);
         }
-        deadline = web_milliseconds() + 3500;
+        begin_phase(web_milliseconds());
         dispatch(ctx, handler, JS_UNDEFINED, JS_UNDEFINED, 1);
     }
 }

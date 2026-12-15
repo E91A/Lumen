@@ -32,6 +32,7 @@ SCRIPTS = (
     "intl",
     "policy",
     "events",
+    "scheduler",
     "dom",
     "select",
     "dialogs",
@@ -86,6 +87,7 @@ SCRIPTS = (
     "summary",
     "rows",
     "runs",
+    "style_tree",
     "paint",
     "computed",
     "loop",
@@ -274,7 +276,7 @@ def build(*, fetch=False):
             check=True,
         )
         subprocess.run(
-            compiler + ["/W4", "/WX", "/Od", "/Oi-", port / "memory.c"], cwd=work, check=True
+            compiler + ["/W4", "/WX", "/O2", "/Oi-", port / "memory.c"], cwd=work, check=True
         )
         subprocess.run(
             [toolchain / "ml64.exe", "/nologo", "/c", port / "gates.asm"], cwd=work, check=True

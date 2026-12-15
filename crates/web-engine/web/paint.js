@@ -1,7 +1,3 @@
-    function closedDetails(e) {
-        return e.localName === 'details' && !e.open;
-    }
-
     function target(e) {
         if (picker && e !== picker.owner) return {};
         if (page.modal && !page.modal.contains(e)) return {};
@@ -42,23 +38,6 @@
         return box;
     }
 
-    function sameStyle(previous, next) {
-        if (previous === next) return true;
-        if (!previous || !next || previous.imageBase !== next.imageBase) return false;
-        const a = previous.raw,
-            b = next.raw;
-
-        function different(k) {
-            return (
-                a[k] !== b[k] && !/^(?:outline(?:-.*)?|box-shadow|transition(?:-.*)?|cursor)$/.test(k)
-            );
-        }
-
-        for (const k in a) if (different(k)) return false;
-        for (const k in b) if (!(k in a) && different(k)) return false;
-        return true;
-    }
-
     function createScene() {
         let remaining = LIMIT.text;
         let password = false;
@@ -66,18 +45,14 @@
         let anchor;
         const destination = page.destination;
         page.destination = null;
-        let move = page.moveLink;
+        const move = page.moveLink;
         page.moveLink = null;
         let drawn;
         const batch = [];
-        const computed = new WeakMap();
-        let visited = 0;
         let count = 0;
         const sources = popoverSources();
         page.anchoredPopover = false;
         const boxBudget = picker ? LIMIT.boxes - 13 : LIMIT.boxes;
-        let blocks = 0;
-        const bounded = !page.scripts && !page.local && lastId > LIMIT.boxes;
 
         function markHits() {
             if (!drawn) return;
@@ -104,89 +79,6 @@
             return count++;
         }
 
-        function visit(e, parent, level, full, inFlow = true) {
-            if (!full && !e._reactive) return;
-            if (
-                level > LIMIT.depth ||
-                invisible.has(e.localName) ||
-                e.hidden ||
-                (e.localName === 'dialog' && !e.open && !openPopovers.has(e)) ||
-                hiddenPopover(e) ||
-                (e.localName === 'noscript' && page.scripts) ||
-                (e.localName === 'input' && e.type.toLowerCase() === 'hidden')
-            ) {
-                delete e._computed;
-                return;
-            }
-
-            if (bounded && inFlow && blocks > LIMIT.boxes) {
-                page.boxLimit = true;
-                delete e._computed;
-                return;
-            }
-            full = full || e._sensitive === 2 || (e._sensitive === 1 && changes.has(e));
-            if (full && lastId > 512 && ++visited % (page.scripts ? 240 : 384) === 0) port.collect();
-            const c = full ? compute(e, parent, computed) : e._computed;
-            const hidden =
-                !c ||
-                c.raw.display === 'none' ||
-                c.raw.visibility === 'hidden' ||
-                (c.raw.position === 'fixed' && outsideViewport(e, c));
-            if (move && !sameStyle(e._computed, hidden ? undefined : c)) move = null;
-            e._reactive = !!e._sensitive;
-            if (hidden) {
-                delete e._computed;
-                return;
-            }
-            e._computed = c;
-            if (e.localName === 'img') updateImage(e);
-            let childFlow = inFlow;
-            if (bounded && inFlow) {
-                if (
-                    c.raw.display !== 'inline' &&
-                    c.raw.display !== 'inline-block' &&
-                    c.raw.display !== 'contents'
-                )
-                    blocks++;
-                if (
-                    interactive.has(e.localName) ||
-                    e.localName === 'table' ||
-                    e.localName === 'svg' ||
-                    e.localName === 'img'
-                )
-                    childFlow = false;
-            }
-            const collapsed = closedDetails(e);
-            let summary = false;
-            if (e.localName !== 'select')
-                for (const child of flatChildren(e)) {
-                    if (child.nodeType === 1) {
-                        if (collapsed) {
-                            if (summary || child.localName !== 'summary') {
-                                delete child._computed;
-                                continue;
-                            }
-                            summary = true;
-                        }
-                        visit(child, c, level + 1, full, childFlow);
-                        if (child._reactive) e._reactive = true;
-                    }
-                }
-            if (e.localName === 'svg') updateVector(e);
-        }
-
-        if (page.stylesDirty || page.statesDirty) {
-            const full = page.scripts || page.stylesDirty;
-            if (full) page.boxLimit = false;
-            page.statesDirty = false;
-            page.stylesDirty = false;
-            if (full || document.documentElement._sensitive) page.rootFont = 16;
-            if (full || document.documentElement._reactive) {
-                if (full) move = null;
-                visit(document.documentElement, null, 0, full);
-            }
-            changes.clear();
-        }
         partial ||= !!page.boxLimit;
         page.modal =
             activeDialog() ??
@@ -473,9 +365,11 @@
     function draw() {
         if (paintDeadline && page.dirty && port.now() < paintDeadline) return;
         paintDeadline = 0;
-        if (!page.dirty) return;
+        if (!page.dirty || pauseFrame(turnLimit.styleStart)) return;
         styleReads = null;
         refreshSheets();
+        if (pauseFrame(turnLimit.styleStart)) return;
+        discardStaleStyles();
         if (page.scripts && page.stylesDirty) {
             nodes.clear();
             if (!focusTarget?.isConnected) {
@@ -495,6 +389,7 @@
         page.edit = null;
         if (
             el &&
+            !pendingStyles &&
             el === focusTarget &&
             !page.scripts &&
             !page.stylesDirty &&
@@ -507,6 +402,11 @@
         }
         page.retained = null;
         port.stage(20);
+        if (!updateStyleTree()) {
+            page.dirty = true;
+            port.stage(0);
+            return;
+        }
         const scene = createScene();
         if (!scene) {
             port.stage(0);

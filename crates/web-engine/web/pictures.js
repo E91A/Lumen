@@ -169,7 +169,7 @@
 
     function imageChanged() {
         if (
-            !page.scripts &&
+            (!page.scripts || page.layoutReady) &&
             page.parsed &&
             !page.dirty &&
             (activeResource?.kind === 'IMAGE' || activeResource?.kind === 'XIMAGE')
