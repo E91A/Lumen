@@ -113,7 +113,7 @@ impl<'a, 'input> Canvas<'a, 'input> {
             "path" | "rect" | "ellipse" | "circle" | "line" | "polyline" | "polygon"
         ) {
             self.paths = self.paths.checked_sub(1)?;
-            let Some(shape) = path::shape(node, self.segments.min(4096)) else {
+            let Some(shape) = path::shape(node, view, self.segments.min(4096)) else {
                 return Some(());
             };
             self.segments = self.segments.checked_sub(shape.len())?;
@@ -206,6 +206,22 @@ pub(super) fn draw(input: &str, budget: usize) -> Option<(usize, usize, Pixmap)>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percentage_shapes_use_the_closest_viewport() {
+        let svg=br#"<svg width="40" height="20" viewBox="0 0 20 10">
+        <rect width="100%" height="100%" fill="red"/>
+        <svg x="50%" width="50%" height="100%"><rect x="20%" width="50%" height="50%" fill="blue"/></svg>
+        <circle cx="25%" cy="50%" r="10%" fill="lime"/>
+        </svg>"#;
+        let (_, _, p) = draw(core::str::from_utf8(svg).unwrap(), 1024).unwrap();
+        let sample = |x: usize, y: usize| &p.data()[(40 * y + x) * 4..(40 * y + x + 1) * 4];
+        assert_eq!(sample(10, 10), [0, 255, 0, 255]);
+        assert_eq!(sample(22, 4), [255, 0, 0, 255]);
+        assert_eq!(sample(25, 4), [0, 0, 255, 255]);
+        assert_eq!(sample(35, 4), [255, 0, 0, 255]);
+        assert_eq!(sample(25, 12), [255, 0, 0, 255]);
+    }
 
     #[test]
     fn shapes_paths_styles_and_alpha() {

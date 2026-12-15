@@ -72,6 +72,16 @@ impl Viewport {
         self.matrix.is_valid().then_some(self)
     }
 
+    pub fn coordinate(self, value: Option<&str>, name: &str) -> Option<f32> {
+        let [w, h] = self.size;
+        let base = match name {
+            "y" | "y1" | "y2" | "cy" | "ry" | "height" | "dy" => h,
+            "r" => libm::sqrtf(0.5 * (w * w + h * h)),
+            _ => w,
+        };
+        dimension(value, 0.0, base)
+    }
+
     pub fn nested(
         self,
         node: Node,

@@ -1,4 +1,4 @@
-use super::number;
+use super::Viewport;
 use roxmltree::Node;
 use svgtypes::{PathParser, PathSegment, SimplePathSegment as Op, SimplifyingPathParser};
 use tiny_skia::{Path, PathBuilder, Rect};
@@ -65,8 +65,8 @@ fn curves(d: &str, limit: usize) -> Option<Path> {
     path.finish()
 }
 
-pub(super) fn shape(node: Node, limit: usize) -> Option<Path> {
-    let n = |name| node.attribute(name).and_then(number).unwrap_or(0.0);
+pub(super) fn shape(node: Node, view: Viewport, limit: usize) -> Option<Path> {
+    let n = |name: &str| view.coordinate(node.attribute(name), name).unwrap_or(0.0);
     match node.tag_name().name() {
         "path" => curves(node.attribute("d")?, limit),
         "rect" => Some(PathBuilder::from_rect(Rect::from_xywh(
