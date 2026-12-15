@@ -1039,6 +1039,29 @@ class DocumentPolicy(unittest.TestCase):
             ],
         )
 
+    def test_mixed_float_edges_keep_inline_navigation_in_one_row(self):
+        html = """
+        <style>
+        ul{text-align:right}li{display:inline-block}
+        .start{float:left;display:block}.end{float:right;display:block}.clear{clear:both}
+        </style>
+        <ul><li class=start>Logo</li> <li>Downloads</li> <li>Help</li></ul>
+        <div><span class=end>Sign in</span><span class=end>About</span><span class=start>Store</span></div>
+        <ul><li class=start>Icon</li><li class=clear>Caption</li></ul>
+        <p>Text <span class=start>Float</span></p>
+        <div><span class=start>One</span><div>Two</div></div>
+        """
+        for mode in ("READ", "ACTIVE"):
+            result = evaluate([dict(mode=mode, mask=67, nonce="", html=html)])[0]
+            self.assertEqual(len(result["groups"]), 2, result)
+            self.assertEqual(result["groups"][0][1:], ["wrap", [0, 4]])
+            self.assertEqual(result["boxes"].count([0, 0]), 2)
+            self.assertEqual(
+                [row[1].strip() for row in result["rows"][:6]],
+                ["Logo", "Downloads", "Help", "Store", "About", "Sign in"],
+            )
+            self.assertIn("Caption", result["text"])
+
     def test_modal_dialog_focus_cancel_and_local_submission(self):
         self.check_script("""
         <title>Waiting</title>
