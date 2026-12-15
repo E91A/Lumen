@@ -175,6 +175,15 @@
             this.content = new DocumentFragment();
         }
 
+        get shadowRootMode() {
+            const value = this.getAttribute('shadowrootmode')?.toLowerCase();
+            return value === 'open' || value === 'closed' ? value : '';
+        }
+
+        set shadowRootMode(value) {
+            this.setAttribute('shadowrootmode', value);
+        }
+
         get innerHTML() {
             return this.content.childNodes.map(serialize).join('');
         }

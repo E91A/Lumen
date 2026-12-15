@@ -147,6 +147,7 @@
             shadowByRoot.set(this, {
                 host,
                 mode,
+                declarative: false,
                 slots: [],
                 sheets: [],
                 rules: [],
@@ -205,11 +206,23 @@
             value(options) {
                 const host = this.localName,
                     mode = options?.mode;
+                const current = shadowByHost.get(this);
+                const info = shadowByRoot.get(current);
+                if (
+                    info?.declarative &&
+                    info.mode === mode &&
+                    (options.slotAssignment === undefined || options.slotAssignment === 'named')
+                ) {
+                    info.declarative = false;
+                    current.replaceChildren();
+                    invalidateSheets();
+                    return current;
+                }
                 if (
                     (mode !== 'open' && mode !== 'closed') ||
                     (options.slotAssignment !== undefined && options.slotAssignment !== 'named') ||
                     this.namespaceURI !== htmlNamespace ||
-                    shadowByHost.has(this) ||
+                    current ||
                     !(
                         customName(host) ||
                         /^(?:article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/.test(
@@ -218,7 +231,7 @@
                     )
                 )
                     throw new DOMException('Unsupported shadow host or mode', 'NotSupportedError');
-                if (shadowCount >= 128) throw new RangeError('Shadow tree limit');
+                if (shadowCount >= LIMIT.shadowRoots) throw new RangeError('Shadow tree limit');
                 const root = adoptTree(new ShadowRoot(shadowByHost, this, mode), nodeDocument(this));
                 shadowByHost.set(this, root);
                 shadowCount++;
@@ -230,6 +243,26 @@
             configurable: true,
         },
     });
+
+    function attachTemplate(template) {
+        const host = template.parentElement;
+        if (!host || shadowByHost.has(host) || !host.isConnected) return;
+        if (shadowCount >= LIMIT.shadowRoots || lastId >= LIMIT.nodes + textLeaves - 8) {
+            page.incomplete = true;
+            return;
+        }
+        const index = host.childNodes.indexOf(template);
+        if (index < 0) return;
+        const root = attempt(() => host.attachShadow({ mode: template.shadowRootMode }));
+        if (!root) return;
+        shadowByRoot.get(root).declarative = true;
+        host.childNodes.splice(index, 1);
+        template.parentNode = null;
+        root.childNodes = template.content.childNodes;
+        template.content.childNodes = [];
+        for (const node of root.childNodes) node.parentNode = root;
+        distribute(root);
+    }
 
     for (const prototype of [Element.prototype, Text.prototype])
         Object.defineProperty(prototype, 'assignedSlot', {

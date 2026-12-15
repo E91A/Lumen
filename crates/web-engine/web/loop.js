@@ -183,7 +183,7 @@
             elements.some(
                 n =>
                     n.localName === 'meta' &&
-                    n.isConnected &&
+                    treeRoot(n) === document &&
                     n.getAttribute('http-equiv')?.trim().toLowerCase() === 'content-security-policy'
             )
         ) {
@@ -238,9 +238,10 @@
             if (rule.superseded) continue;
             const source = typeof rule.text === 'string' ? rule.text : await rule.text;
             const text = source == null ? null : sheetText(rule.el, source);
-            const pending = readImports(text, rule.base, rule.media);
+            const scoped = shadowCount && shadowByRoot.has(treeRoot(rule.el));
+            const pending = !scoped && readImports(text, rule.base, rule.media);
             const imports = pending ? await pending : null;
-            if (page.scripts && text != null) {
+            if ((page.scripts || scoped) && text != null) {
                 const sheet = installSheet(rule.el, text, rule.base);
                 if (imports?.length) importedSheets.set(sheet, imports);
                 sheet._url = rule.url;
@@ -248,13 +249,14 @@
             }
             if (text) {
                 stats.sheets += 1 + (imports?.length ?? 0);
-                applySheet(text, rule.media, rule.base, imports);
+                if (!scoped) applySheet(text, rule.media, rule.base, imports);
             } else stats.unavailable++;
             if (rule.url) rule.received = text != null;
             rule.text = null;
             dirty();
             if (batchStyles) deferPaint(300);
         }
+        if (shadowCount && !page.noStyle) refreshComponents();
         if (!page.reduceStyles) candidates = undefined;
         paintDeadline = 0;
         page.parsed = true;

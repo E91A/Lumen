@@ -147,6 +147,7 @@
         const stack = [fragment ? root : owner.head];
         const tags = [];
         let here = stack[0];
+        let templates = 0;
 
         function beginBody() {
             stack.length = 1;
@@ -216,13 +217,16 @@
             const start = /^(\/?)([a-z][\w:-]*)/i.exec(raw);
             if (!start) continue;
             const tag = start[2].toLowerCase();
+            if (templates && (tag === 'html' || tag === 'head' || tag === 'body')) continue;
             if (start[1]) {
                 if (!fragment && tag === 'head') {
                     beginBody();
                     continue;
                 }
                 for (let n = stack.length - 1; n > 0; n--) {
+                    if (stack[n].localName === 'template' && tag !== 'template') break;
                     if (stack[n].localName === tag) {
+                        if (tag === 'template') templates--;
                         stack.length = n;
                         here = stack.at(-1);
                         break;
@@ -239,6 +243,10 @@
                 }
                 continue;
             }
+            if (tag === 'template' && stack.length >= LIMIT.depth) {
+                if (!inactive) page.incomplete = true;
+                break;
+            }
             if (!fragment && here === owner.head && !headTags.has(tag)) beginBody();
             if (
                 stack.length > 1 &&
@@ -252,11 +260,7 @@
             here = tableParent(stack, tag, append, maxNodes + textLeaves);
             const e = makeElement(tag);
             if (inactive) adoptTree(e, owner);
-            if (
-                tag === 'script' &&
-                (fragment || inactive || stack.some(n => n.localName === 'template'))
-            )
-                handledScripts.add(e);
+            if (tag === 'script' && (fragment || inactive || templates)) handledScripts.add(e);
             readAttributes(e, raw.slice(start[0].length));
             append(here, e);
             if (tag === 'svg') {
@@ -274,6 +278,7 @@
                     !fragment &&
                     !inactive &&
                     !page.local &&
+                    !handledScripts.has(e) &&
                     e.type.toLowerCase().includes('json')
                 ) {
                     structuredData(e, source.slice(i, endTag ? endTag.index : undefined));
@@ -287,19 +292,27 @@
                     );
                 }
                 i = endTag ? close.lastIndex : source.length;
-            } else if (!voidTags.has(tag) && !raw.endsWith('/') && stack.length < LIMIT.depth) {
+            } else if (
+                !voidTags.has(tag) &&
+                (tag === 'template' || !raw.endsWith('/')) &&
+                stack.length < LIMIT.depth
+            ) {
+                if (tag === 'template') templates++;
                 stack.push(e);
                 here = e;
             }
         }
 
         if (!inactive && lastId >= maxNodes + textLeaves && i < source.length) page.incomplete = true;
+        let declarative;
         for (const el of tags)
             if (el.localName === 'template') {
                 el.content.childNodes = el.childNodes;
                 el.childNodes = [];
                 for (const child of el.content.childNodes) child.parentNode = el.content;
+                if (!fragment && !inactive && el.shadowRootMode) (declarative ??= []).push(el);
             }
+        if (declarative) for (const template of declarative) attachTemplate(template);
         if (!inactive) dirty();
         return tags;
     }

@@ -172,7 +172,7 @@
         const cors = String(el.crossOrigin || '').toLowerCase();
         const previous = cache.get(link.url);
         const shared = previous && previous.integrity === integrity && previous.cors === cors;
-        if (!page.scripts && shared && previous.media === media) {
+        if (!page.scripts && !shadowCount && shared && previous.media === media) {
             if (previous === rules.at(-1)) return;
             previous.superseded = true;
         }

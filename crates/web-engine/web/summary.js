@@ -98,7 +98,7 @@
         if (page.local) return;
         information.title = publicLabel(document.title, 180) || information.title;
         for (const el of elements) {
-            if (el.localName !== 'meta' || !el.isConnected) continue;
+            if (el.localName !== 'meta' || treeRoot(el) !== document) continue;
             const key = (el.getAttribute('name') || el.getAttribute('property') || '').toLowerCase();
             const value = el.getAttribute('content');
             if (key === 'og:title') information.title ||= publicLabel(value, 180);

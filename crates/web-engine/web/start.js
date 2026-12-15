@@ -9,6 +9,7 @@
         markup: 4096,
         textLeaves: 1536,
         depth: 44,
+        shadowRoots: 128,
         get styles() {
             if (page.local) return 768;
             return page.scripts ? 2048 : 1536;

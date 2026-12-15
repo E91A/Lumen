@@ -363,7 +363,7 @@
                 : new Set(['@', '@open', '@checked', '@value', '@disabled', '@selected', '@style']);
         if (attributes)
             candidates = { map: new Map(), capped: false, data: page.reduceStyles ? new Map() : null };
-        walk(document, el => {
+        walkTree(document, el => {
             if (el.nodeType !== 1) return;
             if (attributes) {
                 styleKeys(el, key => {
