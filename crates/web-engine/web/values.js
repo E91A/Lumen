@@ -187,6 +187,14 @@
         function add(s, nesting) {
             if (nesting > 3 || result.length >= 32) return;
             for (const part of splitOutside(s, /\s/)) {
+                if (part.startsWith('[') && part.endsWith(']')) {
+                    const lines = (result.lines ??= new Map());
+                    for (const name of part.slice(1, -1).trim().split(/\s+/)) {
+                        if (name && !lines.has(name) && lines.size < 96)
+                            lines.set(name, result.length + 1);
+                    }
+                    continue;
+                }
                 if (result.length >= 32) return;
                 const repeat = /^repeat\((.*)\)$/.exec(part);
                 if (repeat) {
@@ -215,15 +223,6 @@
             }
         }
 
-        if (value && value !== 'none') add(value, 0);
+        if (value && value !== 'none') add(value.replace(/\[/g, ' [').replace(/\]/g, '] '), 0);
         return result;
-    }
-
-    function placement(value) {
-        if (!value) return [];
-        const [start, end] = value.split('/').map(p => p.trim());
-        if (start.startsWith('span ')) return [0, clamp(parseInt(start.slice(5)), 1, 32)];
-        const a = clamp(parseInt(start), -32, 32);
-        const count = end?.startsWith('span ') ? parseInt(end.slice(5)) : parseInt(end) - a;
-        return [a, clamp(count, 0, 32)];
     }

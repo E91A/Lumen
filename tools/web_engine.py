@@ -42,6 +42,7 @@ SCRIPTS = (
     "mutations",
     "selectors",
     "table",
+    "grid",
     "html",
     "calc",
     "values",

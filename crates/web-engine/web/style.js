@@ -96,6 +96,7 @@
     ]);
 
     function expand(key, value, rtl = false) {
+        if (key === 'grid-area') return areaValues(value);
         if (key.startsWith('-webkit-mask')) key = key.slice(8);
         if (key === 'mask')
             return background(value)
@@ -579,8 +580,7 @@
         if (r['flex-basis']) result.basis = convert('flex-basis');
         if (r['grid-template-columns']) result.columns = tracks(r['grid-template-columns'], font);
         if (r['grid-template-rows']) result.rows = tracks(r['grid-template-rows'], font);
-        if (r['grid-column']) result.column = placement(r['grid-column']);
-        if (r['grid-row']) result.row = placement(r['grid-row']);
+
         if (r['aspect-ratio']) {
             const [a, b = 1] = r['aspect-ratio'].split('/').map(Number);
             if (a > 0 && b > 0) result.aspect = a / b;

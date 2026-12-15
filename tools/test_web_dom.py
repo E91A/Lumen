@@ -808,6 +808,50 @@ class DocumentPolicy(unittest.TestCase):
         self.assertTrue(b["partial"])
         self.assertEqual(b["nodes"], 704)
 
+    def test_named_grid_areas_span_rows_and_flatten_contents(self):
+        html = """
+        <style>
+        section {display:grid;grid-template-columns: [side-start] 12rem [side-end] 24px [body-start] minmax(0,1fr) [body-end];
+        grid-template-areas:'menu . heading' 'menu . story'}
+        main {display:contents} h2{grid-area:heading} p{grid-area:story} aside{grid-area:menu}
+        footer{grid-column:body-start / body-end;grid-row:3}
+        </style>
+        <section><main><h2>Heading</h2><p>Story</p></main><aside>Nav</aside><footer>End</footer></section>
+        """
+        case = dict(mode="READ", mask=2, nonce="", html=html)
+        result = evaluate([case])[0]
+        self.assertEqual(len(result["grids"][0]), 3)
+        rows = {item[0]: item[1:3] for item in result["cells"]}
+        self.assertEqual(rows["Heading"], [[1, 1], [3, 1]])
+        self.assertEqual(rows["Story"], [[2, 1], [3, 1]])
+        self.assertEqual(rows["Nav"], [[1, 2], [1, 1]])
+        self.assertEqual(rows["End"], [[3, 0], [3, 1]])
+
+    def test_grid_area_rejects_nonrectangles_and_out_of_budget_tracks(self):
+        css = """<style>article{display:grid;grid-template-areas:'a a' 'a b'}
+            #bad{grid-area:a} #span{grid-area:2/1/4/-1} #last{grid-row:3;grid-column:span 2 / 4}
+            article{grid-template-columns:60px 1fr 1fr}</style>"""
+        case = dict(
+            mode="READ",
+            mask=2,
+            nonce="",
+            html=css
+            + """
+            <article><div id=bad>Rejected</div><div id=span>Full</div><div id=last>Tail</div></article>""",
+        )
+        result = evaluate([case])[0]
+        rows = {item[0]: item[1:3] for item in result["cells"]}
+        self.assertNotIn("Rejected", rows)
+        self.assertEqual(rows["Full"], [[2, 2], [1, 3]])
+        self.assertEqual(rows["Tail"], [[3, 0], [2, 2]])
+        self.check_script("""
+        <title>Waiting</title><article>Grid</article><script>
+        if(CSS.supports('display','contents') && CSS.supports('grid-template-areas','"main . right"') &&
+           !CSS.supports('grid-template-areas','"a a" "a b"')&&
+           !CSS.supports('grid-template-areas','"a" "a b"')&&
+           !CSS.supports('grid-template-areas','"'+('a '.repeat(33))+'"'))document.title='Passed';
+        </script>""")
+
     def test_textless_colored_box_and_root_height_survive_resize(self):
         html = """<title>Shapes</title><style>html{height:100%}body{height:inherit;margin:0}
         div{background-color:green;width:50%;height:50%}</style><div></div>"""

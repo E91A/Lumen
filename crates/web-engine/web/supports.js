@@ -5,7 +5,7 @@
         if (/^--[\w-]+$/.test(name)) return true;
         switch (name) {
             case 'display':
-                return /^(none|block|inline|inline-block|table-cell|table-row|(?:inline-)?(?:grid|flex|table))$/.test(
+                return /^(none|block|inline|inline-block|contents|table-cell|table-row|(?:inline-)?(?:grid|flex|table))$/.test(
                     v
                 );
             case 'position':
@@ -21,6 +21,8 @@
                 return v === 'none' || /^url\(\s*['"]?data:image\//.test(v);
             case 'aspect-ratio':
                 return /^\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?$/.test(v);
+            case 'grid-template-areas':
+                return v === 'none' || !!areaTemplate(v);
             case 'grid-template-columns':
             case 'grid-template-rows':
                 return /(?:minmax|repeat)\(|^\d+(?:\.\d+)?(?:px|fr|%)/.test(v);

@@ -345,7 +345,7 @@
             };
         }
 
-        function add(el, parent, depth, cell = null, layer = false) {
+        function add(el, parent, depth, cell = null, layer = false, parentGrid = null) {
             if (!layer && topLayers.has(el)) return;
             if (count >= LIMIT.boxes || depth > LIMIT.depth || remaining <= 0) {
                 partial = true;
@@ -403,6 +403,9 @@
             if (c.radius) box.radius = c.radius;
             if (page.keyboard && !page.keepLinks && el === document.activeElement && !editable(el))
                 box.ring = true;
+            const grid = /^(?:inline-)?grid$/.test(c.raw.display) ? gridTemplate(c, box.css) : null;
+            if (grid?.areas) box.css = { ...box.css, rows: grid.rows, columns: grid.columns };
+            if (parentGrid) box.css = gridPosition(c.raw, parentGrid, box.css);
             const index = enqueue(box);
             if (destination && el.contains(destination)) anchor = index;
             if (box.backdrop && c.raw['text-indent'] && px(c.raw['text-indent'], c.font) <= -1000)
@@ -447,14 +450,15 @@
                 pending = [];
             }
 
-            for (const child of el.childNodes) {
-                if (child.nodeType === 3 && !closedDetails(el)) pending.push(...runsFor(child, c));
+            for (const child of layoutChildren(el)) {
+                if (child.nodeType === 3 && !closedDetails(el))
+                    pending.push(...runsFor(child, child.parentElement?._computed || c));
                 else if (child._computed) {
                     if (!container && inline(child))
                         pending.push(...runsFor(child, child._computed, target(child)));
                     else {
                         flush();
-                        add(child, index, depth + 1);
+                        add(child, index, depth + 1, null, false, grid);
                     }
                 }
             }
