@@ -61,26 +61,45 @@
         return voidTags.has(n.localName) ? start : start + n.innerHTML + '</' + n.localName + '>';
     }
 
+    function whitespace(code) {
+        return code === 32 || code === 9 || code === 10 || code === 12 || code === 13;
+    }
+
     function tagEnd(source, i) {
-        let q = '';
+        let unquoted = false;
         for (; i < source.length; i++) {
-            const c = source[i];
-            if (q) {
-                if (q === c) q = '';
-            } else if (c === '"' || c === "'") q = c;
-            else if (c === '>') return i;
+            const c = source.charCodeAt(i);
+            if (c === 62) return i;
+            if (whitespace(c)) {
+                unquoted = false;
+                continue;
+            }
+            if (c !== 61 || unquoted) continue;
+            do ++i;
+            while (whitespace(source.charCodeAt(i)));
+            const first = source[i];
+            if (first === '>') return i;
+            if (first === '"' || first === "'") {
+                i = source.indexOf(first, i + 1);
+                if (i < 0) return -1;
+            } else unquoted = true;
         }
         return -1;
     }
 
     function readAttributes(el, raw) {
         if (!raw) return;
-        const attr = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g;
+        const attr =
+            /([^\t\n\f\r />=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r >]+)))?/g;
         let match,
             count = 0,
             invalid = false;
         while ((match = attr.exec(raw)) && count++ < 64) {
             const key = match[1].toLowerCase();
+            if (/["'<]/.test(key)) {
+                invalid = true;
+                continue;
+            }
             const value = unescapeHTML(match[2] ?? match[3] ?? match[4] ?? '');
             const limit =
                 (['img', 'script'].includes(el.localName) && key === 'src') ||

@@ -311,6 +311,30 @@ class DocumentPolicy(unittest.TestCase):
             self.assertEqual(result["requests"], ["CSS https://example.org/main.css"])
             self.assertIn([128, None], result["boxes"])
 
+    def test_stray_quotes_inside_vectors_do_not_consume_the_following_document(self):
+        html = """
+        <header><svg class="icon"" width="16"><circle r="5" /></svg>
+        <svg><path d="M1 1L0 0"" fill="none"/></svg></header>
+        <main title = "2 > 1"><h1>Research</h1><p title=un'quoted>Notes</p></main>
+        """
+        for mode in ("READ", "ACTIVE"):
+            result = evaluate([dict(mode=mode, mask=66, nonce="", html=html)])[0]
+            self.assertIn("Research", result["text"])
+            self.assertIn("Notes", result["text"])
+            self.assertNotIn('1">', result["text"])
+
+    def test_attribute_values_do_not_create_extra_nonces(self):
+        html = """
+        <title>Before</title>
+        <main>Visible content</main>
+        <script nonce="abc123xy">document.title='Safe'</script>
+        <script data-label=one"nonce=abc123xy>document.title='Denied'</script>
+        <script "nonce="abc123xy">document.title='Denied'</script>
+        """
+        result = evaluate([dict(mode="ACTIVE", mask=2, nonce="abc123xy", html=html)])[0]
+        self.assertEqual(result["title"], "Safe")
+        self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
+
     def test_large_pages_wait_briefly_for_linked_css(self):
         html = "<link rel=stylesheet href=/main.css><p>Visible</p>" + "<i hidden></i>" * 520
         page = dict(mode="READ", mask=3, nonce="", html=html, stub="p{width:128px}")
