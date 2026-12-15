@@ -43,8 +43,8 @@
         return page.pictureCount;
     }
 
-    function decodeImage(encoded, vector = false) {
-        const value = port.image(encoded, vector, imageCount());
+    function decodeImage(encoded, vector = false, lookupOnly = false) {
+        const value = port.image(encoded, vector, lookupOnly ? 0 : imageCount());
         if (!value) return null;
         return { id: value >>> 22, width: 1 + ((value >>> 11) & 2047), height: 1 + (value & 2047) };
     }
@@ -53,7 +53,10 @@
         src = pictureURL(src);
         if (!src) return null;
         if (pictureCache.has(src)) return pictureCache.get(src);
-        if (pictureCache.size >= 12) return null;
+        if (pictureCache.size >= 12) {
+            const bytes = src.startsWith('blob:') && objectImage(src);
+            return bytes ? decodeImage(bytes.buffer, false, true) : null;
+        }
         const match = /^data:image\/(?:jpeg|png|webp|gif|svg\+xml);base64,/i.exec(src);
         let value = null;
         if (src.startsWith('blob:')) {

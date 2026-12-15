@@ -90,7 +90,7 @@ unsafe extern "C" fn web_decode(
     match encoding {
         0 => cache.insert(encoded, count as usize),
         1 => cache.vector(encoded, count as usize),
-        2 => cache.raw(encoded, count as usize),
+        2 => cache.binary(encoded, count as usize),
         _ => None,
     }
     .unwrap_or(0)

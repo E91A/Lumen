@@ -4,6 +4,7 @@ mod webp;
 use alloc::vec::Vec;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use lumen_page_wire::{Bounds, Builder, MAX_RASTER_BYTES};
+use sha2::{Digest, Sha256};
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 use zune_jpeg::JpegDecoder;
 use zune_png::PngDecoder;
@@ -17,6 +18,7 @@ const MAX_JPEG_PIXELS: usize = 512 * 1024;
 #[derive(Default)]
 pub struct Pictures {
     decoded: Vec<Picture>,
+    binaries: Vec<([u8; 32], u32)>,
     used: usize,
 }
 
@@ -229,7 +231,23 @@ impl Pictures {
         self.raw(&data, count)
     }
 
-    pub fn raw(&mut self, data: &[u8], count: usize) -> Option<u32> {
+    pub fn binary(&mut self, data: &[u8], count: usize) -> Option<u32> {
+        if data.is_empty() || data.len() > MAX_INPUT {
+            return None;
+        }
+        let key: [u8; 32] = Sha256::digest(data).into();
+        if let Some((_, id)) = self.binaries.iter().find(|(digest, _)| *digest == key) {
+            return Some(*id);
+        }
+        if count == 0 {
+            return None;
+        }
+        let id = self.raw(data, count)?;
+        self.binaries.push((key, id));
+        Some(id)
+    }
+
+    fn raw(&mut self, data: &[u8], count: usize) -> Option<u32> {
         if self.decoded.len() >= MAX_ENTRIES
             || data.len() > MAX_INPUT
             || self.used >= MAX_RASTER_BYTES
@@ -401,6 +419,29 @@ mod tests {
             MAX_JPEG_PIXELS
         )
         .is_none());
+    }
+
+    #[test]
+    fn identical_binary_images_reuse_their_id_even_when_full() {
+        let mut images = Pictures::default();
+        let data = STANDARD.decode(PNG).unwrap();
+        let another = STANDARD.decode(GRAY).unwrap();
+        assert_eq!(images.binary(&data, 0), None);
+        let id = images.binary(&data, 4).unwrap();
+        assert_eq!(images.binary(&another, 0), None);
+        assert_eq!(images.binary(&data, 0), Some(id));
+        assert_eq!(images.binary(&data, 12), Some(id));
+        assert_eq!(images.used, 24);
+        assert_eq!(images.binaries.len(), 1);
+        assert_eq!(images.decoded.len(), 1);
+        assert_ne!(images.binary(&another, 2).unwrap(), id);
+        for _ in images.decoded.len()..MAX_ENTRIES {
+            images.insert(PNG, 4).unwrap();
+        }
+        assert_eq!(images.binary(&data, 0), Some(id));
+        assert_eq!(images.binary(&data, 1), Some(id));
+        assert_eq!(images.binary(&STANDARD.decode(JPEG).unwrap(), 3), None);
+        assert_eq!(images.binaries.len(), 2);
     }
 
     #[test]
