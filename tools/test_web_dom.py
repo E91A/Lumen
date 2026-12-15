@@ -96,7 +96,7 @@ async function test(page) {
     }
     if(page.binary && requests.length===1){
         const body=evaluate('new Uint8Array([255,216,255,1,0,9]).buffer');
-        handler('BINARY\t1\t'+page.binary,body);
+        handler('BINARY\t1\t'+page.binary+(page.fresh?'\t'+page.fresh+'\t5':''),body);
         await new Promise(resolve=>setImmediate(resolve));
         handler();
     }
@@ -214,6 +214,91 @@ class DocumentPolicy(unittest.TestCase):
         for page in [click, keyboard]:
             self.assertEqual(page["requests"], ["FETCH https://example.org/chapter.txt"], page)
             self.assertIn("Finished", page["text"])
+
+    def test_inner_text_separates_lines_without_parsing_markup(self):
+        self.check_script(
+            r"""
+        <title>Waiting</title><article>Draft</article><script>
+        const box=document.querySelector('article');
+        box.innerText='First\r\n\r<x>\nNext\n';
+        if(box.querySelectorAll('br').length===4&&box.textContent==='First<x>Next'&&
+           box.innerText==='First\n\n<x>\nNext\n'&&!box.querySelector('x'))document.title='Passed';
+        </script>""",
+            mask=64,
+        )
+
+    def test_fresh_binary_response_is_shared_only_while_an_object_url_holds_it(self):
+        html = """
+        <title>Waiting</title><p>Checks</p><script>
+        (async()=>{
+            const first=await fetch('a.png');
+            const a=URL.createObjectURL(await first.blob());
+            const response=await fetch('a.png#part');
+            if(response.headers.get('age')!=='5')return;
+            const b=URL.createObjectURL(await response.blob());
+            if(a===b)return;
+            URL.revokeObjectURL(a);
+            const bytes=await (await fetch('a.png')).bytes();
+            if(bytes[5]!==9)return;
+            document.title='Fresh';
+            URL.revokeObjectURL(b);
+            await fetch('a.png');
+            document.title='Incorrect';
+        })();
+        </script>"""
+        case = dict(mode="ACTIVE", mask=330, nonce="", html=html, binary="image/png")
+        hit, expired, unknown, invalid = evaluate(
+            [dict(case, fresh=9010), dict(case, fresh=9), case, dict(case, fresh=40000)]
+        )
+        self.assertEqual(hit["title"], "Fresh", hit)
+        for page in [expired, unknown, invalid]:
+            self.assertEqual(page["title"], "Waiting", page)
+        for page in [hit, expired, unknown, invalid]:
+            self.assertEqual(page["requests"], ["FETCH https://example.org/a.png"] * 2, page)
+
+    def test_reload_and_no_store_always_require_a_new_request(self):
+        html = """
+        <title>Waiting</title><p>Checks</p><script>
+        (async()=>{
+            const first=await fetch('a.jpg',FIRST);
+            const a=URL.createObjectURL(await first.blob());
+            await fetch('a.jpg',NEXT);
+            document.title='Incorrect';
+        })();
+        </script>"""
+        case = dict(mode="ACTIVE", mask=330, nonce="", binary="image/jpeg", fresh=30000)
+        results = evaluate(
+            [
+                dict(case, html=html.replace("FIRST", first).replace("NEXT", next_mode))
+                for first, next_mode in [
+                    ("{cache:'no-store'}", "{}"),
+                    ("{}", "{cache:'no-cache'}"),
+                    ("{}", "{cache:'reload'}"),
+                    ("{}", "{cache:'no-store'}"),
+                ]
+            ]
+        )
+        for page in results:
+            self.assertEqual(page["title"], "Waiting", page)
+            self.assertEqual(page["requests"], ["FETCH https://example.org/a.jpg"] * 2, page)
+
+    def test_repeated_object_urls_share_the_byte_budget_until_the_last_revocation(self):
+        self.check_script(
+            """
+        <title>Waiting</title><p>Checks</p><script>
+        const block=new Uint8Array(256*1024);
+        const first=new Blob([block]);
+        const a=URL.createObjectURL(first), b=URL.createObjectURL(first);
+        const c=URL.createObjectURL(new Blob([block]));
+        URL.revokeObjectURL(a);
+        let full=false;
+        try{URL.createObjectURL(new Blob(['x']))}catch(e){full=e.name==='QuotaExceededError'}
+        URL.revokeObjectURL(b);
+        const d=URL.createObjectURL(new Blob([block]));
+        if(full&&a!==b&&c!==d)document.title='Passed';
+        </script>""",
+            mask=64,
+        )
 
     def test_request_clone_and_text_response(self):
         html = """

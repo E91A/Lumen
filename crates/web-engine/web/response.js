@@ -1,7 +1,4 @@
     const responseBodies = new WeakMap();
-    const objectURLs = new Map();
-    let objectBytes = 0,
-        objectId = 0;
 
     function useBody(response) {
         const body = responseBodies.get(response);
@@ -70,74 +67,11 @@
         }
     }
 
-    function imageType(type) {
-        return (
-            type === 'image/png' ||
-            type === 'image/jpeg' ||
-            type === 'image/webp' ||
-            type === 'image/gif' ||
-            type === 'image/svg+xml'
-        );
-    }
-
-    function binaryBody(bytes, type, request) {
-        if (
-            !imageType(type) ||
-            !(bytes instanceof ArrayBuffer) ||
-            bytes.byteLength > 120 * 1024 ||
-            !bytes.byteLength ||
-            !['IMAGE', 'FETCH'].includes(request.kind)
-        )
-            throw new TypeError('Invalid image response');
-        if (request.integrity && !port.integrity(bytes, request.integrity, true))
-            throw new TypeError('The resource failed its integrity check');
-        if (request.kind === 'IMAGE') return bytes;
-        const blob = Object.create(Blob.prototype);
-        blobData.set(blob, { bytes: new Uint8Array(bytes), type });
-        return blob;
-    }
-
-    function objectImage(url) {
-        if (page.protected || !page.images) return;
-        const record = objectURLs.get(url);
-        if (!record || !imageType(record.type) || record.bytes.byteLength > 120 * 1024) return;
-        return record.bytes;
-    }
-
-    URL.createObjectURL = function (value) {
-        const data = blobData.get(value);
-        if (!data) throw new TypeError('Expected a Blob');
-        const size = data.bytes.byteLength;
-        if (objectURLs.size >= 32 || size > 512 * 1024 - objectBytes)
-            throw new DOMException('Object URL limit reached', 'QuotaExceededError');
-        const url =
-            'blob:' +
-            page.location.origin +
-            '/' +
-            (++objectId).toString(16).padStart(8, '0') +
-            '-0000-4000-8000-' +
-            Math.floor(Math.random() * 2 ** 48)
-                .toString(16)
-                .padStart(12, '0');
-        objectURLs.set(url, { bytes: data.bytes.slice(), type: data.type });
-        objectBytes += size;
-        return url;
-    };
-
-    URL.revokeObjectURL = function (value) {
-        const url = String(value);
-        const data = objectURLs.get(url);
-        if (!data) return;
-        objectBytes -= data.bytes.byteLength;
-        objectURLs.delete(url);
-        pictureCache.delete(url);
-    };
-
     define('Response', Response);
     define('fetch', async function fetch(input, options) {
         if (!arguments.length) throw new TypeError('Missing request URL');
         const request = requestRecords.get(new Request(input, options));
-        const { url, integrity, signal, headers } = request;
+        const { url, integrity, signal, headers, cache } = request;
         if (headerLists.get(headers).fields.size)
             throw new TypeError('Custom request headers are not supported');
         signal.throwIfAborted();
@@ -148,10 +82,13 @@
                 throw new TypeError('Unknown object URL');
             body = new Blob([record.bytes], { type: record.type });
         } else {
-            body = await resource('FETCH', url, undefined, integrity, signal);
+            body = await resource('FETCH', url, undefined, integrity, signal, cache);
             signal.throwIfAborted();
         }
         const response = new Response(body);
+        const timing = freshResponses.get(body);
+        if (timing)
+            response.headers.set('age', timing.age + Math.floor((port.now() - timing.received) / 1000));
         headerLists.get(response.headers).locked = true;
         response.url = url.split('#')[0];
         return response;

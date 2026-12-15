@@ -60,6 +60,7 @@ SCRIPTS = (
     "blob",
     "headers",
     "request",
+    "image_objects",
     "response",
     "history",
     "storage",

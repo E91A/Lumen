@@ -40,7 +40,8 @@
         input,
         element,
         integrity = element?.getAttribute('integrity') || '',
-        signal
+        signal,
+        cache = 'default'
     ) {
         return new Promise((accept, reject) => {
             if (typeof integrity !== 'string' || integrity.length > 4096 || invalidAssets.has(element))
@@ -67,13 +68,22 @@
                 page.local ||
                 url.protocol !== 'https:' ||
                 url.href.length > (kind === 'CSS' && !external ? LIMIT.sheetURL : 480) ||
-                nextResource >= LIMIT.resources ||
                 (kind !== 'CSS' && !(kind === 'IMAGE' && page.images) && !page.scripts)
             )
                 throw new TypeError('This request is not allowed');
+            const address = url.href.split('#')[0];
+            if (kind === 'FETCH') {
+                const match = freshImage(address, cache, integrity);
+                if (match) {
+                    accept(match);
+                    return;
+                }
+            }
+            if (nextResource >= LIMIT.resources) throw new TypeError('Resource budget reached');
             const entry = {
                 kind: external ? 'X' + kind : kind,
-                url: url.href.split('#')[0],
+                url: address,
+                cache,
                 priority: kind === 'IMAGE' ? 2 : kind === 'FETCH' ? 1 : 0,
                 integrity,
                 accept,
@@ -106,7 +116,7 @@
         });
     }
 
-    function resourceReady(ticket, ok, body, type = null) {
+    function resourceReady(ticket, ok, body, type = null, until = 0, age = 0) {
         if (!activeResource || activeResource.id !== ticket) return;
         const current = activeResource;
         activeResource = null;
@@ -115,7 +125,7 @@
                 current.accept(
                     type === null
                         ? checkedSource(body, current.integrity)
-                        : binaryBody(body, type, current)
+                        : binaryBody(body, type, current, until, age)
                 );
             } catch (reason) {
                 current.reject(reason);

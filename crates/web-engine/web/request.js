@@ -8,6 +8,9 @@
             const method = String(options?.method ?? prior?.method ?? 'GET').toUpperCase();
             const credentials = String(options?.credentials ?? prior?.credentials ?? 'same-origin');
             const mode = String(options?.mode ?? prior?.mode ?? 'cors');
+            const cache = String(options?.cache ?? prior?.cache ?? 'default');
+            if (!['default', 'no-cache', 'no-store', 'reload'].includes(cache))
+                throw new TypeError('Unsupported cache mode');
             const integrity = String(options?.integrity ?? prior?.integrity ?? '');
             const signal = options?.signal === undefined ? prior?.signal : options.signal;
             if (
@@ -27,6 +30,7 @@
                 credentials,
                 mode,
                 integrity,
+                cache,
                 headers,
                 signal: signal ?? new AbortSignal(),
             });
@@ -58,6 +62,10 @@
 
         get integrity() {
             return requestRecords.get(this).integrity;
+        }
+
+        get cache() {
+            return requestRecords.get(this).cache;
         }
 
         get body() {

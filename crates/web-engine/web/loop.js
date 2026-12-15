@@ -353,7 +353,9 @@
                     Number(fields[1]),
                     payload instanceof ArrayBuffer,
                     payload,
-                    fields[2] || ''
+                    fields[2] || '',
+                    Number(fields[3] || 0),
+                    Number(fields[4] || 0)
                 );
                 break;
             case 'RESOURCE':

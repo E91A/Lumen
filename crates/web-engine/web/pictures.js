@@ -44,25 +44,33 @@
     }
 
     function decodeImage(encoded, vector = false, lookupOnly = false) {
-        const value = port.image(encoded, vector, lookupOnly ? 0 : imageCount());
+        const value = port.image(
+            encoded,
+            vector,
+            lookupOnly ? 0 : Math.max(imageCount(), page.imageBatch || 1)
+        );
         if (!value) return null;
         return { id: value >>> 22, width: 1 + ((value >>> 11) & 2047), height: 1 + (value & 2047) };
     }
 
+    const decodedObjects = new Set();
+
     function imageSource(src) {
         src = pictureURL(src);
         if (!src) return null;
-        if (pictureCache.has(src)) return pictureCache.get(src);
-        if (pictureCache.size >= 12) {
-            const bytes = src.startsWith('blob:') && objectImage(src);
-            return bytes ? decodeImage(bytes.buffer, false, true) : null;
+        if (src.startsWith('blob:')) {
+            const record = objectImage(src);
+            if (!record) return null;
+            if (record.picture !== undefined) return record.picture;
+            record.picture = decodeImage(record.bytes.buffer, false, decodedObjects.size >= 12);
+            if (record.picture) decodedObjects.add(record.picture.id);
+            return record.picture;
         }
+        if (pictureCache.has(src)) return pictureCache.get(src);
+        if (pictureCache.size >= 12) return null;
         const match = /^data:image\/(?:jpeg|png|webp|gif|svg\+xml);base64,/i.exec(src);
         let value = null;
-        if (src.startsWith('blob:')) {
-            const bytes = objectImage(src);
-            if (bytes) value = decodeImage(bytes.buffer);
-        } else if (match && page.dataImages) {
+        if (match && page.dataImages) {
             value = decodeImage(src.slice(match[0].length).replace(/[ \r\n\t]/g, ''));
         } else if (page.dataImages && /^data:image\/svg\+xml(?:;charset=utf-8)?,/i.test(src)) {
             const raw = attempt(() => decodeURIComponent(src.slice(src.indexOf(',') + 1)));
