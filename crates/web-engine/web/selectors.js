@@ -220,7 +220,12 @@
                         break;
                     case 'nth-child':
                         tests.push(e => {
-                            const n = e.parentNode?.children.indexOf(e) + 1;
+                            if (!e.parentNode) return false;
+                            let n = 1;
+                            for (const child of e.parentNode.childNodes) {
+                                if (child === e) break;
+                                if (child.nodeType === 1) n++;
+                            }
                             return arg === 'even'
                                 ? n % 2 === 0
                                 : arg === 'odd'

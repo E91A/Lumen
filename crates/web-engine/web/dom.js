@@ -101,25 +101,36 @@
         }
 
         get childElementCount() {
-            return this.children.length;
+            let count = 0;
+            for (const node of this.childNodes) if (node.nodeType === 1) count++;
+            return count;
         }
 
         get firstElementChild() {
-            return this.children[0] || null;
+            for (const node of this.childNodes) if (node.nodeType === 1) return node;
+            return null;
         }
 
         get lastElementChild() {
-            return this.children.at(-1) || null;
+            for (let i = this.childNodes.length - 1; i >= 0; i--)
+                if (this.childNodes[i].nodeType === 1) return this.childNodes[i];
+            return null;
         }
 
         get nextElementSibling() {
-            const n = this.parentNode?.children;
-            return n?.[n.indexOf(this) + 1] || null;
+            const nodes = this.parentNode?.childNodes;
+            if (nodes)
+                for (let i = nodes.indexOf(this) + 1; i < nodes.length; i++)
+                    if (nodes[i].nodeType === 1) return nodes[i];
+            return null;
         }
 
         get previousElementSibling() {
-            const n = this.parentNode?.children;
-            return n?.[n.indexOf(this) - 1] || null;
+            const nodes = this.parentNode?.childNodes;
+            if (nodes)
+                for (let i = nodes.indexOf(this) - 1; i >= 0; i--)
+                    if (nodes[i].nodeType === 1) return nodes[i];
+            return null;
         }
 
         get textContent() {

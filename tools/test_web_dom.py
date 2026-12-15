@@ -372,6 +372,23 @@ class DocumentPolicy(unittest.TestCase):
         </script>
         """)
 
+    def test_element_siblings_ignore_intervening_text(self):
+        self.check_script("""
+        <title>Waiting</title><article>first<p>A</p>middle<p>B</p>last</article>
+        <script>
+        const box=document.querySelector('article');
+        const a=box.firstElementChild,b=box.lastElementChild;
+        const text=a.nextSibling;
+        if(box.childElementCount===2&&text.previousElementSibling===a&&text.nextElementSibling===b&&
+           box.firstChild.previousElementSibling===null&&box.lastChild.nextElementSibling===null&&
+           a.nextElementSibling===b&&b.previousElementSibling===a&&a.matches('p:first-child')&&
+           b.matches('p:nth-child(even)')&&box.querySelector('p + p:last-child')===b){
+            a.remove();
+            if(text.previousElementSibling===null && b.matches('p:only-child'))document.title='Passed';
+        }
+        </script>
+        """)
+
     def test_subtree_equality_and_identity(self):
         self.check_script("""
         <title>Waiting</title><article id=first lang=en><p>One</p><p>Two</p></article>
