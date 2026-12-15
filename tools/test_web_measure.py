@@ -51,7 +51,8 @@ class Measurements(unittest.TestCase):
                     )
                 )
                 self.assertIn(
-                    case.activity, ("guess", "list", "name", "missing", "switch", "button")
+                    case.activity,
+                    ("guess", "list", "name", "missing", "switch", "button", "insert"),
                 )
                 if case.activity not in ("button", "switch"):
                     self.assertTrue(case.scripts)

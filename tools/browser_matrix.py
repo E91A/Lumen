@@ -68,7 +68,7 @@ class Browser:
         g = self.guest
         mark = len(g.log())
         g.key("tab")
-        text = {"list": "apples", "guess": "56", "name": "sunny", "missing": ""}
+        text = {"list": "apples", "insert": "lime", "guess": "56", "name": "sunny", "missing": ""}
         if case.activity in text:
             g.wait("editing=true", after=mark, timeout=4)
             g.type_text(text[case.activity])

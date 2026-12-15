@@ -188,4 +188,40 @@ CASES = (
     Visit("ikea", "www.ikea.com/fr/fr/"),
     Visit("wikivoyage", "en.wikivoyage.org/wiki/Paris"),
     Visit("svelte-guide", "svelte.dev/docs/svelte/overview", True),
+    Visit(
+        "mdn-observe",
+        "mdn.github.io/dom-examples/resize-observer/resize-observer-text.html",
+        True,
+        activity="switch",
+    ),
+    Visit(
+        "mdn-insert",
+        "mdn.github.io/dom-examples/insert-adjacent/insertAdjacentText.html",
+        True,
+        activity="insert",
+    ),
+    Visit("mdn-json", "mdn.github.io/dom-examples/fetch/fetch-json/", True),
+    Visit("mdn-text", "mdn.github.io/dom-examples/fetch/fetch-text/", True),
+    Visit("mdn-storage", "mdn.github.io/dom-examples/web-storage/", True),
+    Visit(
+        "mdn-verses",
+        "mdn.github.io/learning-area/javascript/apis/fetching-data/fetch-finish.html",
+        True,
+    ),
+    Visit(
+        "mdn-radius",
+        "mdn.github.io/dom-examples/resize-observer/resize-observer-border-radius.html",
+        True,
+    ),
+    Visit(
+        "mdn-products", "mdn.github.io/learning-area/javascript/apis/fetching-data/can-store/", True
+    ),
+    Visit("wikipedia-de", "de.wikipedia.org/wiki/Berlin"),
+    Visit("europarl", "www.europarl.europa.eu/portal/fr"),
+    Visit("meteo", "meteofrance.com"),
+    Visit("rfc", "www.rfc-editor.org"),
+    Visit("html-spec", "html.spec.whatwg.org/multipage/"),
+    Visit("debian-fr", "www.debian.org/index.fr.html"),
+    Visit("npm-docs", "docs.npmjs.com"),
+    Visit("gnu-bash", "www.gnu.org/software/bash/"),
 )
