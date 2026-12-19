@@ -1,3 +1,4 @@
+import errno
 import io
 import hashlib
 import socket
@@ -5,18 +6,37 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import attachments
 import acceleration
 import machine
 import launch
+import vm
 from guard import ScanError, image_digest, require_accepted, verify_image
 from tracking_test import check_frames
 from web import link
 from web.bridge import Gateway, HEADER, MAGIC, read_exact, write_exact
 from web.policy import Blocked, MAX_PAGE, parse, resolve
 from web.reader import Reader
+
+class GuestShutdownTests(unittest.TestCase):
+    def setUp(self):
+        self.guest = vm.Guest()
+        self.guest.process = Mock(returncode=0)
+        self.guest.process.poll.return_value = 0
+
+    def test_guest_poweroff_can_close_the_command_pipe_first(self):
+        with patch.object(vm.os, "name", "nt"):
+            for code in (errno.EPIPE, errno.EINVAL):
+                self.guest.process.stdin.close.side_effect = OSError(code, "pipe closed")
+                self.guest.close()
+        self.assertEqual(self.guest.process.stdout.close.call_count, 2)
+
+    def test_other_io_errors_remain_visible(self):
+        self.guest.process.stdin.close.side_effect = OSError(errno.EIO, "I/O failure")
+        self.assertRaises(OSError, self.guest.close)
+        self.guest.process.stdout.close.assert_called_once()
 
 class GuestNetworkTests(unittest.TestCase):
     def setUp(self):

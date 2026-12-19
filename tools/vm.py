@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import queue
@@ -423,8 +424,14 @@ class Guest:
             except (OSError, RuntimeError, queue.Empty, subprocess.TimeoutExpired):
                 self.process.kill()
                 self.process.wait()
-        self.process.stdin.close()
-        self.process.stdout.close()
+        try:
+            self.process.stdin.close()
+        except OSError as error:
+            closed = error.errno == errno.EPIPE or (os.name == "nt" and error.errno == errno.EINVAL)
+            if not closed or self.process.returncode is None:
+                raise
+        finally:
+            self.process.stdout.close()
 
     def __exit__(self, *_):
         try:
