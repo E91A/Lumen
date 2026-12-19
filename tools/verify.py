@@ -23,12 +23,18 @@ def commands(options):
     )
     web = ["--manifest-path", "crates/internet/Cargo.toml"]
     crates = (
+        ("boot-common", ["--manifest-path", "crates/boot-common/Cargo.toml"], "target"),
         ("internet", web, "target"),
         ("page protocol", ["--manifest-path", "crates/page-wire/Cargo.toml"], "target"),
         ("renderer", ["--manifest-path", "crates/web-engine/Cargo.toml"], "target/page"),
     )
     for name, manifest, _ in crates:
         yield f"Format {name}", ["cargo", "fmt", *manifest, "--check"]
+    for name in ("boot-uefi", "boot-bios"):
+        yield (
+            f"Format {name}",
+            ["cargo", "fmt", "--manifest-path", f"crates/{name}/Cargo.toml", "--check"],
+        )
     if not options.built:
         yield "Build diagnostics", python("build", "--diagnostics")
         yield "Build release", python("build")
@@ -57,6 +63,21 @@ def commands(options):
             + ["--target", TARGET, "--features", features, "--bin", "lumen", "--release"]
             + strict,
         )
+    for name in ("boot-uefi", "boot-bios"):
+        yield (
+            f"Lint {name}",
+            lint
+            + [
+                "--manifest-path",
+                f"crates/{name}/Cargo.toml",
+                "--target-dir",
+                "target/boot",
+                "--target",
+                TARGET,
+                "--release",
+            ]
+            + strict,
+        )
     yield (
         "Lint artwork tool",
         lint
@@ -68,6 +89,7 @@ def commands(options):
     yield "Browser survey measurements", python("test_web_measure")
     yield "External game consent", python("test_games")
     yield "Boot release", python("launch", "--check")
+    yield "BIOS/UEFI bootloader, menu, and dual-boot", python("boot_test")
     yield "CPU and binary compatibility", python("kernel_test")
     if options.full:
         yield (
