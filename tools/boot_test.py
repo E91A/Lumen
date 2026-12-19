@@ -1,18 +1,19 @@
 import hashlib
+import mmap
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import tempfile
 import time
 import zlib
 
+from guard import verify_image
 from optical import ISO
-from paths import INSTALLER, OUT, ROOT, TARGET
+from paths import EFI, IMAGE, INSTALLER, OUT, ROOT, TARGET
 from vm import Guest
 
-
 def build_mock_uefi_app(work: Path, marker: str = "CHAINLOAD_UEFI_OK") -> bytes:
-    """Compiles a tiny genuine x86-64 UEFI PE32+ app that logs a marker to COM1 and powers off."""
     rs = work / "mock_os.rs"
     efi = work / "mock_os.efi"
     rs.write_text(
@@ -22,12 +23,12 @@ def build_mock_uefi_app(work: Path, marker: str = "CHAINLOAD_UEFI_OK") -> bytes:
         "#[panic_handler]\n"
         "fn panic(_: &core::panic::PanicInfo) -> ! { loop {} }\n"
         "#[no_mangle]\n"
-        "pub unsafe extern \"efiapi\" fn efi_main(_img: usize, _sys: usize) -> usize {\n"
-        f"    for &b in b\"{marker}\\r\\n\" {{\n"
-        "        asm!(\"out dx, al\", in(\"dx\") 0x3f8u16, in(\"al\") b, options(nomem, nostack));\n"
+        'pub unsafe extern "efiapi" fn efi_main(_img: usize, _sys: usize) -> usize {\n'
+        f'    for &b in b"{marker}\\r\\n" {{\n'
+        '        asm!("out dx, al", in("dx") 0x3f8u16, in("al") b, options(nomem, nostack));\n'
         "    }\n"
-        "    asm!(\"out dx, ax\", in(\"dx\") 0x604u16, in(\"ax\") 0x2000u16, options(nomem, nostack));\n"
-        "    loop { asm!(\"cli\", \"hlt\", options(nomem, nostack)); }\n"
+        '    asm!("out dx, ax", in("dx") 0x604u16, in("ax") 0x2000u16, options(nomem, nostack));\n'
+        '    loop { asm!("cli", "hlt", options(nomem, nostack)); }\n'
         "}\n",
         encoding="utf-8",
     )
@@ -50,44 +51,42 @@ def build_mock_uefi_app(work: Path, marker: str = "CHAINLOAD_UEFI_OK") -> bytes:
     )
     return efi.read_bytes()
 
-
 def build_mock_bios_vbr(marker: bytes = b"CHAINLOAD_BIOS_OK\r\n") -> bytes:
-    """Builds a real 512-byte NTFS-styled x86 real-mode VBR that logs `marker` to COM1 and powers off."""
     vbr = bytearray(512)
-    vbr[0:3] = b"\xeb\x52\x90"  # jmp short 0x54
+    vbr[0:3] = b"\xeb\x52\x90"
     vbr[3:11] = b"NTFS    "
     code = bytes(
         [
-            0xFA,  # cli
-            0xFC,  # cld
+            0xFA,
+            0xFC,
             0x31,
-            0xC0,  # xor ax, ax
+            0xC0,
             0x8E,
-            0xD8,  # mov ds, ax
+            0xD8,
             0xBE,
             0x80,
-            0x7C,  # mov si, 0x7c80
+            0x7C,
             0xBA,
             0xF8,
-            0x03,  # mov dx, 0x03f8
-            0xAC,  # 0x60: lodsb
+            0x03,
+            0xAC,
             0x84,
-            0xC0,  # test al, al
+            0xC0,
             0x74,
-            0x03,  # jz 0x68
-            0xEE,  # out dx, al
+            0x03,
+            0xEE,
             0xEB,
-            0xF8,  # jmp 0x60
+            0xF8,
             0xBA,
             0x04,
-            0x06,  # 0x68: mov dx, 0x0604
+            0x06,
             0xB8,
             0x00,
-            0x20,  # mov ax, 0x2000
-            0xEF,  # out dx, ax
-            0xF4,  # 0x6f: hlt
+            0x20,
+            0xEF,
+            0xF4,
             0xEB,
-            0xFD,  # jmp 0x6f
+            0xFD,
         ]
     )
     vbr[0x54 : 0x54 + len(code)] = code
@@ -95,11 +94,7 @@ def build_mock_bios_vbr(marker: bytes = b"CHAINLOAD_BIOS_OK\r\n") -> bytes:
     vbr[510:512] = b"\x55\xaa"
     return bytes(vbr)
 
-
-def format_fat32_esp(
-    part_lba: int, sectors: int, files: dict[tuple[str, ...], bytes]
-) -> bytearray:
-    """Formats a minimal valid FAT32 partition containing the given 8.3 path -> bytes files."""
+def format_fat32_esp(part_lba: int, sectors: int, files: dict[tuple[str, ...], bytes]) -> bytearray:
     reserved = 32
     fat_sectors = 1024
     base_rel = reserved + 2 * fat_sectors
@@ -131,7 +126,7 @@ def format_fat32_esp(
     fat = [0] * (fat_sectors * 128)
     fat[0] = 0x0FFFFFF8
     fat[1] = 0x0FFFFFFF
-    fat[2] = 0x0FFFFFFF  # root dir
+    fat[2] = 0x0FFFFFFF
     next_cluster = 3
 
     def alloc_chain(n_clusters: int) -> int:
@@ -231,9 +226,9 @@ def format_fat32_esp(
     img[6 * 512 : 7 * 512] = bpb
     return img
 
-
-def write_gpt_disk(path: Path, total_mib: int, esp_data: bytearray, win_data: bytes) -> tuple[int, int]:
-    """Creates a GPT disk with Partition 0 = ESP (64 MiB @ LBA 2048) and Partition 1 = NTFS (at LBA 133120)."""
+def write_gpt_disk(
+    path: Path, total_mib: int, esp_data: bytearray, win_data: bytes
+) -> tuple[int, int]:
     total_sectors = total_mib * 2048
     esp_lba = 2048
     esp_sectors = len(esp_data) // 512
@@ -241,7 +236,7 @@ def write_gpt_disk(path: Path, total_mib: int, esp_data: bytearray, win_data: by
     win_sectors = len(win_data) // 512
 
     buf = bytearray(total_sectors * 512)
-    # Protective MBR
+
     buf[447:450] = bytes([0, 2, 0])
     buf[450] = 0xEE
     buf[451:454] = bytes([0xFF, 0xFF, 0xFF])
@@ -283,9 +278,9 @@ def write_gpt_disk(path: Path, total_mib: int, esp_data: bytearray, win_data: by
     path.write_bytes(buf)
     return win_lba * 512, len(win_data)
 
-
-def write_mbr_disk(path: Path, total_mib: int, win_vbr: bytes, win_mib: int = 40) -> tuple[int, int]:
-    """Creates an MBR disk with Partition 0 = bootable NTFS (40 MiB @ LBA 2048) and free space after it."""
+def write_mbr_disk(
+    path: Path, total_mib: int, win_vbr: bytes, win_mib: int = 40
+) -> tuple[int, int]:
     total_sectors = total_mib * 2048
     win_lba = 2048
     win_sectors = win_mib * 2048
@@ -297,27 +292,59 @@ def write_mbr_disk(path: Path, total_mib: int, win_vbr: bytes, win_mib: int = 40
 
     win_off = win_lba * 512
     buf[win_off : win_off + 512] = win_vbr
-    # Deterministic sentinel data inside existing OS partition
+
     for i in range(1, 32):
         buf[win_off + i * 4096 : win_off + i * 4096 + 16] = f"WIN_SECTOR_{i:04d}!".encode("ascii")
     path.write_bytes(buf)
     return win_off, win_sectors * 512
 
+def test_verified_autoboot():
+    for firmware in ("bios", "uefi"):
+        with Guest(image=IMAGE, firmware=firmware, ram=96, sound="off") as guest:
+            guest.wait(f"BOOT menu firmware={firmware.upper()}", timeout=60)
+            guest.wait(f"{firmware.upper()} mode=Lab verified=true", timeout=60)
+            guest.wait("KERNEL firmware=", timeout=60)
+            if "timeout=0s" not in guest.log():
+                raise AssertionError(f"Expected zero-timeout boot on {firmware}")
+        print(f"PASS  {firmware.upper()} verified autoboot with 96 MiB", flush=True)
+
+def test_damaged_image_returns_to_menu():
+    with tempfile.TemporaryDirectory(dir=OUT) as work:
+        damaged = Path(work) / "damaged.img"
+        shutil.copyfile(IMAGE, damaged)
+        verify_image(IMAGE, damaged)
+        with damaged.open("r+b") as disk, mmap.mmap(disk.fileno(), 0) as data:
+            kernel = EFI.read_bytes()
+            offset = data.find(kernel)
+            if offset < 0 or len(kernel) <= 4096:
+                raise AssertionError("Rebuild the Lab image with the current release kernel")
+            data[offset + len(kernel) - 1] ^= 1
+        for firmware in ("bios", "uefi"):
+            with Guest(
+                image=None, system=damaged, system_size=None, firmware=firmware, sound="off"
+            ) as guest:
+                guest.wait("BOOT record or EFI checksum failure", timeout=60)
+                guest.key("up")
+                guest.key("ret")
+                guest.wait("POWER shutdown", timeout=30)
+                if "verified=true" in guest.log() or "KERNEL firmware=" in guest.log():
+                    raise AssertionError(f"{firmware} accepted a damaged kernel")
+            print(
+                f"PASS  {firmware.upper()} rejected corrupted kernel and restored menu", flush=True
+            )
 
 def test_uefi_and_bios_live_and_iso():
-    # 1. UEFI Hybrid ISO boot + boot menu -> select "Lumen (Try without installing)" directly!
     with Guest(image=ISO, firmware="uefi", sound="off") as g:
         g.wait("BOOT menu firmware=UEFI", timeout=60)
         time.sleep(0.3)
         g.capture("bootmenu-uefi")
-        g.key("down")  # Highlight "Lumen (Try without installing)"
+        g.key("down")
         g.key("ret")
         g.wait("UEFI mode=Setup verified=true", timeout=60)
         g.wait("SETUP live", timeout=60)
         g.wait("DESKTOP ready", timeout=90)
     print("PASS  UEFI hybrid ISO boot menu -> direct Live desktop", flush=True)
 
-    # 2. Legacy BIOS disk boot + boot menu -> auto-timeout -> Setup -> Live -> Desktop!
     with Guest(image=INSTALLER, firmware="bios", sound="off") as g:
         g.wait("LUMEN boot x86_64 firmware=BIOS", timeout=40)
         g.wait("BOOT menu firmware=BIOS", timeout=40)
@@ -334,12 +361,11 @@ def test_uefi_and_bios_live_and_iso():
         g.capture("desktop-bios")
     print("PASS  Legacy BIOS disk boot -> VBE menu -> Lumen desktop", flush=True)
 
-    # 3. Legacy BIOS Hybrid El Torito ISO boot -> Safe graphics entry!
     with Guest(image=ISO, firmware="bios", sound="off") as g:
         g.wait("LUMEN boot x86_64 firmware=BIOS", timeout=40)
         g.wait("BOOT menu firmware=BIOS", timeout=40)
         g.key("down")
-        g.key("down")  # "Lumen (Safe graphics)"
+        g.key("down")
         g.key("ret")
         g.wait("BIOS mode=Setup verified=true", timeout=60)
         g.wait("KERNEL firmware=Bios", timeout=60)
@@ -347,17 +373,15 @@ def test_uefi_and_bios_live_and_iso():
         g.wait("SETUP page=Welcome", timeout=90)
     print("PASS  Legacy BIOS hybrid El Torito ISO -> Safe graphics mode", flush=True)
 
-
 def test_multidisk_chainloading():
     with tempfile.TemporaryDirectory(dir=OUT) as work:
         work_path = Path(work)
 
-        # BIOS multi-disk chainloading
         other_bios = work_path / "other-bios.img"
         write_mbr_disk(other_bios, 80, build_mock_bios_vbr(), win_mib=40)
         with Guest(image=INSTALLER, extra_disks=(other_bios,), firmware="bios", sound="off") as g:
             g.wait("BOOT menu firmware=BIOS", timeout=40)
-            # Entries: 0=Setup, 1=Live, 2=Safe, 3=Windows
+
             g.key("down")
             g.key("down")
             g.key("down")
@@ -366,7 +390,6 @@ def test_multidisk_chainloading():
             g.wait("CHAINLOAD_BIOS_OK", timeout=20)
         print("PASS  Multi-disk Legacy BIOS boot menu -> real-mode OS VBR chainload", flush=True)
 
-        # UEFI multi-disk chainloading
         other_uefi = work_path / "other-uefi.img"
         mock_efi = build_mock_uefi_app(work_path, "CHAINLOAD_UEFI_OK")
         esp = format_fat32_esp(
@@ -377,7 +400,7 @@ def test_multidisk_chainloading():
         write_gpt_disk(other_uefi, 110, esp, bytes(32 * 1024 * 1024))
         with Guest(image=INSTALLER, extra_disks=(other_uefi,), firmware="uefi", sound="off") as g:
             g.wait("BOOT menu firmware=UEFI", timeout=60)
-            # Entries: 0=Setup, 1=Live, 2=Safe, 3=Windows Boot Manager
+
             g.key("down")
             g.key("down")
             g.key("down")
@@ -386,13 +409,11 @@ def test_multidisk_chainloading():
             g.wait("CHAINLOAD_UEFI_OK", timeout=20)
         print("PASS  Multi-disk UEFI boot menu -> Windows Boot Manager chainload", flush=True)
 
-
 def test_same_disk_dual_boot_gpt_and_mbr():
     passphrase = "dual boot secret words"
     with tempfile.TemporaryDirectory(dir=OUT) as work:
         work_path = Path(work)
 
-        # --- Same-disk Dual Boot GPT (bootable under BOTH UEFI and BIOS + chainload!) ---
         gpt_disk = work_path / "dual-gpt.img"
         mock_win_efi = build_mock_uefi_app(work_path, "CHAINLOAD_GPT_WIN_OK")
         mock_prev_efi = build_mock_uefi_app(work_path, "CHAINLOAD_PREV_EFI_OK")
@@ -411,12 +432,9 @@ def test_same_disk_dual_boot_gpt_and_mbr():
         win_off, win_len = write_gpt_disk(gpt_disk, 200, esp, bytes(win_data))
         win_sha_before = hashlib.sha256(win_data).hexdigest()
 
-        # Install Lumen alongside existing Windows GPT partitions!
-        with Guest(
-            image=ISO, system=gpt_disk, system_size=None, firmware="uefi", sound="off"
-        ) as g:
+        with Guest(image=ISO, system=gpt_disk, system_size=None, firmware="uefi", sound="off") as g:
             g.wait("BOOT menu firmware=UEFI", timeout=60)
-            g.key("ret")  # Lumen Setup
+            g.key("ret")
             g.wait("SETUP page=Welcome", timeout=120)
             g.key("ret")
             g.wait("SETUP page=Choose", timeout=60)
@@ -439,14 +457,15 @@ def test_same_disk_dual_boot_gpt_and_mbr():
             f.seek(win_off)
             win_sha_after = hashlib.sha256(f.read(win_len)).hexdigest()
         if win_sha_after != win_sha_before:
-            raise AssertionError("Existing Windows NTFS partition was modified during GPT dual-boot install!")
+            raise AssertionError(
+                "Existing Windows NTFS partition was modified during GPT dual-boot install!"
+            )
 
-        # Reboot ONLY gpt_disk under UEFI -> create encrypted profile!
         with Guest(
             image=None, system=gpt_disk, system_size=None, firmware="uefi", sound="off"
         ) as g:
             g.wait("BOOT menu firmware=UEFI", timeout=60)
-            g.key("ret")  # Boot Lumen
+            g.key("ret")
             g.wait("UEFI mode=Installed verified=true", timeout=60)
             g.wait("SETUP page=Create", timeout=120)
             g.type_text(passphrase + "\n")
@@ -455,23 +474,21 @@ def test_same_disk_dual_boot_gpt_and_mbr():
             g.wait("DESKTOP ready", timeout=180)
             g.wait("PROFILE encrypted=true", timeout=20)
 
-        # Reboot ONLY gpt_disk under UEFI -> chainload Windows Boot Manager!
         with Guest(
             image=None, system=gpt_disk, system_size=None, firmware="uefi", sound="off"
         ) as g:
             g.wait("BOOT menu firmware=UEFI", timeout=60)
-            # Entries: 0=Lumen, 1=Lumen Safe, 2=Windows Boot Manager, 3=Previous OS Bootloader
+
             g.key("down")
             g.key("down")
             g.key("ret")
             g.wait("CHAINLOAD_GPT_WIN_OK", timeout=25)
 
-        # Reboot THE EXACT SAME dual-boot GPT disk under Legacy BIOS -> unlocks the SAME encrypted profile!
         with Guest(
             image=None, system=gpt_disk, system_size=None, firmware="bios", sound="off"
         ) as g:
             g.wait("BOOT menu firmware=BIOS", timeout=40)
-            g.key("ret")  # Boot Lumen under BIOS!
+            g.key("ret")
             g.wait("BIOS mode=Installed verified=true", timeout=60)
             g.wait("KERNEL firmware=Bios", timeout=60)
             g.wait("SETUP page=Unlock", timeout=120)
@@ -482,7 +499,6 @@ def test_same_disk_dual_boot_gpt_and_mbr():
             flush=True,
         )
 
-        # --- Same-disk Dual Boot MBR (BIOS boot + Windows VBR chainload!) ---
         mbr_disk = work_path / "dual-mbr.img"
         win_vbr = build_mock_bios_vbr(b"CHAINLOAD_MBR_WIN_OK\r\n")
         mbr_win_off, mbr_win_len = write_mbr_disk(mbr_disk, 160, win_vbr, win_mib=40)
@@ -490,11 +506,9 @@ def test_same_disk_dual_boot_gpt_and_mbr():
             f.seek(mbr_win_off)
             mbr_win_before = hashlib.sha256(f.read(mbr_win_len)).hexdigest()
 
-        with Guest(
-            image=ISO, system=mbr_disk, system_size=None, firmware="bios", sound="off"
-        ) as g:
+        with Guest(image=ISO, system=mbr_disk, system_size=None, firmware="bios", sound="off") as g:
             g.wait("BOOT menu firmware=BIOS", timeout=40)
-            g.key("ret")  # Lumen Setup
+            g.key("ret")
             g.wait("SETUP page=Welcome", timeout=120)
             g.key("ret")
             g.wait("SETUP page=Choose", timeout=60)
@@ -517,9 +531,10 @@ def test_same_disk_dual_boot_gpt_and_mbr():
             f.seek(mbr_win_off)
             mbr_win_after = hashlib.sha256(f.read(mbr_win_len)).hexdigest()
         if mbr_win_after != mbr_win_before:
-            raise AssertionError("Existing Windows NTFS partition was modified during MBR dual-boot install!")
+            raise AssertionError(
+                "Existing Windows NTFS partition was modified during MBR dual-boot install!"
+            )
 
-        # Reboot ONLY mbr_disk under Legacy BIOS -> boot installed Lumen!
         with Guest(
             image=None, system=mbr_disk, system_size=None, firmware="bios", sound="off"
         ) as g:
@@ -528,12 +543,11 @@ def test_same_disk_dual_boot_gpt_and_mbr():
             g.wait("BIOS mode=Installed verified=true", timeout=60)
             g.wait("SETUP page=Create", timeout=120)
 
-        # Reboot ONLY mbr_disk under Legacy BIOS -> chainload Windows VBR!
         with Guest(
             image=None, system=mbr_disk, system_size=None, firmware="bios", sound="off"
         ) as g:
             g.wait("BOOT menu firmware=BIOS", timeout=40)
-            # Entries: 0=Lumen, 1=Lumen Safe, 2=Windows
+
             g.key("down")
             g.key("down")
             g.key("ret")
@@ -543,8 +557,9 @@ def test_same_disk_dual_boot_gpt_and_mbr():
             flush=True,
         )
 
-
 if __name__ == "__main__":
+    test_verified_autoboot()
+    test_damaged_image_returns_to_menu()
     test_uefi_and_bios_live_and_iso()
     test_multidisk_chainloading()
     test_same_disk_dual_boot_gpt_and_mbr()

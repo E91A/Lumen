@@ -44,6 +44,19 @@ def commands(options):
             f"Test {name}",
             ["cargo", "test", "--offline", "--locked", *manifest, "--target-dir", dest],
         )
+    yield (
+        "Test BIOS transfers",
+        [
+            "cargo",
+            "test",
+            "--offline",
+            "--locked",
+            "--manifest-path",
+            "crates/boot-bios/Cargo.toml",
+            "--target-dir",
+            "target/boot",
+        ],
+    )
     lint = ["cargo", "clippy", "--locked", "--offline"]
     strict = ["--", "-D", "warnings"]
     yield "Lint tests", lint + ["--tests"] + strict
