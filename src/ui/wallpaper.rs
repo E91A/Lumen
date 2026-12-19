@@ -77,13 +77,22 @@ fn draw_indexed(c: &mut Canvas<'_>, rect: Rect, index: usize, marks: &mut [u32])
     let id = index % WALLS.len();
     let (w, h) = (rect.w as usize, rect.h as usize);
     let first = (area.x - rect.x) as usize;
+    let mut render = |src, dst: &mut [u32; W]| {
+        if marks.is_empty() {
+            decode(WALLS[id], src, dst);
+        } else {
+            cache::index_row(WALLS[id], src, dst, marks);
+        }
+    };
     let mut row = [0; W];
     let mut previous = usize::MAX;
     for y in area.y..area.bottom() {
         let top = (y - rect.y) as usize;
         let offset = y as usize * c.stride + area.x as usize;
         let dst = &mut c.pixels[offset..offset + area.w as usize];
-        if w <= W / 5 && h <= H / 5 {
+        if w == W && h == H && dst.len() == W {
+            render(top, dst.try_into().unwrap());
+        } else if w <= W / 5 && h <= H / 5 {
             let data = &THUMBNAILS[id][top * (H / 5) / h * (W / 5) * 3..];
             for (dx, p) in dst.iter_mut().enumerate() {
                 let at = (first + dx) * (W / 5) / w * 3;
@@ -92,11 +101,7 @@ fn draw_indexed(c: &mut Canvas<'_>, rect: Rect, index: usize, marks: &mut [u32])
         } else {
             let src = top * H / h;
             if src != previous {
-                if marks.is_empty() {
-                    decode(WALLS[id], src, &mut row);
-                } else {
-                    cache::index_row(WALLS[id], src, &mut row, marks);
-                }
+                render(src, &mut row);
                 previous = src;
             }
             if w == W {

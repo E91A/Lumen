@@ -149,16 +149,41 @@ impl Display {
     }
 
     fn blit(&self, area: Rect) {
+        let format = self.video.format;
+        if format == Format::Bgrx
+            && area.w as usize == self.video.width
+            && self.video.stride == self.video.width
+        {
+            let start = area.y as usize * self.video.width;
+            let end = area.bottom() as usize * self.video.width;
+            let src = &self.buffer[start..end];
+            unsafe {
+                let dst = (self.video.address as *mut u32).add(start);
+                core::ptr::copy_nonoverlapping(src.as_ptr(), dst, src.len());
+            }
+            return;
+        }
         for y in area.y as usize..area.bottom() as usize {
             let from = y * self.video.width + area.x as usize;
             let src = &self.buffer[from..from + area.w as usize];
             let to = y * self.video.stride + area.x as usize;
 
             unsafe {
-                let format = self.video.format;
                 if format == Format::Bgrx {
                     let dst = (self.video.address as *mut u32).add(to);
                     core::ptr::copy_nonoverlapping(src.as_ptr(), dst, src.len());
+                } else if format == Format::Rgbx && self.video.address.is_multiple_of(4) {
+                    let dst = (self.video.address as *mut u32).add(to);
+                    for (i, &c) in src.iter().enumerate() {
+                        dst.add(i)
+                            .write_volatile(Format::Rgbx.packed(c, i + area.x as usize, y));
+                    }
+                } else if format.bytes() == 2 && self.video.address.is_multiple_of(2) {
+                    let dst = (self.video.address as *mut u16).add(to);
+                    for (i, &c) in src.iter().enumerate() {
+                        dst.add(i)
+                            .write_volatile(format.packed(c, i + area.x as usize, y) as u16);
+                    }
                 } else {
                     let stride = format.bytes();
                     let dst = (self.video.address as *mut u8).add(to * stride);
@@ -176,13 +201,16 @@ impl Display {
     pub fn present(&mut self, changes: impl Into<Damage>, point: Point) {
         let changes = changes.into();
         let areas = changes.rectangles();
+        let moved = self.pointer != Some(point);
+        if !moved && areas.is_empty() {
+            return;
+        }
         if !areas.is_empty() {
             self.counters.frames += 1;
         }
         const SIZE: i32 = 32;
         let cursor = |p: Point| Rect::new(p.x - 2, p.y - 2, SIZE, SIZE);
         let tile = cursor(point).intersect(self.bounds());
-        let moved = self.pointer != Some(point);
         if moved {
             if let Some(old) = self.pointer {
                 let rect = cursor(old).intersect(self.bounds());
@@ -193,10 +221,10 @@ impl Display {
             self.pointer = Some(point);
             self.counters.cursor_moves += 1;
         }
-        for &rect in areas {
-            self.copy(rect);
-        }
         if !moved && areas.iter().all(|r| tile.intersect(*r).empty()) {
+            for &rect in areas {
+                self.copy(rect);
+            }
             return;
         }
         let mut saved = [0u32; 1024];
@@ -214,7 +242,12 @@ impl Display {
             tile,
         );
         canvas.icon(Icon::Pointer, point.x - 2, point.y - 2, SIZE);
-        self.copy(tile);
+        for &rect in areas {
+            self.copy(rect);
+        }
+        if !areas.iter().any(|r| tile.intersect(*r) == tile) {
+            self.copy(tile);
+        }
         for (i, y) in rows() {
             let start = y as usize * stride + tile.x as usize;
             self.buffer[start..start + w].copy_from_slice(&saved[i * w..(i + 1) * w]);
