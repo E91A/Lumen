@@ -1,0 +1,6 @@
+[package]
+name = "lumen-boot-common"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Shared BIOS/UEFI boot handoff ABI, PE loader, boot menu, and disk scanner for Lumen"

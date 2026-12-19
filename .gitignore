@@ -12,4 +12,7 @@ __pycache__/
 /crates/web-engine/target/
 
 /crates/page-wire/target/
+/crates/boot-common/target/
+/crates/boot-uefi/target/
+/crates/boot-bios/target/
 /assets/generated/

@@ -1,0 +1,17 @@
+[package]
+name = "lumen-boot-uefi"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Lumen custom x86-64 UEFI Boot Manager with boot menu and OS chainloading"
+
+[dependencies]
+lumen-boot-common = { path = "../boot-common" }
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+opt-level = "s"
+overflow-checks = true
+strip = "symbols"
