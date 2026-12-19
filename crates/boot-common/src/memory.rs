@@ -1,6 +1,8 @@
-//! Shared physical memory map filtering for UEFI memory maps and BIOS E820 tables.
+use crate::{BootKind, Record, Region, Video, BOOT_BANKS, PAGE};
 
-use crate::handoff::{Region, PAGE};
+const MIB: usize = 1024 * 1024;
+const UNLOCK_BYTES: usize = 19 * MIB;
+pub const TARGET_BYTES: usize = 96 * MIB;
 
 const MIN_BANK: usize = 256 * 1024;
 const LOW: usize = 1024 * 1024;
@@ -9,6 +11,48 @@ const CACHE_MODES: u64 = 0x1f;
 const WRITE_BACK: u64 = 0x8;
 const NO_EXECUTE: u64 = 0x4000;
 const MORE_RELIABLE: u64 = 0x10000;
+
+pub fn initial_budget(image_bytes: usize) -> usize {
+    76 * MIB + image_bytes.saturating_sub(16 * MIB)
+}
+
+pub struct Workspace {
+    pub source: usize,
+    pub address: usize,
+    pub retained: usize,
+}
+
+pub fn workspace(banks: &[Region], record: &Record, video: Video) -> Option<Workspace> {
+    let banks = banks.get(..BOOT_BANKS)?;
+    let needed = record.bytes.checked_next_multiple_of(PAGE)?;
+    let (source, bank) = banks
+        .iter()
+        .enumerate()
+        .filter(|(_, bank)| bank.bytes >= needed)
+        .min_by_key(|(_, bank)| bank.bytes)?;
+    let keep = record.kind == BootKind::Setup && banks.iter().any(|b| b.bytes >= UNLOCK_BYTES);
+    let held = if keep { needed } else { 0 };
+    let mut total = 0usize;
+    let mut largest = 0;
+    for (i, region) in banks.iter().enumerate() {
+        total = total.checked_add(region.bytes)?;
+        largest = largest.max(region.bytes - if i == source { held } else { 0 });
+    }
+    let pixels = video.width.checked_mul(video.height)?;
+    let frame = pixels.checked_mul(4)?.checked_next_multiple_of(PAGE)?;
+    let pixel_bytes = if total >= 36 * MIB { 8 } else { 4 };
+    if total - held < pixels.checked_mul(pixel_bytes)?.checked_add(8 * MIB)?
+        || largest < frame.checked_add(MIB)?
+    {
+        return None;
+    }
+    let offset = if keep { bank.bytes - held } else { 0 };
+    Some(Workspace {
+        source,
+        address: bank.base.checked_add(offset)?,
+        retained: if keep { record.bytes } else { 0 },
+    })
+}
 
 #[derive(Clone, Copy)]
 pub struct Descriptor {
@@ -31,6 +75,9 @@ fn remember(best: &mut [Region], mut next: Region) {
         return;
     }
     for region in best {
+        if next.bytes == 0 {
+            break;
+        }
         if next.bytes > region.bytes {
             core::mem::swap(region, &mut next);
         }
@@ -73,83 +120,10 @@ pub fn reusable<const N: usize>(
         }
     }
     remember(&mut best, free);
-    let mut remaining = budget / PAGE * PAGE;
-    for r in &mut best {
-        r.bytes = r.bytes.min(remaining);
-        if r.bytes < MIN_BANK {
-            *r = Region::default();
-        }
-        remaining -= r.bytes;
-    }
-    Some(best)
+    Some(limit(best, budget))
 }
 
-/// Carves non-overlapping usable sub-regions out of sorted/unsorted E820 free ranges below 4 GiB,
-/// subtracting `protected` intervals and returning up to `N` largest aligned regions.
-pub fn carve_free<const N: usize>(
-    free_ranges: &[Region],
-    protected: &[Region],
-    budget: usize,
-) -> [Region; N] {
-    let mut best = [Region::default(); N];
-    for &raw in free_ranges {
-        if raw.bytes == 0 {
-            continue;
-        }
-        let start = raw.base.max(LOW).next_multiple_of(PAGE);
-        let end = raw.base.saturating_add(raw.bytes).min(HIGH) & !(PAGE - 1);
-        if start >= end {
-            continue;
-        }
-        // Maintain up to 16 active pieces after subtracting protected intervals.
-        let mut pieces = [Region::default(); 16];
-        pieces[0] = Region {
-            base: start,
-            bytes: end - start,
-        };
-        let mut count = 1usize;
-
-        for &p in protected {
-            if p.bytes == 0 {
-                continue;
-            }
-            let p_start = p.base & !(PAGE - 1);
-            let p_end = p.base.saturating_add(p.bytes).next_multiple_of(PAGE);
-            let mut next_pieces = [Region::default(); 16];
-            let mut next_count = 0usize;
-            for piece in &pieces[..count] {
-                let s = piece.base;
-                let e = s + piece.bytes;
-                if p_end <= s || p_start >= e {
-                    if next_count < next_pieces.len() {
-                        next_pieces[next_count] = *piece;
-                        next_count += 1;
-                    }
-                } else {
-                    if p_start > s && next_count < next_pieces.len() {
-                        next_pieces[next_count] = Region {
-                            base: s,
-                            bytes: p_start - s,
-                        };
-                        next_count += 1;
-                    }
-                    if p_end < e && next_count < next_pieces.len() {
-                        next_pieces[next_count] = Region {
-                            base: p_end,
-                            bytes: e - p_end,
-                        };
-                        next_count += 1;
-                    }
-                }
-            }
-            pieces = next_pieces;
-            count = next_count;
-        }
-
-        for piece in &pieces[..count] {
-            remember(&mut best, *piece);
-        }
-    }
+fn limit<const N: usize>(mut best: [Region; N], budget: usize) -> [Region; N] {
     let mut remaining = budget / PAGE * PAGE;
     for r in &mut best {
         r.bytes = r.bytes.min(remaining);
@@ -159,6 +133,74 @@ pub fn carve_free<const N: usize>(
         remaining -= r.bytes;
     }
     best
+}
+
+fn available(raw: Region) -> Option<(usize, usize)> {
+    let start = raw.base.clamp(LOW, HIGH).next_multiple_of(PAGE);
+    let end = raw.base.saturating_add(raw.bytes).min(HIGH) & !(PAGE - 1);
+    (start < end).then_some((start, end))
+}
+
+fn exclude(best: &mut [Region], mut cursor: usize, end: usize, protected: &[Region]) {
+    while cursor < end {
+        let mut stop = end;
+        let mut resume = end;
+        for r in protected {
+            if r.bytes == 0 || r.base >= stop {
+                continue;
+            }
+            let after = r
+                .base
+                .saturating_add(r.bytes)
+                .min(end)
+                .next_multiple_of(PAGE);
+            if after > cursor {
+                stop = r.base & !(PAGE - 1);
+                resume = after;
+            }
+        }
+        if stop > cursor {
+            remember(
+                best,
+                Region {
+                    base: cursor,
+                    bytes: stop - cursor,
+                },
+            );
+        }
+        cursor = resume;
+    }
+}
+
+pub fn carve_free<const N: usize>(
+    free_ranges: &[Region],
+    protected: &[Region],
+    budget: usize,
+) -> [Region; N] {
+    let mut best = [Region::default(); N];
+    let mut cursor = LOW;
+    while let Some((first, mut end)) = free_ranges
+        .iter()
+        .copied()
+        .filter_map(available)
+        .filter(|&(_, end)| end > cursor)
+        .min_by_key(|&(start, _)| start)
+    {
+        loop {
+            let previous = end;
+            for (start, last) in free_ranges.iter().copied().filter_map(available) {
+                if start <= end {
+                    end = end.max(last);
+                }
+            }
+            if previous == end {
+                break;
+            }
+        }
+        exclude(&mut best, first, end, protected);
+        cursor = end;
+    }
+    limit(best, budget)
 }
 
 #[cfg(test)]
@@ -203,5 +245,110 @@ mod tests {
                 bytes: 1024 * 1024,
             }
         );
+    }
+
+    #[test]
+    fn unsorted_overlaps_are_not_allocated_twice() {
+        let free = [
+            Region {
+                base: LOW + 4 * MIN_BANK,
+                bytes: 4 * MIN_BANK,
+            },
+            Region {
+                base: LOW,
+                bytes: 6 * MIN_BANK,
+            },
+            Region {
+                base: usize::MAX,
+                bytes: PAGE,
+            },
+        ];
+        let protected = [
+            Region {
+                base: LOW + MIN_BANK * 3,
+                bytes: MIN_BANK,
+            },
+            Region {
+                base: LOW + MIN_BANK * 2,
+                bytes: MIN_BANK + 7,
+            },
+            Region {
+                base: LOW + MIN_BANK * 7,
+                bytes: usize::MAX,
+            },
+        ];
+        let best = carve_free::<3>(&free, &protected, usize::MAX);
+        assert_eq!(
+            best[0],
+            Region {
+                base: LOW + MIN_BANK * 4,
+                bytes: MIN_BANK * 3
+            }
+        );
+        assert_eq!(
+            best[1],
+            Region {
+                base: LOW,
+                bytes: MIN_BANK * 2
+            }
+        );
+        assert_eq!(best[2], Region::default());
+    }
+
+    #[test]
+    fn retains_largest_bank_after_many_exclusions() {
+        let protected: [Region; 20] = core::array::from_fn(|i| Region {
+            base: LOW + (i * 2 + 1) * MIN_BANK,
+            bytes: MIN_BANK,
+        });
+        let free = [Region {
+            base: LOW,
+            bytes: 50 * MIN_BANK,
+        }];
+        let best = carve_free::<2>(&free, &protected, 5 * MIN_BANK + 10);
+        assert_eq!(
+            best[0],
+            Region {
+                base: LOW + 40 * MIN_BANK,
+                bytes: 5 * MIN_BANK
+            }
+        );
+        assert_eq!(best[1], Region::default());
+    }
+
+    #[test]
+    fn setup_payload_is_pinned_at_the_end_of_the_smallest_fitting_bank() {
+        let video = Video {
+            address: HIGH,
+            width: 1280,
+            height: 800,
+            stride: 1280,
+            format: crate::PixelFormat::Bgrx,
+        };
+        let mut kernel = [0; 513];
+        kernel[..2].copy_from_slice(b"MZ");
+        let mut record = Record::new(BootKind::Setup, [1; 16], &kernel).unwrap();
+        let mut banks = [Region::default(); BOOT_BANKS];
+        banks[0] = Region {
+            base: LOW,
+            bytes: 32 * MIB,
+        };
+        banks[1] = Region {
+            base: 64 * MIB,
+            bytes: 4 * MIB,
+        };
+        let setup = workspace(&banks, &record, video).unwrap();
+        assert_eq!(
+            (setup.source, setup.address, setup.retained),
+            (1, 68 * MIB - PAGE, kernel.len())
+        );
+        record.kind = BootKind::Installed;
+        let installed = workspace(&banks, &record, video).unwrap();
+        assert_eq!(
+            (installed.source, installed.address, installed.retained),
+            (1, 64 * MIB, 0)
+        );
+        banks[0].bytes = 7 * MIB;
+        assert!(workspace(&banks, &record, video).is_none());
     }
 }

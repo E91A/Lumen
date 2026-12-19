@@ -1,4 +1,4 @@
-//! Shared PE32+ kernel image loader and base relocator for UEFI and BIOS bootloaders.
+use core::mem::{size_of, MaybeUninit};
 
 use crate::handoff::{Boot, KernelHeader, ABI_VERSION, KERNEL_MAGIC, PAGE};
 use crate::record::MAX_EFI;
@@ -41,43 +41,43 @@ fn u64_le(data: &[u8], off: usize) -> Option<u64> {
 }
 
 impl PeInfo {
+    pub fn image_size_from_header(file: &[u8]) -> Option<usize> {
+        Self::header(file).map(|info| info.image_size)
+    }
+
     pub fn parse(file: &[u8]) -> Option<Self> {
-        if file.len() < 0x100 || file.len() > MAX_EFI || &file[..2] != b"MZ" {
+        let header = Self::header(file)?;
+        (header.headers_size <= file.len()).then_some(header)
+    }
+
+    fn header(file: &[u8]) -> Option<Self> {
+        if file.len() > MAX_EFI || !file.starts_with(b"MZ") {
             return None;
         }
         let pe = u32_le(file, 0x3c)? as usize;
-        if u32_le(file, pe)? != 0x0000_4550 {
-            return None;
-        }
-        if u16_le(file, pe + 4)? != MACHINE_AMD64 {
+        if pe < 64 || u32_le(file, pe)? != 0x0000_4550 || u16_le(file, pe + 4)? != MACHINE_AMD64 {
             return None;
         }
         let section_count = u16_le(file, pe + 6)? as usize;
         let opt_size = u16_le(file, pe + 20)? as usize;
-        if section_count == 0 || section_count > 32 || opt_size < 160 {
-            return None;
-        }
         let opt = pe + 24;
-        if u16_le(file, opt)? != PE32_PLUS {
+        if !(1..=32).contains(&section_count) || opt_size < 160 || u16_le(file, opt)? != PE32_PLUS {
             return None;
         }
         let entry_rva = u32_le(file, opt + 16)? as usize;
         let preferred_base = u64_le(file, opt + 24)?;
-        let section_align = u32_le(file, opt + 32)? as usize;
         let image_size = u32_le(file, opt + 56)? as usize;
         let headers_size = u32_le(file, opt + 60)? as usize;
-        if section_align != PAGE
+        if u32_le(file, opt + 32)? as usize != PAGE
             || !(PAGE * 2..=MAX_EFI).contains(&image_size)
             || !image_size.is_multiple_of(PAGE)
-            || headers_size < PAGE.min(opt + opt_size)
             || headers_size > image_size
-            || headers_size > file.len()
             || entry_rva >= image_size
         {
             return None;
         }
         let num_dirs = u32_le(file, opt + 108)? as usize;
-        let (reloc_rva, reloc_size) = if num_dirs > 5 && opt_size >= 112 + 6 * 8 {
+        let (reloc_rva, reloc_size) = if num_dirs > 5 {
             (
                 u32_le(file, opt + 112 + 5 * 8)? as usize,
                 u32_le(file, opt + 112 + 5 * 8 + 4)? as usize,
@@ -107,109 +107,134 @@ impl PeInfo {
         dst: &mut [u8],
         actual_base: usize,
     ) -> Option<LoadedKernel> {
-        if dst.len() < self.image_size || !actual_base.is_multiple_of(PAGE) {
+        let buffer = unsafe {
+            core::slice::from_raw_parts_mut(dst.as_mut_ptr().cast::<MaybeUninit<u8>>(), dst.len())
+        };
+        self.load_into_uninit(file, buffer, actual_base)
+    }
+
+    pub fn load_into_uninit(
+        &self,
+        file: &[u8],
+        dst: &mut [MaybeUninit<u8>],
+        actual_base: usize,
+    ) -> Option<LoadedKernel> {
+        if !actual_base.is_multiple_of(PAGE)
+            || actual_base.checked_add(self.image_size)? > (1usize << 32)
+            || self.image_size > MAX_EFI
+            || self.section_count > 32
+        {
             return None;
         }
-        if actual_base.checked_add(self.image_size)? > (1usize << 32) {
-            return None;
-        }
-        dst[..self.image_size].fill(0);
-        dst[..self.headers_size].copy_from_slice(&file[..self.headers_size]);
-
-        let mut lumen_rva: Option<(usize, usize)> = None;
-        for i in 0..self.section_count {
-            let at = self.sections_offset + i * 40;
-            let name = file.get(at..at + 8)?;
-            let vsize = u32_le(file, at + 8)? as usize;
-            let vaddr = u32_le(file, at + 12)? as usize;
-            let rsize = u32_le(file, at + 16)? as usize;
-            let rptr = u32_le(file, at + 20)? as usize;
-            if !vaddr.is_multiple_of(PAGE) || vaddr < self.headers_size {
+        let image = dst.get_mut(..self.image_size)?;
+        let table = file
+            .get(self.sections_offset..)?
+            .get(..self.section_count * 40)?;
+        let headers = file.get(..self.headers_size)?;
+        image.get_mut(..headers.len())?.write_copy_of_slice(headers);
+        let mut copied = headers.len();
+        let mut end = copied;
+        let mut kernel_header = None;
+        for section in table.as_chunks::<40>().0 {
+            let size = u32_le(section, 8)? as usize;
+            let start = u32_le(section, 12)? as usize;
+            let raw = u32_le(section, 16)? as usize;
+            let offset = u32_le(section, 20)? as usize;
+            if start < end || !start.is_multiple_of(PAGE) {
                 return None;
             }
-            let span = vsize.max(rsize);
-            if vaddr.checked_add(span)? > self.image_size {
+            end = start.checked_add(size.max(raw))?;
+            if end > image.len() {
                 return None;
             }
-            let copy = rsize.min(vsize);
-            if copy > 0 {
-                let src = file.get(rptr..rptr.checked_add(copy)?)?;
-                dst[vaddr..vaddr + copy].copy_from_slice(src);
+            let count = size.min(raw);
+            if &section[..8] == b".lumen\0\0"
+                && (count < size_of::<KernelHeader>() || kernel_header.replace(start).is_some())
+            {
+                return None;
             }
-            if name == b".lumen\0\0" {
-                lumen_rva = Some((vaddr, vsize));
+            if count != 0 {
+                let src = file.get(offset..)?.get(..count)?;
+                image[copied..start].fill(MaybeUninit::new(0));
+                copied = start + count;
+                image[start..copied].write_copy_of_slice(src);
             }
         }
-
-        // Apply base relocations if loaded at a different base address.
+        image[copied..].fill(MaybeUninit::new(0));
+        let image = unsafe { image.assume_init_mut() };
         let delta = (actual_base as u64).wrapping_sub(self.preferred_base);
         if delta != 0 {
-            if self.reloc_rva == 0 || self.reloc_size < 8 {
-                return None;
+            self.relocate(image, delta)?;
+        }
+        let header = image.get(kernel_header?..)?;
+        let entry = u64_le(header, 16)? as usize;
+        let entry_rva = entry.checked_sub(actual_base)?;
+        let mut executable = false;
+        for section in table.as_chunks::<40>().0 {
+            let start = u32_le(section, 12)? as usize;
+            if start > entry_rva {
+                break;
             }
-            let reloc_end = self.reloc_rva.checked_add(self.reloc_size)?;
-            if reloc_end > self.image_size {
-                return None;
-            }
-            let mut pos = self.reloc_rva;
-            while pos + 8 <= reloc_end {
-                let page_rva = u32_le(dst, pos)? as usize;
-                let block_size = u32_le(dst, pos + 4)? as usize;
-                if block_size < 8 || !block_size.is_multiple_of(2) || pos + block_size > reloc_end {
-                    return None;
+            if u32_le(section, 36)? & 0x2000_0000 != 0 {
+                let initialized = u32_le(section, 8)?.min(u32_le(section, 16)?) as usize;
+                if entry_rva - start < initialized {
+                    executable = true;
+                    break;
                 }
-                let entries = (block_size - 8) / 2;
-                for j in 0..entries {
-                    let word = u16_le(dst, pos + 8 + j * 2)?;
-                    let kind = word >> 12;
-                    let offset = (word & 0x0fff) as usize;
-                    let target = page_rva.checked_add(offset)?;
-                    match kind {
-                        RELOC_ABSOLUTE => {}
-                        RELOC_DIR64 => {
-                            let val = u64_le(dst, target)?;
-                            let patched = val.wrapping_add(delta);
-                            dst.get_mut(target..target + 8)?
-                                .copy_from_slice(&patched.to_le_bytes());
-                        }
-                        RELOC_HIGHLOW => {
-                            let val = u32_le(dst, target)?;
-                            let patched = val.wrapping_add(delta as u32);
-                            dst.get_mut(target..target + 4)?
-                                .copy_from_slice(&patched.to_le_bytes());
-                        }
-                        _ => return None,
-                    }
-                }
-                pos += block_size;
             }
         }
-
-        // Validate .lumen KernelHeader (already relocated if delta != 0).
-        let (hdr_rva, hdr_size) = lumen_rva?;
-        if hdr_size < core::mem::size_of::<KernelHeader>()
-            || hdr_rva.checked_add(core::mem::size_of::<KernelHeader>())? > self.image_size
+        if !header.starts_with(&KERNEL_MAGIC)
+            || u32_le(header, 8)? != ABI_VERSION
+            || u32_le(header, 12)? != size_of::<Boot>() as u32
+            || !executable
         {
             return None;
         }
-        let magic = dst.get(hdr_rva..hdr_rva + 8)?;
-        let abi = u32_le(dst, hdr_rva + 8)?;
-        let boot_size = u32_le(dst, hdr_rva + 12)?;
-        let entry = u64_le(dst, hdr_rva + 16)? as usize;
-        if magic != KERNEL_MAGIC
-            || abi != ABI_VERSION
-            || boot_size != core::mem::size_of::<Boot>() as u32
-            || entry < actual_base
-            || entry >= actual_base + self.image_size
-        {
-            return None;
-        }
-
         Some(LoadedKernel {
             base: actual_base,
             image_size: self.image_size,
             entry,
         })
+    }
+
+    fn relocate(&self, image: &mut [u8], delta: u64) -> Option<()> {
+        let end = self.reloc_rva.checked_add(self.reloc_size)?;
+        if self.reloc_rva < self.headers_size || self.reloc_size < 8 || end > image.len() {
+            return None;
+        }
+        let mut pos = self.reloc_rva;
+        while pos < end {
+            let page = u32_le(image, pos)? as usize;
+            let size = u32_le(image, pos + 4)? as usize;
+            if !page.is_multiple_of(PAGE) || size < 8 || !size.is_multiple_of(2) || size > end - pos
+            {
+                return None;
+            }
+            let next = pos + size;
+            pos += 8;
+            while pos < next {
+                let word = u16_le(image, pos)?;
+                pos += 2;
+                let target = page + (word & 0x0fff) as usize;
+                match word >> 12 {
+                    RELOC_ABSOLUTE => continue,
+                    RELOC_DIR64 => {
+                        let bytes: &mut [u8; 8] =
+                            image.get_mut(target..target + 8)?.try_into().ok()?;
+                        *bytes = u64::from_le_bytes(*bytes).wrapping_add(delta).to_le_bytes();
+                    }
+                    RELOC_HIGHLOW => {
+                        let bytes: &mut [u8; 4] =
+                            image.get_mut(target..target + 4)?.try_into().ok()?;
+                        *bytes = u32::from_le_bytes(*bytes)
+                            .wrapping_add(delta as u32)
+                            .to_le_bytes();
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        Some(())
     }
 }
 
@@ -225,7 +250,7 @@ mod tests {
         let off = 0x80usize;
         pe[off..off + 4].copy_from_slice(b"PE\0\0");
         pe[off + 4..off + 6].copy_from_slice(&MACHINE_AMD64.to_le_bytes());
-        pe[off + 6..off + 8].copy_from_slice(&3u16.to_le_bytes()); // 3 sections
+        pe[off + 6..off + 8].copy_from_slice(&3u16.to_le_bytes());
         let opt_size: u16 = 240;
         pe[off + 20..off + 22].copy_from_slice(&opt_size.to_le_bytes());
         let opt = off + 24;
@@ -236,7 +261,6 @@ mod tests {
         pe[opt + 56..opt + 60].copy_from_slice(&((PAGE * 4) as u32).to_le_bytes());
         pe[opt + 60..opt + 64].copy_from_slice(&(PAGE as u32).to_le_bytes());
         pe[opt + 108..opt + 112].copy_from_slice(&16u32.to_le_bytes());
-        // Reloc directory (index 5) at virtual address 3 * PAGE, size 12
         pe[opt + 112 + 5 * 8..opt + 112 + 5 * 8 + 4]
             .copy_from_slice(&((PAGE * 3) as u32).to_le_bytes());
         pe[opt + 112 + 5 * 8 + 4..opt + 112 + 5 * 8 + 8].copy_from_slice(&12u32.to_le_bytes());
@@ -275,7 +299,7 @@ mod tests {
             12,
         );
 
-        // .lumen KernelHeader at file offset 2*PAGE
+        pe[sec + 36..sec + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
         let hdr = PAGE * 2;
         pe[hdr..hdr + 8].copy_from_slice(&KERNEL_MAGIC);
         pe[hdr + 8..hdr + 12].copy_from_slice(&ABI_VERSION.to_le_bytes());
@@ -284,7 +308,6 @@ mod tests {
         let entry_va = preferred + u64::from(entry_rva);
         pe[hdr + 16..hdr + 24].copy_from_slice(&entry_va.to_le_bytes());
 
-        // .reloc block at 3*PAGE: relocate offset 16 inside page 2*PAGE (KernelHeader.entry)
         let rel = PAGE * 3;
         pe[rel..rel + 4].copy_from_slice(&((PAGE * 2) as u32).to_le_bytes());
         pe[rel + 4..rel + 8].copy_from_slice(&12u32.to_le_bytes());
@@ -304,5 +327,58 @@ mod tests {
         assert_eq!(loaded.base, actual_base);
         assert_eq!(loaded.image_size, PAGE * 4);
         assert_eq!(loaded.entry, actual_base + 0x1040);
+    }
+
+    #[test]
+    fn header_probe_and_loader_agree_on_size() {
+        let pe = build_synthetic_pe(0x100000, 0x1040);
+        let info = PeInfo::parse(&pe).unwrap();
+        assert_eq!(
+            PeInfo::image_size_from_header(&pe[..512]),
+            Some(info.image_size)
+        );
+        assert!(PeInfo::parse(&pe[..512]).is_none());
+        for len in 0..256 {
+            assert_eq!(PeInfo::image_size_from_header(&pe[..len]), None);
+        }
+        let mut dst = vec![0; info.image_size];
+        assert!(info.load_into(&pe[..512], &mut dst, 0x100000).is_none());
+        assert!(info.load_into(&pe, &mut dst[1..], 0x100000).is_none());
+    }
+
+    #[test]
+    fn maps_initialized_data_and_zeros_only_padding_and_bss() {
+        let mut pe = build_synthetic_pe(0x100000, 0x1040);
+        let info = PeInfo::parse(&pe).unwrap();
+        let raw = info.sections_offset + 16;
+        pe[raw..raw + 4].copy_from_slice(&256u32.to_le_bytes());
+        pe[PAGE..2 * PAGE].fill(0x55);
+        let mut dst = vec![0xa5; info.image_size + 32];
+        info.load_into(&pe, &mut dst, 0x100000).unwrap();
+        assert_eq!(&dst[..PAGE + 256], &pe[..PAGE + 256]);
+        assert!(dst[PAGE + 256..2 * PAGE].iter().all(|&b| b == 0));
+        assert!(dst[2 * PAGE + 24..3 * PAGE].iter().all(|&b| b == 0));
+        assert!(dst[3 * PAGE + 12..4 * PAGE].iter().all(|&b| b == 0));
+        assert_eq!(&dst[4 * PAGE..], &[0xa5; 32]);
+    }
+
+    #[test]
+    fn rejects_overlaps_invalid_entry_and_truncated_relocations() {
+        let pe = build_synthetic_pe(0x100000, 0x1040);
+        let mut info = PeInfo::parse(&pe).unwrap();
+        let mut dst = vec![0; info.image_size + PAGE];
+        for (at, value) in [
+            (info.sections_offset + 40 + 12, PAGE as u32),
+            (info.sections_offset + 36, 0),
+            (2 * PAGE + 16, (0x100000 + 2 * PAGE) as u32),
+            (3 * PAGE, (4 * PAGE) as u32),
+            (3 * PAGE + 4, 14),
+        ] {
+            let mut bad = pe.clone();
+            bad[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            assert!(info.load_into(&bad, &mut dst, 0x200000).is_none());
+        }
+        info.reloc_size = 13;
+        assert!(info.load_into(&pe, &mut dst, 0x200000).is_none());
     }
 }

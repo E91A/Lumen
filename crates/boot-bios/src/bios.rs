@@ -3,15 +3,12 @@ use core::{
     fmt::{self, Write},
     sync::atomic::{AtomicBool, Ordering},
 };
-use lumen_boot_common::{
-    disk::BlockRead, menu::MenuKey, PixelFormat, Region, Video, CANDIDATE_MODES, SECTOR,
-};
+use lumen_boot_common::{menu::MenuKey, PixelFormat, Region, Video, CANDIDATE_MODES};
 
 const BIOS_CALL_ADDR: usize = 0x8400;
 const CHAINLOAD_ADDR: usize = 0x8800;
-const DAP_ADDR: usize = 0x0500;
-const BOUNCE_ADDR: usize = 0x30000;
-const BOUNCE_SEG: u16 = 0x3000;
+pub const BOUNCE_ADDR: usize = 0x30000;
+pub const BOUNCE_SEG: u16 = (BOUNCE_ADDR >> 4) as u16;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -63,11 +60,11 @@ pub unsafe fn render_vga_text(grid: &[[u8; 80]; 25], selected_row: Option<usize>
     let vga = 0x000b_8000 as *mut u16;
     for (row, line) in grid.iter().enumerate() {
         let attr: u16 = if selected_row == Some(row) {
-            0x4f00 // white on red/accent
+            0x4f00
         } else if row == 1 {
-            0x0e00 // bright yellow header
+            0x0e00
         } else {
-            0x0700 // light gray on black
+            0x0700
         };
         for (col, &ch) in line.iter().enumerate() {
             vga.add(row * 80 + col).write_volatile(attr | u16::from(ch));
@@ -85,27 +82,28 @@ pub unsafe fn e820_memory_map() -> ([Region; 32], usize, usize) {
         let buf = BOUNCE_ADDR as *mut u64;
         buf.write_volatile(0);
         buf.add(1).write_volatile(0);
-        buf.add(2).write_volatile(1); // ACPI 3.0 extended attrs = 1
+        buf.add(2).write_volatile(1 << 32);
 
         let mut regs = BiosRegs {
             eax: 0xe820,
             ebx: cont,
             ecx: 24,
-            edx: 0x534d_4150, // "SMAP"
+            edx: 0x534d_4150,
             es: BOUNCE_SEG,
             edi: 0,
             ..Default::default()
         };
         call(0x15, &mut regs);
-        if regs.carry() || regs.eax != 0x534d_4150 {
+        if regs.carry() || regs.eax != 0x534d_4150 || regs.ecx < 20 {
             break;
         }
         let base = buf.read_volatile();
         let len = buf.add(1).read_volatile();
-        let kind = (buf.add(2).read_volatile() & 0xffff_ffff) as u32;
-        if len > 0 && kind == 1 {
+        let descriptor = buf.add(2).read_volatile();
+        let enabled = regs.ecx < 24 || descriptor & (1 << 32) != 0;
+        if enabled && len > 0 && descriptor as u32 == 1 {
             total_bytes = total_bytes.saturating_add(len);
-            // Keep below 4 GiB regions for Lumen's physical arena
+
             if base < (1u64 << 32) {
                 let end = base.saturating_add(len).min(1u64 << 32);
                 if end > base && count < usable.len() {
@@ -152,7 +150,6 @@ pub unsafe fn setup_vbe() -> Option<Video> {
         return None;
     }
 
-    // Copy mode list locally before querying individual modes into BOUNCE_ADDR.
     let mut modes = [0u16; 128];
     let mut mcount = 0usize;
     while mcount < modes.len() {
@@ -182,13 +179,12 @@ pub unsafe fn setup_vbe() -> Option<Video> {
         }
         let info = core::slice::from_raw_parts(buf, 256);
         let attrs = u16::from_le_bytes([info[0], info[1]]);
-        // Require supported (bit 0), graphics (bit 4), linear framebuffer (bit 7).
+
         if (attrs & 0x0091) != 0x0091 {
             continue;
         }
         let memory_model = info[27];
         if memory_model != 6 {
-            // Direct Color only
             continue;
         }
         let width = u16::from_le_bytes([info[18], info[19]]) as u32;
@@ -214,11 +210,13 @@ pub unsafe fn setup_vbe() -> Option<Video> {
             continue;
         }
         let stride = pitch_bytes / px_bytes;
-        if stride < width as usize || stride > 8192 {
+        if stride < width as usize
+            || stride > 8192
+            || fb + pitch_bytes * height as usize > 1usize << 32
+        {
             continue;
         }
 
-        // Prefer higher rank, or on equal rank prefer 32-bit Bgrx/Rgbx.
         let better = match best_mode {
             None => true,
             Some((_, prev)) => {
@@ -237,13 +235,16 @@ pub unsafe fn setup_vbe() -> Option<Video> {
                     format,
                 },
             ));
+            if rank == 0 && px_bytes == 4 {
+                break;
+            }
         }
     }
 
     let (mode, video) = best_mode?;
     let mut set = BiosRegs {
         eax: 0x4f02,
-        ebx: u32::from(mode) | 0x4000, // Linear framebuffer bit 14
+        ebx: u32::from(mode) | 0x4000,
         ..Default::default()
     };
     call(0x10, &mut set);
@@ -253,15 +254,17 @@ pub unsafe fn setup_vbe() -> Option<Video> {
     Some(video)
 }
 
-pub unsafe fn poll_key() -> Option<MenuKey> {
+pub unsafe fn key_pending(wait_for_irq: bool) -> bool {
     let mut peek = BiosRegs {
         eax: 0x0100,
         ..Default::default()
     };
-    call(0x16, &mut peek);
-    if peek.zero() {
-        return None;
-    }
+    let operation = if wait_for_irq { 0 } else { 0x16 };
+    call(operation, &mut peek);
+    !peek.zero()
+}
+
+pub unsafe fn read_key() -> MenuKey {
     let mut read = BiosRegs {
         eax: 0x0000,
         ..Default::default()
@@ -269,7 +272,7 @@ pub unsafe fn poll_key() -> Option<MenuKey> {
     call(0x16, &mut read);
     let scancode = ((read.eax >> 8) & 0xff) as u8;
     let ascii = (read.eax & 0xff) as u8;
-    Some(match (scancode, ascii) {
+    match (scancode, ascii) {
         (0x48, _) => MenuKey::Up,
         (0x50, _) => MenuKey::Down,
         (0x3c, _) => MenuKey::F2,
@@ -278,116 +281,11 @@ pub unsafe fn poll_key() -> Option<MenuKey> {
         (_, 0x20) => MenuKey::Space,
         (_, c) if (b'1'..=b'9').contains(&c) => MenuKey::Digit(c - b'0'),
         _ => MenuKey::Other,
-    })
+    }
 }
 
 pub unsafe fn ticks() -> u32 {
-    let mut regs = BiosRegs {
-        eax: 0x0000,
-        ..Default::default()
-    };
-    call(0x1a, &mut regs);
-    ((regs.ecx & 0xffff) << 16) | (regs.edx & 0xffff)
-}
-
-pub unsafe fn drive_has_edd(drive: u8) -> bool {
-    let mut regs = BiosRegs {
-        eax: 0x4100,
-        ebx: 0x55aa,
-        edx: u32::from(drive),
-        ..Default::default()
-    };
-    call(0x13, &mut regs);
-    !regs.carry() && (regs.ebx & 0xffff) == 0xaa55
-}
-
-unsafe fn int13_read_raw(drive: u8, lba: u64, count: u16) -> bool {
-    let dap = DAP_ADDR as *mut u8;
-    dap.write_bytes(0, 16);
-    *dap = 16;
-    *dap.add(2) = (count & 0xff) as u8;
-    *dap.add(3) = (count >> 8) as u8;
-    // Buffer = BOUNCE_SEG:0x0000
-    *dap.add(4) = 0;
-    *dap.add(5) = 0;
-    *dap.add(6) = (BOUNCE_SEG & 0xff) as u8;
-    *dap.add(7) = (BOUNCE_SEG >> 8) as u8;
-    let lba_bytes = lba.to_le_bytes();
-    for (i, &byte) in lba_bytes.iter().enumerate() {
-        *dap.add(8 + i) = byte;
-    }
-
-    let mut regs = BiosRegs {
-        eax: 0x4200,
-        edx: u32::from(drive),
-        esi: DAP_ADDR as u32,
-        ds: 0,
-        ..Default::default()
-    };
-    call(0x13, &mut regs);
-    !regs.carry()
-}
-
-#[derive(Clone, Copy)]
-pub struct BiosDisk {
-    pub drive: u8,
-    pub is_cd: bool,
-    pub cd_esp_lba: u32,
-}
-
-impl BlockRead for BiosDisk {
-    fn read_sectors(&mut self, mut lba: u64, out: &mut [u8]) -> bool {
-        if out.is_empty() || !out.len().is_multiple_of(SECTOR) {
-            return false;
-        }
-        let mut written = 0usize;
-        let total_sectors = out.len() / SECTOR;
-
-        if !self.is_cd {
-            let mut rem = total_sectors;
-            while rem > 0 {
-                let chunk = rem.min(64); // 32 KiB per BIOS read
-                unsafe {
-                    if !int13_read_raw(self.drive, lba, chunk as u16) {
-                        return false;
-                    }
-                    core::ptr::copy_nonoverlapping(
-                        BOUNCE_ADDR as *const u8,
-                        out.as_mut_ptr().add(written),
-                        chunk * SECTOR,
-                    );
-                }
-                lba += chunk as u64;
-                written += chunk * SECTOR;
-                rem -= chunk;
-            }
-            true
-        } else {
-            // Map 512-byte FAT32 ESP LBAs into 2048-byte El Torito CD blocks starting at cd_esp_lba.
-            let mut rem = total_sectors;
-            while rem > 0 {
-                let cd_block = u64::from(self.cd_esp_lba) + (lba / 4);
-                let sub = (lba % 4) as usize;
-                let max_sub_sectors = 64 - sub; // 16 CD blocks = 64 512B sectors
-                let take = rem.min(max_sub_sectors);
-                let blocks = (sub + take).div_ceil(4);
-                unsafe {
-                    if !int13_read_raw(self.drive, cd_block, blocks as u16) {
-                        return false;
-                    }
-                    core::ptr::copy_nonoverlapping(
-                        (BOUNCE_ADDR + sub * SECTOR) as *const u8,
-                        out.as_mut_ptr().add(written),
-                        take * SECTOR,
-                    );
-                }
-                lba += take as u64;
-                written += take * SECTOR;
-                rem -= take;
-            }
-            true
-        }
-    }
+    (0x046c as *const u32).read_volatile()
 }
 
 pub unsafe fn reboot() -> ! {
@@ -403,7 +301,7 @@ pub unsafe fn shutdown() -> ! {
         outw(0x604, 0x2000);
         outw(0xb004, 0x2000);
     }
-    // Try APM 1.2 power off via BIOS INT 15h
+
     let mut connect = BiosRegs {
         eax: 0x5301,
         ebx: 0,
@@ -428,8 +326,6 @@ pub unsafe fn shutdown() -> ! {
         asm!("cli", "hlt", options(nomem, nostack));
     }
 }
-
-// --- Lightweight QEMU serial logger matching src/hal/io.rs ---
 
 static EMULATED: AtomicBool = AtomicBool::new(false);
 

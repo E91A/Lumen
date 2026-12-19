@@ -5,12 +5,13 @@ import re
 
 from paths import ROOT
 
-def path_flags(target):
+def path_flags(target, extra=()):
     cargo = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
     flags = []
     for path, replacement in ((cargo, "/cargo"), (ROOT.resolve(), "/lumen")):
         for prefix in sorted({str(path), path.as_posix()}):
             flags.append(f"--remap-path-prefix={prefix}={replacement}")
+    flags.extend(extra)
     return ["--config", f"target.{target}.rustflags={json.dumps(flags, ensure_ascii=False)}"]
 
 def check_paths(data):

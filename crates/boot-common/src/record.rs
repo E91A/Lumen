@@ -2,12 +2,12 @@ use crate::sha256::Sha256;
 
 pub const SECTOR: usize = 512;
 pub const BIOS_BOOT_START: u64 = 34;
-pub const BIOS_BOOT_SECTORS: u64 = 512; // 256 KiB BIOS Boot Partition (LBA 34..545)
+pub const BIOS_BOOT_SECTORS: u64 = 512;
 pub const ESP: u64 = 2048;
-pub const ESP_SECTORS: u64 = 131_072; // 64 MiB FAT32 ESP
+pub const ESP_SECTORS: u64 = 131_072;
 pub const DATA: u64 = ESP + ESP_SECTORS;
 pub const MIN_SECTORS: u64 = 72 * 2048;
-pub const MIN_DUAL_DATA_SECTORS: u64 = 8 * 2048; // 8 MiB minimum encrypted data partition
+pub const MIN_DUAL_DATA_SECTORS: u64 = 8 * 2048;
 pub const MEDIA_SECTORS: u64 = 80 * 2048;
 pub const CHUNK: usize = 64 * 1024;
 pub const MAX_EFI: usize = 48 * 1024 * 1024;

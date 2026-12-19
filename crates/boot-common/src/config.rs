@@ -1,5 +1,3 @@
-//! Optional plain-text boot menu configuration (`\EFI\LUMEN\BOOT.CFG`).
-
 pub const MAX_CUSTOM_ENTRIES: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,5 +1,3 @@
-//! Self-contained FIPS 180-4 SHA-256 and IEEE CRC-32 with zero external dependencies.
-
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -45,22 +43,17 @@ impl Sha256 {
             self.block[self.used..self.used + take].copy_from_slice(&data[..take]);
             self.used += take;
             data = &data[take..];
-            if self.used == 64 {
-                let b = self.block;
-                compress(&mut self.state, &b);
-                self.used = 0;
+            if self.used < 64 {
+                return;
             }
+            compress(&mut self.state, &self.block);
         }
-        while data.len() >= 64 {
-            let mut chunk = [0u8; 64];
-            chunk.copy_from_slice(&data[..64]);
-            compress(&mut self.state, &chunk);
-            data = &data[64..];
+        let (blocks, tail) = data.as_chunks::<64>();
+        for block in blocks {
+            compress(&mut self.state, block);
         }
-        if !data.is_empty() {
-            self.block[..data.len()].copy_from_slice(data);
-            self.used = data.len();
-        }
+        self.block[..tail.len()].copy_from_slice(tail);
+        self.used = tail.len();
     }
 
     pub fn finalize(mut self) -> [u8; 32] {
@@ -69,14 +62,12 @@ impl Sha256 {
         self.used += 1;
         if self.used > 56 {
             self.block[self.used..64].fill(0);
-            let b = self.block;
-            compress(&mut self.state, &b);
+            compress(&mut self.state, &self.block);
             self.used = 0;
         }
         self.block[self.used..56].fill(0);
         self.block[56..64].copy_from_slice(&bits.to_be_bytes());
-        let b = self.block;
-        compress(&mut self.state, &b);
+        compress(&mut self.state, &self.block);
         let mut out = [0u8; 32];
         for (i, word) in self.state.iter().enumerate() {
             out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
@@ -91,65 +82,76 @@ impl Sha256 {
     }
 }
 
+#[inline(always)]
+fn round([a, b, c, d, e, f, g, h]: [u32; 8], k: u32, w: u32) -> [u32; 8] {
+    let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+    let ch = g ^ (e & (f ^ g));
+    let t1 = h
+        .wrapping_add(s1)
+        .wrapping_add(ch)
+        .wrapping_add(k)
+        .wrapping_add(w);
+    let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+    let maj = (a & b) | ((a | b) & c);
+    let t2 = s0.wrapping_add(maj);
+    [t1.wrapping_add(t2), a, b, c, d.wrapping_add(t1), e, f, g]
+}
+
 fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
     let mut w = [0u32; 64];
-    for i in 0..16 {
-        w[i] = u32::from_be_bytes([
-            block[i * 4],
-            block[i * 4 + 1],
-            block[i * 4 + 2],
-            block[i * 4 + 3],
-        ]);
+    for (word, bytes) in w.iter_mut().zip(block.as_chunks::<4>().0) {
+        *word = u32::from_be_bytes(*bytes);
     }
     for i in 16..64 {
-        let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-        let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+        let x = w[i - 15];
+        let y = w[i - 2];
+        let s0 = x.rotate_right(7) ^ x.rotate_right(18) ^ (x >> 3);
+        let s1 = y.rotate_right(17) ^ y.rotate_right(19) ^ (y >> 10);
         w[i] = w[i - 16]
             .wrapping_add(s0)
             .wrapping_add(w[i - 7])
             .wrapping_add(s1);
     }
-
-    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
-    for i in 0..64 {
-        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let ch = (e & f) ^ ((!e) & g);
-        let t1 = h
-            .wrapping_add(s1)
-            .wrapping_add(ch)
-            .wrapping_add(K[i])
-            .wrapping_add(w[i]);
-        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let maj = (a & b) ^ (a & c) ^ (b & c);
-        let t2 = s0.wrapping_add(maj);
-
-        h = g;
-        g = f;
-        f = e;
-        e = d.wrapping_add(t1);
-        d = c;
-        c = b;
-        b = a;
-        a = t1.wrapping_add(t2);
+    let mut v = *state;
+    for (k, words) in K.as_chunks::<8>().0.iter().zip(w.as_chunks::<8>().0) {
+        v = round(v, k[0], words[0]);
+        v = round(v, k[1], words[1]);
+        v = round(v, k[2], words[2]);
+        v = round(v, k[3], words[3]);
+        v = round(v, k[4], words[4]);
+        v = round(v, k[5], words[5]);
+        v = round(v, k[6], words[6]);
+        v = round(v, k[7], words[7]);
     }
-    state[0] = state[0].wrapping_add(a);
-    state[1] = state[1].wrapping_add(b);
-    state[2] = state[2].wrapping_add(c);
-    state[3] = state[3].wrapping_add(d);
-    state[4] = state[4].wrapping_add(e);
-    state[5] = state[5].wrapping_add(f);
-    state[6] = state[6].wrapping_add(g);
-    state[7] = state[7].wrapping_add(h);
+    for (dst, word) in state.iter_mut().zip(v) {
+        *dst = dst.wrapping_add(word);
+    }
 }
 
-pub fn crc32(data: &[u8]) -> u32 {
-    let mut crc = 0xffff_ffffu32;
-    for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+const CRC_TABLE: [u32; 256] = {
+    let mut table = [0; 256];
+    let mut i = 0;
+    while i < table.len() {
+        let mut word = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            word = (word >> 1) ^ (0xedb8_8320 & (word & 1).wrapping_neg());
+            bit += 1;
         }
+        table[i] = word;
+        i += 1;
+    }
+    table
+};
+
+pub fn crc32(data: &[u8]) -> u32 {
+    crc32_extend(0, data)
+}
+
+pub(crate) fn crc32_extend(previous: u32, data: &[u8]) -> u32 {
+    let mut crc = !previous;
+    for &byte in data {
+        crc = (crc >> 8) ^ CRC_TABLE[(crc as u8 ^ byte) as usize];
     }
     !crc
 }
@@ -195,5 +197,24 @@ mod tests {
     #[test]
     fn crc32_matches_ieee_check_value() {
         assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+    }
+
+    #[test]
+    fn streaming_matches_standard_multi_block_vector() {
+        let mut hash = Sha256::new();
+        let data = [b'a'; 1000];
+        for _ in 0..1000 {
+            hash.update(&data[..63]);
+            hash.update(&[]);
+            hash.update(&data[63..]);
+        }
+        assert_eq!(
+            hash.finalize(),
+            [
+                0xcd, 0xc7, 0x6e, 0x5c, 0x99, 0x14, 0xfb, 0x92, 0x81, 0xa1, 0xc7, 0xe2, 0x84, 0xd7,
+                0x3e, 0x67, 0xf1, 0x80, 0x9a, 0x48, 0xa4, 0x97, 0x20, 0x0e, 0x04, 0x6d, 0x39, 0xcc,
+                0xc7, 0x11, 0x2c, 0xd0,
+            ]
+        );
     }
 }
