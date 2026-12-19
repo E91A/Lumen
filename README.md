@@ -1,6 +1,6 @@
 # Lumen
 
-A small, experimental x86-64 operating system with its own UEFI startup, kernel, desktop, installer and Windows application runtime. The CPU executes compatible 32-bit and 64-bit Windows programs directly in user mode. Lumen implements a subset of Win32 and the Microsoft C runtime. **Most Windows software and hardware drivers still require functionality Lumen lacks.**
+A small, experimental x86-64 operating system with its own Legacy BIOS and UEFI bootloaders, interactive boot menu, dual-boot installer, kernel, desktop, and Windows application runtime. The CPU executes compatible 32-bit and 64-bit Windows programs directly in user mode. Lumen implements a subset of Win32 and the Microsoft C runtime. **Most Windows software and hardware drivers still require functionality Lumen lacks.**
 
 ![Lumen desktop running in a virtual PC](docs/screens/desktop.png)
 
@@ -16,23 +16,23 @@ Lumen starts with 128 MiB of guest RAM and uses hardware acceleration where avai
 
 ## Start with the ISO
 
-1. Attach `out/Lumen.iso` to an isolated x86-64 UEFI virtual machine. Use 128 MiB of RAM, one modern CPU with NX and RDRAND, a standard VGA framebuffer, and a PS/2 keyboard and mouse. The test suite uses QEMU and EDK II. The image is unsigned. Use a disposable VM whose firmware allows unsigned development images.
-2. Boot the virtual optical drive. In Setup, select **Try without installing** with the arrow keys and press Enter. Press F2 in Setup or at sign-in to switch between US and French keyboard layouts.
+1. Attach `out/Lumen.iso` to an isolated x86-64 UEFI or Legacy BIOS virtual machine. Use 128 MiB of RAM, one modern CPU with NX and RDRAND, a standard VGA framebuffer, and a PS/2 keyboard and mouse. The test suite uses QEMU with EDK II (UEFI) and SeaBIOS (Legacy BIOS). The image is unsigned. Use a disposable VM whose firmware allows unsigned development images.
+2. Boot the virtual optical drive. The **Lumen Boot Manager** appears with a 3-second countdown (press any key to pause, Up/Down to select, `F2` to toggle US/French keyboard layout, `Enter` to boot). Pick **Lumen Setup**, **Lumen (Try without installing)**, **Lumen (Safe graphics)**, or any detected Windows/Linux/other OS entry.
 3. Press **Ctrl + E** for Files, open **Programs**, and double-click `stopwatch.exe`. Press **Ctrl + T**, type `greet.exe` and press Enter. Both applications run on Lumen. Press **Ctrl + Shift + Esc** to see running programs and memory use.
 4. Press **Ctrl + B** for Browser, then **Ctrl + L**. Type a domain or search terms and press Enter. Eligible sites run scripts and load permitted resources automatically. The browser blocks known trackers. Select the green shield or press **Ctrl + I** on a web page to see which tracking rules matched or change page permissions. Choose **Work offline** to disconnect, or try the local unit converter. Read [browser capabilities and limits](docs/browser.md) before going online.
 
-`out/Lumen.img` is the same setup environment on an 80 MiB raw GPT disk. Attach it as a separate read-only virtual hard drive in place of the ISO. Both formats start independently of the tools in this directory.
+`out/Lumen.img` is the same setup environment on an 80 MiB hybrid BIOS/UEFI raw GPT disk. Attach it as a separate read-only virtual hard drive in place of the ISO. Both formats start independently of the tools in this directory under either UEFI or Legacy BIOS.
 
-**Use a disposable virtual PC.** Physical machines are untested. Keep real disks, personal files and credentials out of the VM. There is no supported upgrade, recovery or dual-boot path. The kernel, web engine, drivers and file readers are under development.
+**Use a disposable virtual PC.** Physical machines are untested. Keep real disks, personal files and credentials out of the VM. Dual-boot installation into unallocated space on existing GPT and MBR test disks is supported (existing OS partitions are left untouched), but there is still no supported upgrade or password-recovery path. The kernel, web engine, drivers and file readers are under development.
 
-## Keep a profile
+## Keep a profile & dual boot
 
 ![Setup on the installer](docs/screens/setup.png)
 
-- Add a new, empty 128 MiB virtual disk to the VM, keeping the installer attached. Use IDE, AHCI, NVMe or VirtIO block with 512-byte logical sectors. A VirtIO target must support cache flushes.
-- Select **Install Lumen**. Verify the controller, size and target. Type `INSTALL` only for that blank test disk. Setup checks the entire disk for existing data before writing and verifies the installation.
+- Add a blank virtual disk (at least 128 MiB) or an existing GPT/MBR disk with unallocated free space (at least 72 MiB, or 8 MiB if reusing an existing FAT32 ESP with space) alongside the installer. Use IDE, AHCI, NVMe or VirtIO block with 512-byte logical sectors. A VirtIO target must support cache flushes.
+- Select **Install Lumen**. Verify the controller, size, install mode (**Blank drive**, **Dual GPT**, or **Dual MBR**), and target. Type `INSTALL` to confirm. Blank installs verify every sector is empty; dual-boot installs write strictly into unallocated space, coexist on existing FAT32 ESPs (backing up any prior `\EFI\BOOT\BOOTX64.EFI` to `\EFI\BOOT\PREVBOOT.EFI`), and preserve existing OS partitions and VBRs untouched.
 - Choose **Set up my profile**. Set a unique passphrase of 12 to 96 printable ASCII characters. Re-enter it to confirm. Select the matching keyboard layout on later boots.
-- Press **Ctrl + N** to write a note and **Ctrl + S** to save. Press **Ctrl + Alt + L** to lock. Use the power menu for a clean shutdown. Detach the installer before booting the new disk.
+- Press **Ctrl + N** to write a note and **Ctrl + S** to save. Press **Ctrl + Alt + L** to lock. Use the power menu for a clean shutdown. Detach the installer before booting the new disk. On later boots, the Lumen Boot Manager auto-detects Lumen and other OSes (Windows Boot Manager, Linux/GRUB/systemd-boot, and BIOS partitions) across drives and supports optional custom entries in `\EFI\LUMEN\BOOT.CFG`.
 
 Lumen encrypts an installed profile's notes, preferences and explicitly saved programs. The boot files remain readable. The password stays in Lumen. There is no external key file and no password reset. Losing the passphrase means losing access to the profile. See the [security model](docs/security.md).
 
@@ -48,7 +48,7 @@ For command-line arguments, select the directory in Files, open Terminal and typ
 
 ## Optional Windows development tools
 
-With Python 3.13 and Pillow installed, run `python tools/setup.py` once to prepare a private QEMU installation. Then run `python tools/launch.py --live` to try the desktop or `python tools/launch.py` to use the 128 MiB file `out/Lumen-PC.img`. The latter starts Setup on first use and boots the installed system on later runs. **Start Lumen.cmd** is a shortcut for that command. Press [Ctrl + Alt + G](https://www.qemu.org/docs/master/system/keys.html) to release QEMU's mouse.
+With Python 3.13 and Pillow installed, run `python tools/setup.py` once to prepare a private QEMU installation. Then run `python tools/launch.py --live` (or add `--firmware bios` for Legacy SeaBIOS) to try the desktop, or `python tools/launch.py` to use the 128 MiB file `out/Lumen-PC.img`. The latter starts Setup on first use and boots the installed system on later runs. **Start Lumen.cmd** is a shortcut for that command. Press [Ctrl + Alt + G](https://www.qemu.org/docs/master/system/keys.html) to release QEMU's mouse.
 
 To create **Lumen - QEMU.cmd** on your own Windows desktop, run `python tools/desktop.py`. If the installed kernel differs from the current build, press Enter to try the latest live build or choose **2** to start your saved installation. The existing disk is never updated automatically.
 

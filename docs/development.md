@@ -30,7 +30,8 @@ The Windows shortcut can be installed with `python tools/desktop.py`. It points 
 
 | Layer | Responsibility |
 | --- | --- |
-| [Boot and hardware](../src/hal) | UEFI entry and memory handoff, PCI, display, input, audio, storage and network devices |
+| [Bootloaders](../crates/boot-common), [UEFI](../crates/boot-uefi), [BIOS](../crates/boot-bios) | Shared Boot ABI, PE32+ relocator, interactive boot menu, UEFI/BIOS OS discovery and chainloading, MBR/El Torito/VBE/E820 startup |
+| [Boot and hardware](../src/hal) | Unified kernel entry (`lumen_boot_entry`), PCI, display, input, audio, storage and network devices |
 | [CPU support](../src/arch) | Descriptor tables, page mappings, interrupts, faults, context changes and the scheduler clock |
 | [Session](../src/session.rs) | Input dispatch, device polling, user processes, redraw and lifetime of the active profile |
 | [Storage](../src/storage) and [profile](../src/profile) | Blank disk checks, setup, partition tables, filesystem readers, encrypted records and recovery |
