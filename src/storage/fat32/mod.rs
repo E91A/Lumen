@@ -1,5 +1,6 @@
 mod chain;
 mod names;
+pub mod write;
 
 use super::{
     files::{u16_at, u32_at, Block, Directory, Entry, Kind, Name, Reader, MAX_FILE},

@@ -23,7 +23,7 @@ SOURCE_FOLDERS = {
     "src": {".rs", ".S", ".txt"},
     "samples": {".c", ".h"},
     "tests": {".rs"},
-    "crates": {".rs", ".c", ".h", ".asm", ".js", ".lock", ".toml"},
+    "crates": {".rs", ".c", ".h", ".asm", ".S", ".js", ".lock", ".toml"},
     "tools": {".rs", ".py", ".cs", ".csproj", ".lock", ".toml"},
     "assets": {".rs", ".svg", ".ttf", ".txt", ".png", ".html"},
 }

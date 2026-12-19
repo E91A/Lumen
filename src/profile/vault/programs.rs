@@ -42,7 +42,7 @@ impl Vault {
         out: &mut [u8],
     ) -> Result<usize, Error> {
         let app = profile.programs.get(slot).ok_or(Error::Verification)?;
-        let lba = library::location(slot, device.sectors()).ok_or(Error::Verification)?;
+        let lba = library::location_in(slot, self.region).ok_or(Error::Verification)?;
         let body = out
             .get_mut(..app.bytes.next_multiple_of(SECTOR))
             .ok_or(Error::Full)?;
@@ -103,7 +103,7 @@ impl Vault {
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Full)?;
-        let lba = library::location(slot, device.sectors()).ok_or(Error::Full)?;
+        let lba = library::location_in(slot, self.region).ok_or(Error::Full)?;
         let body = file
             .buffer
             .get_mut(..file.length.next_multiple_of(SECTOR))

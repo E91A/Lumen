@@ -7,17 +7,19 @@ mod gpt;
 mod install;
 mod ntfs;
 mod partitions;
+pub mod plan;
 mod record;
 
-pub use install::{candidate, install, recognize, Progress};
-pub use record::{BootKind, Record, MAX_EFI};
-pub const SECTOR: usize = 512;
-pub const ESP: u64 = 2048;
-pub const ESP_SECTORS: u64 = 131_072;
-pub const DATA: u64 = ESP + ESP_SECTORS;
-pub const MIN_SECTORS: u64 = 72 * 2048;
-pub const MEDIA_SECTORS: u64 = 80 * 2048;
-pub const CHUNK: usize = 64 * 1024;
+pub use install::{
+    candidate, install, install_payloads, install_with_plan, patch_mbr, recognize, BootPayloads,
+    Progress,
+};
+pub use lumen_boot_common::{
+    BIOS_BOOT_SECTORS, BIOS_BOOT_START, CHUNK, DATA, ESP, ESP_SECTORS, MEDIA_SECTORS,
+    MIN_DUAL_DATA_SECTORS, MIN_SECTORS, SECTOR,
+};
+pub use plan::{inspect, InstallMode};
+pub use record::{BootKind, DataRegion, DiskLayout, Record, MAX_EFI};
 pub type Id = [u8; 16];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

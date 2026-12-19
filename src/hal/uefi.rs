@@ -1,29 +1,31 @@
+pub use lumen_boot_common::{
+    Boot, Firmware, KernelHeader, Region, Video, ABI_VERSION, BOOT_BANKS, BOOT_MAGIC, EXTRA_BANKS,
+    FIXED_PAGES, FLAG_FORCE_LIVE, FLAG_FRENCH_KBD, FLAG_SAFE_VIDEO, KERNEL_MAGIC, MAX_BANKS, PAGE,
+    STACK_PAGES,
+};
+
+pub const EMBEDDED_MBR: &[u8] = include_bytes!("../../out/boot/mbr.bin");
+pub const EMBEDDED_STAGE2: &[u8] = include_bytes!("../../out/boot/stage2.bin");
+pub const EMBEDDED_UEFI_BOOT: &[u8] = include_bytes!("../../out/boot/bootx64.efi");
+
 mod media;
 use super::io;
 use crate::log;
 use core::{arch::asm, ptr::null_mut};
 use lumen::devices::pixel::Format;
-pub use lumen::pages::firmware::Region;
 use lumen::pages::firmware::{self, Descriptor};
-use lumen::storage::{BootKind, Record};
+use lumen::storage::BootKind;
 type Handle = usize;
 type Status = usize;
 const ERROR: usize = 1 << 63;
 const UNSUPPORTED: Status = ERROR | 3;
-pub const BOOT_BANKS: usize = 5;
-const EXTRA_BANKS: usize = 8;
-pub const MAX_BANKS: usize = BOOT_BANKS + EXTRA_BANKS;
 const TARGET_BYTES: usize = 96 * 1024 * 1024;
 const ARENA_MIB: [usize; 32] = [
     112, 96, 80, 72, 64, 56, 48, 44, 40, 36, 32, 28, 26, 24, 22, 20, 19, 18, 16, 14, 12, 11, 10, 9,
     8, 7, 6, 5, 4, 3, 2, 1,
 ];
 
-pub const STACK_PAGES: usize = 512;
-const PAGE: usize = 4096;
 const MAP_PAGES: usize = 64;
-
-pub const FIXED_PAGES: usize = 2 + STACK_PAGES;
 const _: () = assert!(MAP_PAGES <= FIXED_PAGES && core::mem::size_of::<Boot>() <= PAGE);
 
 #[repr(C)]
@@ -120,28 +122,6 @@ struct Info {
     format: u32,
     masks: [u32; 4],
     stride: u32,
-}
-
-#[derive(Clone, Copy)]
-pub struct Video {
-    pub address: usize,
-    pub width: usize,
-    pub height: usize,
-    pub stride: usize,
-    pub format: Format,
-}
-
-#[derive(Clone, Copy)]
-pub struct Boot {
-    pub image: usize,
-    pub image_bytes: usize,
-    pub banks: [Region; MAX_BANKS],
-    pub source_bank: usize,
-    pub stack: usize,
-    pub video: Video,
-    pub memory_mib: usize,
-    pub record: Record,
-    pub source_bytes: usize,
 }
 
 unsafe fn graphics(bs: &BootServices) -> Option<Video> {
@@ -312,6 +292,10 @@ unsafe fn prepare(image: Handle, system: *const SystemTable) -> Option<(Boot, us
     }
     log!("UEFI mode={:?} verified=true", record.kind);
     let boot = Boot {
+        magic: BOOT_MAGIC,
+        firmware: Firmware::Uefi,
+        _pad0: [0; 3],
+        flags: 0,
         record,
         source_bytes,
         image: (*loaded).base,

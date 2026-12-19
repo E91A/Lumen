@@ -1,4 +1,4 @@
-use super::{Action, Page, Setup, VISIBLE};
+use super::{Action, DriveMode, Page, Setup, VISIBLE};
 use crate::{
     storage::Progress,
     text,
@@ -97,25 +97,37 @@ impl Setup {
         let (heading, first, second, go, back) = match self.page {
             Page::Welcome => (
                 "Welcome to Lumen",
-                "Install on a blank drive or explore the desktop",
-                "without saving anything to disk.",
+                "Install standalone or dual-boot alongside another OS,",
+                "or explore the desktop without saving to disk.",
                 "Install Lumen",
                 "Try without installing",
             ),
             Page::Choose => (
                 "Choose a drive",
-                "Only a blank drive can be used. Lumen will check",
-                "every sector before writing.",
+                "Select a blank drive or a GPT/MBR drive with free",
+                "space. Existing OS partitions stay untouched.",
                 "Continue",
                 "Back",
             ),
-            Page::Confirm => (
-                "Confirm installation",
-                "Lumen will create a system partition and a private",
-                "data partition on this drive.",
-                "Check and install",
-                "Choose another drive",
-            ),
+            Page::Confirm => {
+                let mode = self.choices[self.selected].mode;
+                match mode {
+                    DriveMode::Blank => (
+                        "Confirm installation",
+                        "Lumen will create hybrid BIOS/UEFI boot and private",
+                        "data partitions on this blank drive.",
+                        "Check and install",
+                        "Choose another drive",
+                    ),
+                    DriveMode::DualGpt(_) | DriveMode::DualMbr(_) => (
+                        "Confirm dual-boot install",
+                        "Lumen will install strictly into unallocated space",
+                        "and keep existing OS partitions untouched.",
+                        "Install alongside OS",
+                        "Choose another drive",
+                    ),
+                }
+            }
             Page::Installing(Progress::Checking(_)) => (
                 "Checking the drive",
                 "Lumen is looking for existing data.",
@@ -265,15 +277,28 @@ impl Setup {
                         Font::Strong,
                         T.ink,
                     );
-                    let size = text!(36, "{} MiB", drive.mib);
+                    let size = match drive.mode {
+                        DriveMode::Blank => text!(48, "{} MiB", drive.mib),
+                        DriveMode::DualGpt(n) => {
+                            text!(48, "{} MiB · Keep {} GPT part(s)", drive.free_mib, n)
+                        }
+                        DriveMode::DualMbr(n) => {
+                            text!(48, "{} MiB · Keep {} MBR part(s)", drive.free_mib, n)
+                        }
+                    };
                     c.text(row.x + 13, row.y + 24, size.as_str(), Font::Small, T.muted);
+                    let badge = if !drive.eligible {
+                        "Unavailable"
+                    } else {
+                        match drive.mode {
+                            DriveMode::Blank => "Check drive",
+                            DriveMode::DualGpt(_) => "Dual GPT",
+                            DriveMode::DualMbr(_) => "Dual MBR",
+                        }
+                    };
                     c.label(
                         row.at(row.w - 107, 0, 103, row.h),
-                        if drive.eligible {
-                            "Check drive"
-                        } else {
-                            "Unavailable"
-                        },
+                        badge,
                         Font::SmallBold,
                         if drive.eligible { T.accent } else { T.muted },
                     );

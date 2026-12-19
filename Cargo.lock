@@ -655,12 +655,17 @@ dependencies = [
  "chacha20poly1305 0.10.1",
  "getrandom 0.4.4",
  "hkdf",
+ "lumen-boot-common",
  "lumen-internet",
  "lumen-page-wire",
  "sha2 0.10.9",
  "sha2 0.11.3",
  "zeroize",
 ]
+
+[[package]]
+name = "lumen-boot-common"
+version = "0.1.0"
 
 [[package]]
 name = "lumen-internet"

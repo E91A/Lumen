@@ -9,15 +9,20 @@ use crate::{
         io,
         pci::Bus,
         storage::{self, Drive, Drives},
-        uefi::Boot,
+        uefi::{
+            Boot, EMBEDDED_MBR, EMBEDDED_STAGE2, EMBEDDED_UEFI_BOOT, FLAG_FORCE_LIVE,
+            FLAG_FRENCH_KBD,
+        },
     },
     log,
 };
 use lumen::{
     input::Key,
     profile::{vault, Profile},
-    setup::{Choice, Page, Request, Setup},
-    storage::{self as layout, BootKind, Device, Error, Progress, Record},
+    setup::{Choice, DriveMode, Page, Request, Setup},
+    storage::{
+        self as layout, BootKind, BootPayloads, Device, Error, InstallMode, Progress, Record,
+    },
     ui::{Point, Rect},
 };
 
@@ -114,19 +119,38 @@ impl<'a> Screen<'a> {
         }
     }
 
-    fn list(&mut self, drives: &mut Drives) {
+    fn list(&mut self, drives: &mut Drives, kernel_bytes: usize) {
         let mut choices = [Choice::default(); storage::MAX_DRIVES];
         let mut count = 0;
         for (slot, d) in drives.iter_mut().enumerate() {
             let Some(disk) = d else {
                 continue;
             };
-            let check = layout::candidate(disk);
+            let check = layout::inspect(disk, kernel_bytes);
             log!("SETUP drive={} check={:?}", disk.name, check);
+            let (mode, free_mib) = match check {
+                Ok(plan) => {
+                    let m = match plan {
+                        InstallMode::BlankStandalone => DriveMode::Blank,
+                        InstallMode::DualBootGpt {
+                            existing_partitions,
+                            ..
+                        } => DriveMode::DualGpt(existing_partitions),
+                        InstallMode::DualBootMbr {
+                            existing_partitions,
+                            ..
+                        } => DriveMode::DualMbr(existing_partitions),
+                    };
+                    (m, plan.free_mib(disk.sectors()))
+                }
+                Err(_) => (DriveMode::Blank, 0),
+            };
             choices[count] = Choice {
                 port: disk.name,
                 model: disk.model,
                 mib: disk.sectors() / 2048,
+                free_mib,
+                mode,
                 eligible: check.is_ok(),
                 slot,
             };
@@ -139,9 +163,15 @@ impl<'a> Screen<'a> {
 
     fn install(&mut self, disk: &mut Drive, source: &[u8]) -> Result<Record, Error> {
         let id = entropy::id().ok_or(Error::Unsupported)?;
-        let record = Record::new(BootKind::Installed, id, source).ok_or(Error::Verification)?;
-        log!("SETUP checking {}", disk.name);
-        layout::install(disk, &record, source, |progress| {
+        let mode = layout::inspect(disk, source.len())?;
+        let payloads = BootPayloads {
+            mbr: EMBEDDED_MBR,
+            stage2: EMBEDDED_STAGE2,
+            uefi_boot: EMBEDDED_UEFI_BOOT,
+            kernel: source,
+        };
+        log!("SETUP checking {} mode={:?}", disk.name, mode);
+        let record = layout::install_with_plan(disk, mode, id, &payloads, |progress| {
             if matches!(progress, Progress::Checking(_)) {
                 for _ in 0..32 {
                     match self.input.poll(self.form.french()) {
@@ -169,7 +199,11 @@ impl<'a> Screen<'a> {
             }
             true
         })?;
-        log!("SETUP installed={} verified=true", disk.name);
+        log!(
+            "SETUP installed={} verified=true layout={:?}",
+            disk.name,
+            record.layout
+        );
         Ok(record)
     }
 
@@ -249,6 +283,15 @@ pub(super) fn start(
         };
     }
     let mut screen = Screen::new(display, input, Page::Welcome);
+    if boot.has_flag(FLAG_FRENCH_KBD) {
+        screen.form.set_french(true);
+    }
+    if boot.record.kind == BootKind::Setup && boot.has_flag(FLAG_FORCE_LIVE) {
+        log!("SETUP live");
+        let mut profile = Profile::default();
+        profile.preferences.french = screen.form.french();
+        return (None, profile, None);
+    }
     let mut drives: Option<Drives> = None;
     let mut system = None;
     if boot.record.kind == BootKind::Installed {
@@ -272,7 +315,13 @@ pub(super) fn start(
                     .failure("Insufficient memory for encrypted storage.");
                 continue;
             }
-            match vault::fresh(&mut drive) {
+            let Some(region) = record.data_region(drive.sectors()) else {
+                screen
+                    .form
+                    .failure("Could not locate the Lumen data partition.");
+                continue;
+            };
+            match vault::fresh_at(&mut drive, region) {
                 Ok(initial) => {
                     let mut disk = Disk::sealed(drive, record);
                     if let Some(profile) =
@@ -303,8 +352,11 @@ pub(super) fn start(
                     );
                     continue;
                 }
-                screen
-                    .list(drives.get_or_insert_with(|| storage::discover(bus, controllers, arena)));
+                let kernel_len = arena.installer().len();
+                screen.list(
+                    drives.get_or_insert_with(|| storage::discover(bus, controllers, arena)),
+                    kernel_len,
+                );
             }
             Request::Install(slot) if boot.record.kind == BootKind::Setup => {
                 if !arena.can_install() {
@@ -330,7 +382,10 @@ pub(super) fn start(
                             system = available[slot].take().map(|d| (d, record));
                         }
                     }
-                    Err(Error::Interrupted) => screen.list(available),
+                    Err(Error::Interrupted) => {
+                        let kernel_len = arena.installer().len();
+                        screen.list(available, kernel_len);
+                    }
                     Err(error) => {
                         log!("SETUP refused={:?}", error);
                         screen.form.failure(match error {

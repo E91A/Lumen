@@ -3,7 +3,7 @@ use super::{
     journal::{self, SECTOR, SLOT},
     Profile,
 };
-use crate::storage::{Device, Id, DATA};
+use crate::storage::{DataRegion, Device, Id, DATA};
 pub use argon2::Block;
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::{aead::AeadInPlace, KeyInit, Tag, XChaCha20Poly1305, XNonce};
@@ -32,13 +32,17 @@ pub enum Error {
 
 pub struct Vault {
     disk: Id,
+    region: DataRegion,
     key: Zeroizing<[u8; 32]>,
     generation: u64,
 }
 
-pub fn fresh(device: &mut impl Device) -> Result<bool, Error> {
+pub fn fresh_at(device: &mut impl Device, region: DataRegion) -> Result<bool, Error> {
+    if region.sectors < 2 * SLOT_SECTORS {
+        return Err(Error::Io);
+    }
     let mut slot = [0; SLOT + SECTOR];
-    for start in [DATA, DATA + SLOT_SECTORS] {
+    for start in [region.start, region.start + SLOT_SECTORS] {
         device.read(start, &mut slot).map_err(|_| Error::Io)?;
         if slot.iter().any(|&b| b != 0) {
             return Ok(false);
@@ -47,15 +51,27 @@ pub fn fresh(device: &mut impl Device) -> Result<bool, Error> {
     Ok(true)
 }
 
+pub fn fresh(device: &mut impl Device) -> Result<bool, Error> {
+    fresh_at(
+        device,
+        DataRegion::new(DATA, device.sectors().saturating_sub(DATA)),
+    )
+}
+
 impl Vault {
-    fn derive(disk: Id, password: &[u8], memory: &mut [Block]) -> Result<Self, Error> {
+    fn derive(
+        disk: Id,
+        region: DataRegion,
+        password: &[u8],
+        memory: &mut [Block],
+    ) -> Result<Self, Error> {
         if !(MIN_PASSWORD..=MAX_PASSWORD).contains(&password.len())
             || !password.iter().all(|b| (32..=126).contains(b))
             || password.iter().all(|b| *b == b' ')
         {
             return Err(Error::Password);
         }
-        if disk == [0; 16] || memory.len() != MEMORY_KIB {
+        if disk == [0; 16] || memory.len() != MEMORY_KIB || region.sectors < 2 * SLOT_SECTORS {
             return Err(Error::Derivation);
         }
         let params =
@@ -69,6 +85,7 @@ impl Vault {
         result.map_err(|_| Error::Derivation)?;
         Ok(Self {
             disk,
+            region,
             key,
             generation: 0,
         })
@@ -104,6 +121,23 @@ impl Vault {
         ((generation - 1) % 2 == index).then_some((generation, profile))
     }
 
+    pub fn create_at(
+        device: &mut impl Device,
+        disk: Id,
+        region: DataRegion,
+        password: &[u8],
+        memory: &mut [Block],
+        profile: &Profile,
+        nonce: [u8; 24],
+    ) -> Result<Self, Error> {
+        if !fresh_at(device, region)? {
+            return Err(Error::Occupied);
+        }
+        let mut vault = Self::derive(disk, region, password, memory)?;
+        vault.save(device, profile, nonce)?;
+        Ok(vault)
+    }
+
     pub fn create(
         device: &mut impl Device,
         disk: Id,
@@ -112,26 +146,23 @@ impl Vault {
         profile: &Profile,
         nonce: [u8; 24],
     ) -> Result<Self, Error> {
-        if !fresh(device)? {
-            return Err(Error::Occupied);
-        }
-        let mut vault = Self::derive(disk, password, memory)?;
-        vault.save(device, profile, nonce)?;
-        Ok(vault)
+        let region = DataRegion::new(DATA, device.sectors().saturating_sub(DATA));
+        Self::create_at(device, disk, region, password, memory, profile, nonce)
     }
 
-    pub fn open(
+    pub fn open_at(
         device: &mut impl Device,
         disk: Id,
+        region: DataRegion,
         password: &[u8],
         memory: &mut [Block],
     ) -> Result<(Self, Profile), Error> {
-        let mut vault = Self::derive(disk, password, memory)?;
+        let mut vault = Self::derive(disk, region, password, memory)?;
         let mut newest = None;
         let mut header = [0; SECTOR];
         let mut body = Zeroizing::new([0; SLOT]);
         for index in 0..2 {
-            let start = DATA + SLOT_SECTORS * index;
+            let start = region.start + SLOT_SECTORS * index;
             device.read(start, &mut header).map_err(|_| Error::Io)?;
             device.read(start + 1, &mut *body).map_err(|_| Error::Io)?;
             if let Some((n, profile)) = vault.decode(index, &header, &mut body) {
@@ -142,6 +173,16 @@ impl Vault {
             }
         }
         Ok((vault, newest.ok_or(Error::Locked)?))
+    }
+
+    pub fn open(
+        device: &mut impl Device,
+        disk: Id,
+        password: &[u8],
+        memory: &mut [Block],
+    ) -> Result<(Self, Profile), Error> {
+        let region = DataRegion::new(DATA, device.sectors().saturating_sub(DATA));
+        Self::open_at(device, disk, region, password, memory)
     }
 
     pub fn save(
@@ -155,9 +196,10 @@ impl Vault {
         }
         let next = self.generation.checked_add(1).ok_or(Error::Full)?;
         let index = self.generation % 2;
-        let start = DATA + index * SLOT_SECTORS;
+        let base = self.region.start;
+        let start = base + index * SLOT_SECTORS;
         let mut header = [0; SECTOR];
-        for lba in [DATA, DATA + SLOT_SECTORS] {
+        for lba in [base, base + SLOT_SECTORS] {
             device.read(lba, &mut header).map_err(|_| Error::Io)?;
             if header[32..56] == nonce {
                 return Err(Error::Random);

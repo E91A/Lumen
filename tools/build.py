@@ -7,6 +7,7 @@ from assets import prepare
 import optical
 import web_engine
 import distribution
+from boot import MBR_BIN, STAGE2_BIN, UEFI_BOOT_BIN, build_bootloaders
 
 from guard import image_digest
 from compiler import path_flags, check_paths
@@ -24,12 +25,16 @@ def build(diagnostics=False, app=(), kernel_only=False, quick=False, trace_apps=
             not (ROOT / "out/bundle.rs").is_file()
             or not MEDIA.is_file()
             or not web_engine.BINARY.is_file()
+            or not MBR_BIN.is_file()
+            or not STAGE2_BIN.is_file()
+            or not UEFI_BOOT_BIN.is_file()
         ):
             raise ValueError("Perform a complete build first.")
     else:
         prepare()
         bundle(app)
         web_engine.build()
+        build_bootloaders()
     features = "diagnostics" if diagnostics else "kernel"
     if trace_apps:
         if not quick or diagnostics:
@@ -93,7 +98,11 @@ def build(diagnostics=False, app=(), kernel_only=False, quick=False, trace_apps=
     for output, kind in outputs:
         with tempfile.TemporaryDirectory(dir=output.parent) as temp:
             image = Path(temp) / output.name
-            subprocess.run([MEDIA, kind, binary, image], cwd=ROOT, check=True)
+            subprocess.run(
+                [MEDIA, kind, binary, image, MBR_BIN, STAGE2_BIN, UEFI_BOOT_BIN],
+                cwd=ROOT,
+                check=True,
+            )
             digest = image_digest(image)
             manifest = image.with_suffix(".sha256")
             manifest.write_text(digest + "\n", encoding="ascii")

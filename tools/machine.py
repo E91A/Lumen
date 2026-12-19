@@ -42,15 +42,24 @@ def validate_lab(path: Path):
             raise ValueError("Invalid disposable test disk.")
 
 def boot_info(record: bytes, kind: int) -> tuple[int, bytes] | None:
-    if (
-        len(record) != 512
-        or record[:8] != b"LUMENC02"
-        or record[8] != kind
-        or any(record[9:12])
-        or not any(record[12:28])
-        or any(record[96:])
-        or record[64:96] != hashlib.sha256(record[:64]).digest()
-    ):
+    if len(record) != 512 or record[8] != kind or not any(record[12:28]):
+        return None
+    if record[:8] == b"LUMENC02":
+        if (
+            any(record[9:12])
+            or any(record[96:])
+            or record[64:96] != hashlib.sha256(record[:64]).digest()
+        ):
+            return None
+    elif record[:8] == b"LUMENC03":
+        if (
+            record[11] != 0
+            or any(record[88:96])
+            or any(record[128:])
+            or record[96:128] != hashlib.sha256(record[:96]).digest()
+        ):
+            return None
+    else:
         return None
     size = int.from_bytes(record[28:32], "little")
     if 512 <= size <= 48 * 1024 * 1024:

@@ -40,11 +40,21 @@ pub enum Request {
     Shutdown,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum DriveMode {
+    #[default]
+    Blank,
+    DualGpt(u8),
+    DualMbr(u8),
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Choice {
     pub port: &'static str,
     pub model: Text<40>,
     pub mib: u64,
+    pub free_mib: u64,
+    pub mode: DriveMode,
     pub eligible: bool,
     pub slot: usize,
 }
@@ -93,6 +103,10 @@ impl Setup {
 
     pub fn french(&self) -> bool {
         self.french
+    }
+
+    pub fn set_french(&mut self, french: bool) {
+        self.french = french;
     }
 
     pub fn page(&self) -> Page {
@@ -182,7 +196,7 @@ impl Setup {
         match self.page {
             Page::Welcome => return Some(Request::Probe),
             Page::Choose if self.ready() => self.change(Page::Confirm),
-            Page::Choose => self.error = "Choose a blank drive to continue.",
+            Page::Choose => self.error = "Choose a blank or dual-boot drive to continue.",
             Page::Confirm
                 if self.ready() && self.entry.expose().eq_ignore_ascii_case(b"install") =>
             {

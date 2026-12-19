@@ -1,4 +1,6 @@
-use lumen::storage::{self, BootKind, Device, Error, Record, Result, MEDIA_SECTORS, SECTOR};
+use lumen::storage::{
+    self, BootKind, BootPayloads, Device, Error, Record, Result, MEDIA_SECTORS, SECTOR,
+};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -37,13 +39,25 @@ impl Device for Medium {
 
 fn main() {
     let args: Vec<_> = std::env::args_os().collect();
-    assert_eq!(args.len(), 4, "lumen-media setup|lab kernel.efi output.img");
+    assert!(
+        args.len() == 4 || args.len() == 7,
+        "lumen-media setup|lab kernel.efi output.img [mbr.bin stage2.bin bootx64.efi]"
+    );
     let kind = match args[1].to_str() {
         Some("setup") => BootKind::Setup,
         Some("lab") => BootKind::Lab,
         _ => panic!("unknown output type"),
     };
     let efi = std::fs::read(&args[2]).expect("read kernel");
+    let (mbr, stage2, uefi_boot) = if args.len() == 7 {
+        (
+            std::fs::read(&args[4]).expect("read mbr.bin"),
+            std::fs::read(&args[5]).expect("read stage2.bin"),
+            std::fs::read(&args[6]).expect("read bootx64.efi"),
+        )
+    } else {
+        (Vec::new(), Vec::new(), Vec::new())
+    };
     let path = Path::new(&args[3]);
     let out = Path::new("out")
         .canonicalize()
@@ -61,6 +75,12 @@ fn main() {
     ];
     disk[15] += kind as u8;
     let record = Record::new(kind, disk, &efi).expect("EFI boot payload");
+    let payloads = BootPayloads {
+        mbr: &mbr,
+        stage2: &stage2,
+        uefi_boot: &uefi_boot,
+        kernel: &efi,
+    };
     let file = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -70,5 +90,6 @@ fn main() {
     assert!(file.metadata().unwrap().is_file());
     file.set_len(MEDIA_SECTORS * SECTOR as u64)
         .expect("allocate image");
-    storage::install(&mut Medium(file), &record, &efi, |_| true).expect("format image");
+    storage::install_payloads(&mut Medium(file), &record, &payloads, |_| true)
+        .expect("format image");
 }

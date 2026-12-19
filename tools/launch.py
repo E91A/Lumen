@@ -93,6 +93,12 @@ def main():
         help="Virtual controller for the independent system disk",
     )
     parser.add_argument(
+        "--firmware",
+        choices=("uefi", "bios"),
+        default="uefi",
+        help="Select virtual PC firmware: uefi (EDK II) or bios (Legacy SeaBIOS)",
+    )
+    parser.add_argument(
         "--graphics",
         choices=["std", "virtio", "vmware", "qxl", "cirrus"],
         default="std",
@@ -124,6 +130,7 @@ def main():
             accel=accel,
             apps=args.app,
             controller=args.controller,
+            firmware=args.firmware,
             graphics=args.graphics,
             sound=args.sound,
             transport=args.network,
@@ -169,6 +176,7 @@ def main():
             args.app,
             controller=args.controller,
             system=system,
+            firmware=args.firmware,
             graphics=args.graphics,
             sound=args.sound,
             native=native,

@@ -84,12 +84,16 @@ impl Disk {
             return Err(Error::Locked);
         };
         layout::recognize(&mut self.drive, record).map_err(|_| Error::Verification)?;
+        let region = record
+            .data_region(self.drive.sectors())
+            .ok_or(Error::Verification)?;
         if create {
             let mut profile = Profile::default();
             profile.preferences.french = french;
-            *vault = Some(Vault::create(
+            *vault = Some(Vault::create_at(
                 &mut self.drive,
                 record.disk,
+                region,
                 password,
                 memory,
                 &profile,
@@ -97,7 +101,8 @@ impl Disk {
             )?);
             Ok(profile)
         } else {
-            let (key, profile) = Vault::open(&mut self.drive, record.disk, password, memory)?;
+            let (key, profile) =
+                Vault::open_at(&mut self.drive, record.disk, region, password, memory)?;
             *vault = Some(key);
             Ok(profile)
         }

@@ -7,6 +7,7 @@ publish = false
 description = "Lumen x86-64 kernel, desktop and Windows application compatibility"
 
 [dependencies]
+lumen-boot-common = { path = "crates/boot-common" }
 lumen-page-wire = { path = "crates/page-wire" }
 hkdf = { version = "=0.13.0", default-features = false }
 sha2_kdf = { package = "sha2", version = "=0.11.3", default-features = false }

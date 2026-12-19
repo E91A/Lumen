@@ -1,15 +1,13 @@
 use super::vault::SLOT_SECTORS;
 use crate::{
     fixed::Text,
-    storage::{files::MAX_FILE, DATA, SECTOR},
+    storage::{files::MAX_FILE, DataRegion, SECTOR},
 };
 
 pub const LIMIT: usize = 8;
 const ENTRY: usize = 112;
 pub(super) const SIZE: usize = ENTRY * LIMIT;
-const BASE: u64 = DATA + 2 * SLOT_SECTORS;
 const BLOCKS: u64 = (MAX_FILE / SECTOR) as u64;
-const GPT_TAIL: u64 = 33;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Program {
@@ -24,16 +22,25 @@ pub struct Library {
     pub(super) slots: [Option<Program>; LIMIT],
 }
 
-pub fn capacity(sectors: u64) -> usize {
-    let available = sectors.saturating_sub(BASE + GPT_TAIL) / BLOCKS;
+pub fn capacity_in(region: DataRegion) -> usize {
+    let available = region.sectors.saturating_sub(2 * SLOT_SECTORS) / BLOCKS;
     available.min(LIMIT as u64) as usize
 }
 
-pub(super) fn location(index: usize, sectors: u64) -> Option<u64> {
-    if index >= capacity(sectors) {
+pub(super) fn location_in(index: usize, region: DataRegion) -> Option<u64> {
+    if index >= capacity_in(region) {
         return None;
     }
-    Some(BASE + index as u64 * BLOCKS)
+    Some(region.start + 2 * SLOT_SECTORS + index as u64 * BLOCKS)
+}
+
+pub fn capacity(sectors: u64) -> usize {
+    capacity_in(DataRegion::standalone(sectors))
+}
+
+#[cfg(test)]
+pub(super) fn location(index: usize, sectors: u64) -> Option<u64> {
+    location_in(index, DataRegion::standalone(sectors))
 }
 
 impl Program {
@@ -135,10 +142,11 @@ mod tests {
             assert!(!Program::valid(name, 2048));
         }
         assert!(Program::valid("My App.EXE", MAX_FILE));
+        let base = crate::storage::DATA + 2 * SLOT_SECTORS;
         assert_eq!(capacity(crate::storage::MIN_SECTORS), 1);
         assert_eq!(capacity(u64::MAX), LIMIT);
-        assert!(location(1, BASE + BLOCKS * 2 + 32).is_none());
-        assert_eq!(location(1, BASE + BLOCKS * 2 + 33), Some(BASE + BLOCKS));
+        assert!(location(1, base + BLOCKS * 2 + 32).is_none());
+        assert_eq!(location(1, base + BLOCKS * 2 + 33), Some(base + BLOCKS));
         let mut data = [0; SIZE];
         let app = Program {
             name: Text::from_str_lossy("Clock.exe"),

@@ -40,15 +40,17 @@ pub struct Driver {
     native: Video,
     vmware: Option<Adapter>,
     backend: Backend,
+    safe_video: bool,
     pub switchable: bool,
     pub full_hd: bool,
     pub name: &'static str,
 }
 
 impl Driver {
-    pub fn bind(video: Video, card: Option<Function>) -> Self {
+    pub fn bind(video: Video, card: Option<Function>, safe_video: bool) -> Self {
         let id = card.map(|f| (f.vendor, f.product));
-        let switchable = id == Some((0x1234, 0x1111))
+        let switchable = !safe_video
+            && id == Some((0x1234, 0x1111))
             && video.format == lumen::devices::pixel::Format::Bgrx
             && (video.width, video.height, video.stride) == (1280, 800, 1280)
             && card.is_some_and(|f| f.bar(0) as usize & !0xf == video.address)
@@ -57,15 +59,17 @@ impl Driver {
             && reg(2) == 800
             && reg(3) == 32
             && reg(ENABLE) & 1 != 0;
-        let name = if switchable {
+        let name = if safe_video {
+            "Safe linear framebuffer"
+        } else if switchable {
             "QEMU VGA / Bochs VBE"
         } else {
             match id {
-                Some((0x1af4, 0x1050)) => "Virtio display / UEFI",
-                Some((0x15ad, 0x0405)) => "VMware SVGA / UEFI",
-                Some((0x1b36, 0x0100)) => "QXL / UEFI",
-                Some((0x1013, _)) => "Cirrus / UEFI",
-                _ => "UEFI linear framebuffer",
+                Some((0x1af4, 0x1050)) => "Virtio display / Firmware",
+                Some((0x15ad, 0x0405)) => "VMware SVGA / Firmware",
+                Some((0x1b36, 0x0100)) => "QXL / Firmware",
+                Some((0x1013, _)) => "Cirrus / Firmware",
+                _ => "Firmware linear framebuffer",
             }
         };
 
@@ -73,7 +77,9 @@ impl Driver {
             && (128..=4096).contains(&reg(10))
             && video.address >= 0x4000_0000
             && video.address + 8 * 1024 * 1024 <= 0xfec0_0000;
-        let vmware = card.and_then(|card| Adapter::probe(card, video));
+        let vmware = (!safe_video)
+            .then(|| card.and_then(|card| Adapter::probe(card, video)))
+            .flatten();
         let backend = if switchable {
             Backend::Bochs
         } else {
@@ -86,6 +92,7 @@ impl Driver {
             name,
             vmware,
             backend,
+            safe_video,
         }
     }
 
@@ -103,6 +110,9 @@ impl Driver {
         let video = self.native;
         let count = video.width * video.height;
         let frame = arena.frame(count).expect("display buffer");
+        if self.safe_video {
+            return (video, frame);
+        }
         if let (Some(adapter), Some(fifo)) = (self.vmware, fifo) {
             if let Some(output) = Svga::start(adapter, fifo, video) {
                 self.backend = Backend::Svga(output);

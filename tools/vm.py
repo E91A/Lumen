@@ -44,6 +44,9 @@ def command(
     native: str | None = None,
     controller="ide",
     system: Path | None = None,
+    system_size: int | None = SIZE,
+    extra_disks: tuple[Path, ...] = (),
+    firmware: str = "uefi",
     audio: Path | None = None,
     graphics="std",
     sound="hda",
@@ -54,9 +57,12 @@ def command(
 ) -> list[str]:
     if not isinstance(ram, int) or not 96 <= ram <= 4096:
         raise ValueError("Virtual memory size outside the supported test range")
+    if firmware not in ("uefi", "bios"):
+        raise ValueError("Unsupported firmware mode")
     exe = QEMU / "qemu-system-x86_64.exe"
     code = SHARE / "edk2-x86_64-code.fd"
-    if not exe.exists() or not code.exists():
+    bios_rom = SHARE / "bios-256k.bin"
+    if not exe.exists() or (firmware == "uefi" and not code.exists()) or (firmware == "bios" and not bios_rom.exists()):
         raise FileNotFoundError("Run python tools/setup.py to prepare the portable VM.")
     if image is not None and not image.is_file():
         raise FileNotFoundError(f"Build {image.name} before starting Lumen.")
@@ -70,14 +76,25 @@ def command(
             shutil.copyfileobj(source, target)
         verify_image(image, boot_copy)
 
-    firmware = work / "firmware.fd"
-    template = SHARE / "edk2-i386-vars.fd"
-    variables = template.read_bytes()
-    if len(variables) + code.stat().st_size != 4 * 1024 * 1024:
-        raise ValueError("Unexpected UEFI firmware size. Re-run tools/setup.py.")
-    firmware.write_bytes(variables + code.read_bytes())
+    def local(path):
+        value = path.resolve().relative_to(ROOT).as_posix()
+        if "," in value:
+            raise ValueError("Unsupported comma in VM filename")
+        return value
+
+    firmware_args = []
+    if firmware == "uefi":
+        fw_file = work / "firmware.fd"
+        template = SHARE / "edk2-i386-vars.fd"
+        variables = template.read_bytes()
+        if len(variables) + code.stat().st_size != 4 * 1024 * 1024:
+            raise ValueError("Unexpected UEFI firmware size. Re-run tools/setup.py.")
+        fw_file.write_bytes(variables + code.read_bytes())
+        firmware_args = ["-drive", f"if=pflash,format=raw,file={local(fw_file)}"]
+    else:
+        firmware_args = ["-bios", str(bios_rom)]
     if system is not None:
-        check_file(system, SIZE)
+        check_file(system, system_size if system_size is not None else system.stat().st_size)
     if image is None and system is None:
         raise ValueError("No boot disk.")
     if profile is not None and (system is not None or interactive):
@@ -94,12 +111,6 @@ def command(
         if not profile.exists():
             initialize_lab(profile)
         validate_lab(profile)
-
-    def local(path):
-        value = path.resolve().relative_to(ROOT).as_posix()
-        if "," in value:
-            raise ValueError("Unsupported comma in VM filename")
-        return value
 
     if controller not in CONTROLLERS or (controller != "ide" and profile is not None):
         raise ValueError("Unsupported disk controller.")
@@ -131,8 +142,7 @@ def command(
         "-no-reboot",
         "-monitor",
         "none",
-        "-drive",
-        f"if=pflash,format=raw,file={local(firmware)}",
+        *firmware_args,
     ]
     args.extend(native_link(native))
     if usb is not None:
@@ -184,6 +194,14 @@ def command(
             "-device",
             f"{target},drive=storage,serial=LUMEN-PC,bootindex=2",
         ]
+    for extra_idx, extra_path in enumerate(extra_disks):
+        check_file(extra_path, extra_path.stat().st_size)
+        args += [
+            "-drive",
+            f"file={local(extra_path)},format=raw,if=none,id=extra{extra_idx}",
+            "-device",
+            f"ide-hd,bus=ide.1,unit={1 if (image is not None and image.suffix == '.iso') else extra_idx},drive=extra{extra_idx},serial=OTHER-OS-{extra_idx}",
+        ]
     if profile is not None:
         args += [
             "-drive",
@@ -217,6 +235,9 @@ class Guest:
         *,
         controller="ide",
         system: Path | None = None,
+        system_size: int | None = SIZE,
+        extra_disks: tuple[Path, ...] = (),
+        firmware: str = "uefi",
         audio: Path | None = None,
         graphics="std",
         sound="hda",
@@ -231,6 +252,9 @@ class Guest:
     ):
         self.accel = accel
         self.ram = ram
+        self.firmware = firmware
+        self.system_size = system_size
+        self.extra_disks = extra_disks
         if native is not None and web is not None:
             raise ValueError("Choose one network backend.")
         self.usb = usb
@@ -267,6 +291,9 @@ class Guest:
             self.apps,
             controller=self.controller,
             system=self.system,
+            system_size=self.system_size,
+            extra_disks=self.extra_disks,
+            firmware=self.firmware,
             audio=self.audio,
             graphics=self.graphics,
             sound=self.sound,
