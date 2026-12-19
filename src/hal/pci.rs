@@ -10,6 +10,7 @@ pub struct Function {
     pub product: u16,
     pub class: u8,
     pub subclass: u8,
+    interface: u8,
 }
 
 impl Function {
@@ -34,6 +35,7 @@ impl Function {
             product: (id >> 16) as u16,
             class: (kind >> 24) as u8,
             subclass: (kind >> 16) as u8,
+            interface: (kind >> 8) as u8,
         })
     }
 
@@ -136,7 +138,7 @@ impl Function {
     }
 
     pub fn xhci_base(self) -> Option<usize> {
-        if self.class != 12 || self.subclass != 3 || (self.config32(8) >> 8) as u8 != 0x30 {
+        if self.class != 12 || self.subclass != 3 || self.interface != 0x30 {
             return None;
         }
         let low = self.bar(0);
@@ -228,15 +230,11 @@ impl Bus {
                         (12, 3) if f.xhci_base().is_some() && bus.xhci.is_none() => {
                             bus.xhci = Some(f)
                         }
-                        (1, 6) if (f.config32(8) >> 8) as u8 == 1 && bus.ahci.is_none() => {
-                            bus.ahci = Some(f)
-                        }
-                        (1, 8) if (f.config32(8) >> 8) as u8 == 2 && bus.nvme.is_none() => {
-                            bus.nvme = Some(f)
-                        }
+                        (1, 6) if f.interface == 1 && bus.ahci.is_none() => bus.ahci = Some(f),
+                        (1, 8) if f.interface == 2 && bus.nvme.is_none() => bus.nvme = Some(f),
                         (1, _) if f.is_virtio_disk() && bus.block.is_none() => bus.block = Some(f),
                         (1, 1) => {
-                            let mode = (f.config32(8) >> 8) as u8;
+                            let mode = f.interface;
                             if f.config32(4) & 1 != 0 {
                                 bus.ide = Some(f);
                                 if mode & 1 == 0 {

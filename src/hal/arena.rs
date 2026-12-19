@@ -1,10 +1,38 @@
 use super::uefi::{Boot, Region, BOOT_BANKS, MAX_BANKS};
+use core::{
+    mem::{align_of, size_of, MaybeUninit},
+    ops::{Deref, DerefMut},
+};
 use lumen::{
     pages::{Banks, Location},
     profile::vault::{Block, MEMORY_KIB},
 };
+use zeroize::Zeroize;
 
 pub const PAGE: usize = 4096;
+const UNLOCK_BYTES: usize = MEMORY_KIB * size_of::<Block>();
+const UNLOCK_PAGES: usize = UNLOCK_BYTES / PAGE;
+const _: () = assert!(UNLOCK_BYTES.is_multiple_of(PAGE) && align_of::<Block>() <= PAGE);
+
+#[must_use]
+pub struct OwnedPin<T: 'static> {
+    value: &'static mut T,
+    at: Location,
+}
+
+impl<T> Deref for OwnedPin<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        self.value
+    }
+}
+
+impl<T> DerefMut for OwnedPin<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.value
+    }
+}
 
 pub struct Arena {
     banks: [Region; MAX_BANKS],
@@ -86,29 +114,41 @@ impl Arena {
     }
 
     pub fn can_install(&self) -> bool {
-        let needed = MEMORY_KIB * core::mem::size_of::<Block>() / PAGE;
         let held = self.installer.div_ceil(PAGE);
-        self.pool.largest_after_tail(self.source, held) >= needed
-            && self.pool.available() + held >= needed + 256
+        self.pool.available() + held >= UNLOCK_PAGES + 256
+            && self.pool.largest_after_tail(self.source, held) >= UNLOCK_PAGES
+    }
+
+    fn address(&self, at: Location) -> *mut u8 {
+        (self.banks[at.bank].base + at.page * PAGE) as *mut u8
+    }
+
+    fn mark_initialized(&mut self, at: Location, capacity: usize) {
+        let end = at.page * PAGE + capacity;
+        self.initialized[at.bank] = self.initialized[at.bank].max(end);
     }
 
     fn allocate(&mut self, bytes: usize, clear: bool) -> Option<&'static mut [u8]> {
-        let pages = bytes.div_ceil(PAGE);
-        let Location { bank, page } = self.pool.take(pages, self.protected)?;
-        let offset = page * PAGE;
-        let capacity = pages * PAGE;
-        let address = (self.banks[bank].base + offset) as *mut u8;
+        let at = self.pool.take(bytes.div_ceil(PAGE), self.protected)?;
+        Some(self.initialize(at, bytes, clear))
+    }
 
+    fn initialize(&mut self, at: Location, bytes: usize, clear: bool) -> &'static mut [u8] {
+        let capacity = bytes.next_multiple_of(PAGE);
+        let address = self.address(at);
         let skip = if clear {
             0
         } else {
-            self.initialized[bank].saturating_sub(offset).min(capacity)
+            self.initialized[at.bank]
+                .saturating_sub(at.page * PAGE)
+                .min(capacity)
         };
-        self.initialized[bank] = self.initialized[bank].max(offset + capacity);
-
         unsafe {
-            address.add(skip).write_bytes(0, capacity - skip);
-            Some(core::slice::from_raw_parts_mut(address, bytes))
+            if skip < capacity {
+                address.add(skip).write_bytes(0, capacity - skip);
+            }
+            self.mark_initialized(at, capacity);
+            core::slice::from_raw_parts_mut(address, bytes)
         }
     }
 
@@ -126,12 +166,13 @@ impl Arena {
             return None;
         }
         let installable = self.can_install();
-        let storage = self.zeroed(bytes)?;
+        let pages = bytes / PAGE;
+        let at = self.pool.take(pages, self.protected)?;
         if self.remaining() < 8 * 1024 * 1024 || (installable && !self.can_install()) {
-            self.release(storage);
+            assert!(self.pool.release(at, pages));
             return None;
         }
-        Some(storage)
+        Some(self.initialize(at, bytes, true))
     }
 
     pub fn scratch(&mut self, len: usize) -> Option<&'static mut [u8]> {
@@ -217,30 +258,35 @@ impl Arena {
         self.try_pixels(count.checked_next_multiple_of(PAGE / 4)?)
     }
 
+    pub fn icon_storage(&mut self, count: usize) -> Option<&'static mut [u32]> {
+        let pixels = count.checked_next_multiple_of(PAGE / 4)?;
+        if self.remaining().saturating_sub(4 * 1024 * 1024) < pixels.checked_mul(4)? {
+            return None;
+        }
+        self.try_pixels(pixels)
+    }
+
     pub fn pixels(&mut self, count: usize) -> &'static mut [u32] {
         self.try_pixels(count).expect("boot display too large")
     }
 
     pub fn unlock_with<T>(&mut self, operation: impl FnOnce(&mut [Block]) -> T) -> Option<T> {
-        let protected = core::mem::take(&mut self.protected);
-        let work = self.scratch(MEMORY_KIB * core::mem::size_of::<Block>());
-        self.protected = protected;
-        let bytes = work?;
-        let start = bytes.as_mut_ptr().cast::<Block>();
-        assert!(start.is_aligned());
-
-        let result = unsafe {
+        let at = self.pool.take(UNLOCK_PAGES, 0)?;
+        let start = self.address(at).cast::<Block>();
+        let blocks = unsafe {
             for i in 0..MEMORY_KIB {
                 start.add(i).write(Block::default());
             }
-            operation(core::slice::from_raw_parts_mut(start, MEMORY_KIB))
+            core::slice::from_raw_parts_mut(start, MEMORY_KIB)
         };
-        self.release(bytes);
+        self.mark_initialized(at, UNLOCK_BYTES);
+        let result = operation(blocks);
+        assert!(self.pool.release(at, UNLOCK_PAGES));
         Some(result)
     }
 
     pub fn protect_unlock(&mut self) {
-        self.protected = (MEMORY_KIB * core::mem::size_of::<Block>()).div_ceil(PAGE);
+        self.protected = UNLOCK_PAGES;
         assert!(self.pool.largest(0) >= self.protected);
     }
 
@@ -249,16 +295,35 @@ impl Arena {
     }
 
     pub fn try_pin<T: 'static>(&mut self, value: T) -> Option<&'static mut T> {
-        assert!(core::mem::align_of::<T>() <= PAGE && core::mem::size_of::<T>() > 0);
-        let slot = self
-            .zeroed(core::mem::size_of::<T>())?
-            .as_mut_ptr()
-            .cast::<T>();
+        Some(self.try_pin_owned(value)?.value)
+    }
 
+    pub fn try_pin_owned<T: 'static>(&mut self, value: T) -> Option<OwnedPin<T>> {
+        assert!(align_of::<T>() <= PAGE && size_of::<T>() > 0);
+        let pages = size_of::<T>().div_ceil(PAGE);
+        let at = self.pool.take(pages, self.protected)?;
+        let slot = self.address(at).cast::<T>();
         unsafe {
             slot.write(value);
-            Some(&mut *slot)
+            self.mark_initialized(at, pages * PAGE);
+            Some(OwnedPin {
+                value: &mut *slot,
+                at,
+            })
         }
+    }
+
+    pub fn release_pin<T>(&mut self, owned: OwnedPin<T>) {
+        let OwnedPin { value, at } = owned;
+        let pages = size_of::<T>().div_ceil(PAGE);
+        let address = self.address(at);
+        assert_eq!(address.cast::<T>(), core::ptr::from_mut(value));
+        unsafe {
+            core::ptr::drop_in_place(value);
+            core::slice::from_raw_parts_mut(address.cast::<MaybeUninit<u8>>(), pages * PAGE)
+                .zeroize();
+        }
+        assert!(self.pool.release(at, pages));
     }
 
     pub fn cache_wallpaper(&self) -> bool {

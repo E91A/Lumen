@@ -75,14 +75,29 @@ impl Catalog {
     }
 
     pub fn inspect(&mut self, scratch: &mut Space<'_>) -> Report {
+        self.inspect_with(scratch, |_, _| {})
+    }
+
+    pub fn inspect_with(
+        &mut self,
+        scratch: &mut Space<'_>,
+        mut verified: impl FnMut(usize, &[u8]),
+    ) -> Report {
         let mut report = Report {
             checked: self.len,
             ..Report::default()
         };
-        for (app, details) in self.entries[..self.len].iter().zip(&mut self.details) {
+        for (i, (app, details)) in self.entries[..self.len]
+            .iter()
+            .zip(&mut self.details)
+            .enumerate()
+        {
             report.imported += usize::from(app.external());
             *details = match app.verify() {
-                Ok(()) => pe::inspect(scratch, app.binary),
+                Ok(()) => {
+                    verified(i, app.binary);
+                    pe::inspect(scratch, app.binary)
+                }
                 Err(reason) => {
                     report.failed += 1;
                     Err(reason)
@@ -154,5 +169,14 @@ mod tests {
         let mut c = Catalog::new(&[original]);
         assert!(!c.insert(App::imported("HELLO.exe", b"other", [0; 32])));
         assert_eq!(c.as_slice()[0].binary, b"original");
+    }
+
+    #[test]
+    fn damaged_entries_are_not_sent_to_the_icon_decoder() {
+        let bad = App::bundled("bad.exe", b"modified", [0; 32]);
+        let mut catalog = Catalog::new(&[bad]);
+        let mut scratch = Space::dormant();
+        let report = catalog.inspect_with(&mut scratch, |_, _| panic!("unverified bytes"));
+        assert_eq!((report.checked, report.failed), (1, 1));
     }
 }

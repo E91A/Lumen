@@ -1,4 +1,4 @@
-use super::{pe, Fingerprint, KernelMap, Kind, Origin, Process, Volumes};
+use super::{pe, Arena, Fingerprint, KernelMap, Kind, Origin, Process, Volumes};
 use pe::{Collection, Error};
 
 impl Volumes {
@@ -28,7 +28,12 @@ impl Volumes {
         Ok(())
     }
 
-    fn link_program(&mut self, origin: Origin, process: &mut Process) -> pe::Inspection {
+    fn link_program(
+        &mut self,
+        origin: Origin,
+        process: &mut Process,
+        arena: &mut Arena,
+    ) -> pe::Inspection {
         let mut raw = matches!(origin, Origin::Drive(_));
         loop {
             let bytes = self
@@ -47,7 +52,8 @@ impl Volumes {
             self.dependencies = set.labels();
             if let Origin::Drive(id) = origin {
                 if raw {
-                    self.icons.drive(id, set.executable);
+                    self.icons
+                        .drive(id, set.executable, |count| arena.icon_storage(count));
                 }
             }
             match process.inspect_file(set) {
@@ -64,8 +70,13 @@ impl Volumes {
         }
     }
 
-    pub(super) fn inspect(&mut self, origin: Origin, process: &mut Process) -> bool {
-        let result = self.link_program(origin, process);
+    pub(super) fn inspect(
+        &mut self,
+        origin: Origin,
+        process: &mut Process,
+        arena: &mut Arena,
+    ) -> bool {
+        let result = self.link_program(origin, process, arena);
         self.inspection = Some((origin, result));
         result.is_ok()
     }

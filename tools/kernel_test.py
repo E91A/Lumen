@@ -10,6 +10,8 @@ def check(ram=128):
         log = guest.log()
         for test in (
             "kernel-pool",
+            "kernel-image",
+            "process-reclaim",
             "entry-map",
             "nx_stack",
             "stack_guard",

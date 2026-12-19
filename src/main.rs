@@ -30,13 +30,8 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     io::stop()
 }
 
-/// Unified entry point invoked by both the UEFI Boot Manager and Legacy BIOS Stage 2.
-///
-/// # Safety
-/// Must be called in 64-bit long mode with interrupts disabled, a valid identity-mapped stack,
-/// and a `'static` `Boot` structure populated by the bootloader.
 #[no_mangle]
-pub unsafe extern "win64" fn lumen_boot_entry(boot: &'static Boot) -> ! {
+unsafe extern "win64" fn lumen_boot_entry(boot: &'static Boot) -> ! {
     if io::in_qemu() {
         io::serial_init();
     }
@@ -60,13 +55,12 @@ extern "win64" fn kernel(boot: &'static Boot) -> ! {
 
     let maps = unsafe { arch::paging::KernelMap::install(boot, &mut arena, &driver, &bus) };
     log!("KERNEL tables={} WP=1 NX=1", maps.table_pages);
-    arch::idle();
-    log!("KERNEL timer={}", arch::timer::ticks());
+    arch::enable_timer();
     let process = process::Process::dormant(&mut arena);
     #[cfg(feature = "diagnostics")]
     let process = {
         let mut checked = process;
-        assert!(checked.attach(&mut arena));
+        assert!(checked.prepare(&mut arena));
         diagnostics::run(&mut checked, &maps, &mut arena);
         checked.reclaim(&mut arena);
         checked

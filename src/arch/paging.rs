@@ -1,3 +1,6 @@
+mod image;
+mod tables;
+
 use super::descriptors;
 use crate::hal::{
     arena::{Arena, PAGE},
@@ -5,7 +8,8 @@ use crate::hal::{
     pci::Bus,
     uefi::Boot,
 };
-use core::{arch::asm, ptr};
+use core::arch::asm;
+use tables::{KernelTables, Pool, Table, TableSource};
 
 const PRESENT: u64 = 1;
 const WRITE: u64 = 2;
@@ -21,90 +25,15 @@ const ENTRY_SLOT: usize = descriptors::ENTRY >> 39;
 pub const ENTRY_ADDRESS: usize = descriptors::ENTRY;
 const _: () = assert!(ENTRY_SLOT > 1 && ENTRY_SLOT < 256);
 
-#[derive(Clone, Copy)]
-struct Table(*mut u64);
-
 impl Table {
-    fn address(self) -> u64 {
-        self.0 as u64
-    }
-
-    fn set(self, slot: usize, value: u64) {
-        assert!(slot < ENTRIES);
-
-        unsafe {
-            self.0.add(slot).write_volatile(value);
-        }
-    }
-
-    fn get(self, slot: usize) -> u64 {
-        assert!(slot < ENTRIES);
-        unsafe { self.0.add(slot).read_volatile() }
-    }
-
-    fn child(self, slot: usize, pool: &mut Pool) -> Self {
-        let entry = self.get(slot);
-        if entry & PRESENT != 0 {
-            assert_eq!(entry & LARGE, 0, "overlap with a large data page");
-            return Self((entry & ADDRESS) as *mut u64);
-        }
-        let next = pool.take();
-
-        self.set(slot, next.address() | PRESENT | WRITE | USER);
-        next
-    }
-
-    fn map(self, pool: &mut Pool, va: usize, pa: usize, flags: u64) {
-        assert!((va | pa).is_multiple_of(PAGE));
-        assert!(flags & WRITE == 0 || flags & NX != 0, "write + execute");
-        let mut table = self;
-        for shift in [39, 30, 21] {
-            table = table.child((va >> shift) & 511, pool);
-        }
-        table.set((va >> 12) & 511, pa as u64 | flags | PRESENT);
-    }
-
-    fn identity(self, pool: &mut Pool, start: usize, bytes: usize, flags: u64) {
-        let base = start & !(PAGE - 1);
-        assert!(base >= PAGE && start + bytes <= 1 << 40);
-        for p in (base..start + bytes).step_by(PAGE) {
-            self.map(pool, p, p, flags);
-        }
-    }
-
-    fn data_pool(self, pool: &mut Pool, base: usize, len: usize) {
-        assert!(base >= PAGE && (base | len).is_multiple_of(PAGE));
-        let end = base
-            .checked_add(len)
-            .filter(|&v| v <= 1 << 32)
-            .expect("physical pool range");
-        let mut address = base;
-        while address < end {
-            if address.is_multiple_of(LARGE_BYTES) && end - address >= LARGE_BYTES {
-                let pd = self
-                    .child((address >> 39) & 511, pool)
-                    .child((address >> 30) & 511, pool);
-                let slot = (address >> 21) & 511;
-                assert_eq!(pd.get(slot) & PRESENT, 0);
-                pd.set(slot, address as u64 | DATA | LARGE | PRESENT);
-                address += LARGE_BYTES;
-            } else {
-                self.map(pool, address, address, DATA);
-                address += PAGE;
-            }
-        }
-    }
-
-    fn map_entry(self, pool: &mut Pool, entry: &descriptors::Entry) {
+    fn map_entry(self, pool: &mut KernelTables<'_>, entry: &descriptors::Entry) {
         use descriptors::{CONFIG, EMERGENCY, ENTRY, INTERRUPTS, STACK, STACK_PAGES};
         assert_eq!(self.get(ENTRY_SLOT), 0);
         self.map(pool, ENTRY, entry.code, 0);
         self.map(pool, CONFIG, entry.config, DATA);
         self.map(pool, INTERRUPTS, entry.interrupts, NX);
-        for offset in (0..STACK_PAGES * PAGE).step_by(PAGE) {
-            self.map(pool, STACK + offset, entry.stack + offset, DATA);
-            self.map(pool, EMERGENCY + offset, entry.emergency + offset, DATA);
-        }
+        self.map_pages(pool, STACK, entry.stack, STACK_PAGES * PAGE, DATA);
+        self.map_pages(pool, EMERGENCY, entry.emergency, STACK_PAGES * PAGE, DATA);
         self.set(ENTRY_SLOT, self.get(ENTRY_SLOT) & !USER);
     }
 
@@ -183,49 +112,6 @@ impl Table {
     }
 }
 
-struct Pool {
-    start: *mut u8,
-    used: usize,
-    count: usize,
-}
-
-impl Pool {
-    fn new(arena: &mut Arena, count: usize) -> Self {
-        Self {
-            start: arena
-                .scratch(count * PAGE)
-                .expect("page table workspace")
-                .as_mut_ptr(),
-            used: 0,
-            count,
-        }
-    }
-
-    fn finish(self, arena: &mut Arena) -> usize {
-        if self.used < self.count {
-            let free = unsafe {
-                core::slice::from_raw_parts_mut(
-                    self.start.add(PAGE * self.used),
-                    PAGE * (self.count - self.used),
-                )
-            };
-            arena.release(free);
-        }
-        self.used
-    }
-
-    fn take(&mut self) -> Table {
-        assert!(self.used < self.count, "page table pool exhausted");
-
-        let page = unsafe { self.start.add(PAGE * self.used) };
-        self.used += 1;
-        unsafe {
-            ptr::write_bytes(page, 0, PAGE);
-        }
-        Table(page.cast())
-    }
-}
-
 pub struct KernelMap {
     root: Table,
     pub table_pages: usize,
@@ -246,10 +132,15 @@ impl KernelMap {
         display: &Driver,
         bus: &Bus,
     ) -> Self {
-        let mut pool = Pool::new(arena, 160);
+        let mut pool = KernelTables::new(arena);
         let root = pool.take();
         for bank in boot.banks.iter().filter(|r| r.bytes != 0) {
-            root.data_pool(&mut pool, bank.base, bank.bytes);
+            assert!((bank.base | bank.bytes).is_multiple_of(PAGE));
+            assert!(bank
+                .base
+                .checked_add(bank.bytes)
+                .is_some_and(|end| end <= 1 << 32));
+            root.ram(&mut pool, bank.base, bank.bytes, DATA);
         }
         root.identity(
             &mut pool,
@@ -336,39 +227,20 @@ impl KernelMap {
         )
         .map(|base| crate::hal::graphics::Registers::from_mapping(base));
 
-        root.identity(&mut pool, boot.image, boot.image_bytes, NX);
-        let read32 = |at: usize| {
-            assert!(at + 4 <= boot.image_bytes);
-            ptr::read_unaligned((boot.image + at) as *const u32) as usize
-        };
-        let pe = read32(0x3c);
-        assert_eq!(read32(pe), 0x4550);
-        let sections = read32(pe + 4) >> 16;
-        let first = pe + 24 + (read32(pe + 20) & 65535);
-        for i in 0..sections {
-            let at = first + i * 40;
-            let size = read32(at + 8);
-            let va = read32(at + 12);
-            let attr = read32(at + 36);
-            assert!(va + size <= boot.image_bytes && va.is_multiple_of(PAGE));
-            let x = attr & 0x2000_0000 != 0;
-            let w = attr & 0x8000_0000 != 0;
-            let flags = (if w { WRITE } else { 0 }) | (if x { 0 } else { NX });
-            root.identity(&mut pool, boot.image + va, size, flags);
-        }
-        let entry = descriptors::Entry::new(arena, root.address());
+        image::map(boot, root, &mut pool);
+        let entry = descriptors::Entry::new(pool.arena, root.address());
         root.map_entry(&mut pool, &entry);
         root.activate();
         entry.activate();
         root.map(&mut pool, descriptors::CONFIG, entry.config, NX);
-        root.activate();
+        asm!("invlpg [{}]", in(reg) descriptors::CONFIG, options(nostack, preserves_flags));
         #[cfg(feature = "diagnostics")]
         root.verify_entry(&entry);
         #[cfg(feature = "diagnostics")]
         for bank in boot.banks.iter().filter(|r| r.bytes != 0) {
             root.verify_pool(bank.base, bank.bytes);
         }
-        let table_pages = pool.finish(arena);
+        let table_pages = pool.used;
         arena.activate_firmware_pages();
         Self {
             root,
@@ -413,20 +285,28 @@ pub struct ProcessMap {
 }
 
 impl ProcessMap {
-    pub fn new(arena: &mut Arena) -> Self {
+    pub fn try_new(arena: &mut Arena) -> Option<Self> {
         Self::reserve(arena, false)
     }
 
-    pub fn browser(arena: &mut Arena) -> Self {
+    pub fn try_browser(arena: &mut Arena) -> Option<Self> {
         Self::reserve(arena, true)
     }
 
-    fn reserve(arena: &mut Arena, web: bool) -> Self {
+    fn reserve(arena: &mut Arena, web: bool) -> Option<Self> {
         const LEAVES: usize = lumen::compat::memory::SIZE.div_ceil(LARGE_BYTES) + 1;
         const HEAP_TABLES: usize = 2 + lumen_page_wire::MAX_HEAP.div_ceil(LARGE_BYTES);
-        let mut pool = Pool::new(arena, 4 + LEAVES + if web { HEAP_TABLES } else { 0 });
+        let mut pool = Pool::reserve(arena, 4 + LEAVES + if web { HEAP_TABLES } else { 0 })?;
         let root = pool.take();
-        Self { pool, root, web }
+        Some(Self { pool, root, web })
+    }
+
+    pub fn release(self, arena: &mut Arena) {
+        self.pool.release(arena);
+    }
+
+    pub fn backing_bytes(&self) -> usize {
+        self.pool.capacity_bytes()
     }
 
     pub fn map_heap(&mut self, offset: usize, memory: &mut [u8]) -> bool {
@@ -440,14 +320,13 @@ impl ProcessMap {
         {
             return false;
         }
-        for at in (0..memory.len()).step_by(PAGE) {
-            self.root.map(
-                &mut self.pool,
-                WEB_HEAP + offset + at,
-                physical + at,
-                USER | WRITE | NX,
-            );
-        }
+        self.root.map_pages(
+            &mut self.pool,
+            WEB_HEAP + offset,
+            physical,
+            memory.len(),
+            USER | DATA,
+        );
         true
     }
 
@@ -507,6 +386,8 @@ impl ProcessMap {
             return false;
         }
         self.root.set(ENTRY_SLOT, entry);
+        let mut leaf = self.root;
+        let mut cached = usize::MAX;
         for (off, frame, access) in pages {
             if off >= SIZE || !off.is_multiple_of(PAGE) {
                 return false;
@@ -534,7 +415,13 @@ impl ProcessMap {
                 Access::Read => USER | NX,
                 Access::Code => USER,
             };
-            self.root.map(&mut self.pool, base + off, address, flags);
+            assert!(flags & WRITE == 0 || flags & NX != 0, "write + execute");
+            let va = base + off;
+            if va / LARGE_BYTES != cached {
+                leaf = self.root.leaf(&mut self.pool, va);
+                cached = va / LARGE_BYTES;
+            }
+            leaf.set((va >> 12) & 511, address as u64 | flags | PRESENT);
         }
         true
     }

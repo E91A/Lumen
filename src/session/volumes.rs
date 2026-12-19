@@ -92,6 +92,14 @@ impl Volumes {
     }
 
     pub fn release(&mut self, arena: &mut Arena) {
+        if self.content.is_none()
+            && self.scan.is_none()
+            && self.inspection.is_none()
+            && self.arguments.is_empty()
+            && self.dependencies.is_empty()
+        {
+            return;
+        }
         self.clear();
         if let Some(content) = self.content.take() {
             arena.release(content);
@@ -200,13 +208,15 @@ impl Volumes {
         let id = match req {
             Request::Scan => {
                 self.explorer.scan(drives);
-                self.icons.clear_drive();
+                self.icons
+                    .clear_drive(|pixels| arena.release_pixels(pixels));
                 log!("FILES volumes={}", self.explorer.view().entries().len());
                 return Ok(ResultView::Folder);
             }
             Request::Up => {
                 self.explorer.up(drives).map_err(|_| READ)?;
-                self.icons.clear_drive();
+                self.icons
+                    .clear_drive(|pixels| arena.release_pixels(pixels));
                 log!("FILES up entries={}", self.explorer.view().entries().len());
                 return Ok(ResultView::Folder);
             }
@@ -226,7 +236,8 @@ impl Volumes {
         match entry.kind {
             Kind::Volume | Kind::Folder => {
                 self.explorer.enter(drives, id).map_err(|_| READ)?;
-                self.icons.clear_drive();
+                self.icons
+                    .clear_drive(|pixels| arena.release_pixels(pixels));
                 log!(
                     "FILES directory entries={}",
                     self.explorer.view().entries().len()
@@ -275,7 +286,7 @@ impl Volumes {
             log!("FILES text ready");
             return Ok(ResultView::Preview(id, entry.kind));
         }
-        let compatible = self.inspect(Origin::Drive(id), process.ok_or(BUSY)?);
+        let compatible = self.inspect(Origin::Drive(id), process.ok_or(BUSY)?, arena);
         log!(
             "FILES disk program compatible={} bytes={} selection={}",
             compatible,

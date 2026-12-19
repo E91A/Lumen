@@ -11,6 +11,7 @@ struct Extent {
     start: usize,
     end: usize,
 }
+
 impl Extent {
     fn count(self) -> usize {
         self.end - self.start
@@ -68,30 +69,42 @@ impl Pages {
     }
 
     pub fn take_preserving(&mut self, pages: usize, reserve: usize) -> Option<usize> {
-        if pages == 0 || pages > self.available {
+        if pages == 0 || pages > self.available.saturating_sub(reserve) {
             return None;
         }
-        let (index, _) = self.free[..self.count]
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.count() >= pages)
-            .min_by_key(|(_, r)| r.count())?;
-        self.consume(index, pages, reserve)
+        let (_, index) = Self::best_fit(core::slice::from_ref(self), pages, reserve)?;
+        Some(self.consume(index, pages))
     }
 
-    fn consume(&mut self, index: usize, pages: usize, reserve: usize) -> Option<usize> {
-        let available = self.free[index].count();
-        if pages == 0 || pages > available {
-            return None;
+    fn best_fit(pools: &[Self], pages: usize, reserve: usize) -> Option<(usize, usize)> {
+        let mut selected = None;
+        let mut best = usize::MAX;
+        let mut spare = 0;
+        for (bank, pool) in pools.iter().enumerate() {
+            if pool.available < pages && (spare >= reserve || pool.available < reserve) {
+                continue;
+            }
+            for (index, range) in pool.free[..pool.count].iter().enumerate() {
+                let size = range.count();
+                if size >= pages && (selected.is_none() || size < best) {
+                    if selected.is_some() {
+                        spare = spare.max(best);
+                    }
+                    selected = Some((bank, index));
+                    best = size;
+                } else {
+                    spare = spare.max(size);
+                }
+                if best == pages && spare >= reserve {
+                    return selected;
+                }
+            }
         }
-        if available - pages < reserve
-            && !self.free[..self.count]
-                .iter()
-                .enumerate()
-                .any(|(i, r)| i != index && r.count() >= reserve)
-        {
-            return None;
-        }
+        selected.filter(|_| spare >= reserve || best - pages >= reserve)
+    }
+
+    fn consume(&mut self, index: usize, pages: usize) -> usize {
+        debug_assert!(pages > 0 && pages <= self.free[index].count());
         let start = self.free[index].start;
         self.free[index].start += pages;
         if self.free[index].count() == 0 {
@@ -99,7 +112,7 @@ impl Pages {
         }
         self.available -= pages;
         self.peak = self.peak.max(self.used());
-        Some(start)
+        start
     }
 
     pub fn release(&mut self, start: usize, pages: usize) -> bool {

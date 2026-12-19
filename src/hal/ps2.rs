@@ -34,6 +34,7 @@ use super::input::Event;
 
 #[derive(Default)]
 pub struct Driver {
+    present: bool,
     keyboard: Keyboard,
     mouse: Mouse,
 }
@@ -72,12 +73,16 @@ impl Driver {
         let mouse = present && command(true, 0xf4);
         crate::log!("INPUT keyboard={} mouse={} wheel={}", kb, mouse, wheel);
         Self {
+            present: true,
             mouse: Mouse::new(wheel),
             ..Default::default()
         }
     }
 
     pub fn poll(&mut self, french: bool) -> Option<Event> {
+        if !self.present {
+            return None;
+        }
         self.keyboard.french = french;
         for _ in 0..48 {
             let status = read(STATUS);

@@ -1,5 +1,6 @@
 mod callbacks;
 mod memory;
+mod runtime;
 use crate::{
     arch::{
         paging::{KernelMap, ProcessMap},
@@ -11,7 +12,7 @@ use crate::{
 use lumen::compat::{
     abi::Abi,
     api::Imports,
-    broker::{Arguments, Broker, Effect},
+    broker::{Arguments, Effect},
     memory::{Space, WORKING},
     pe::{self, Image},
     App,
@@ -25,18 +26,18 @@ pub use lumen::compat::State;
 
 pub struct Process {
     pub state: State,
-    pub services: Broker,
     pub calls: u64,
     pub ticks: u64,
     pub name: Text<64>,
     pub icon: &'static mut [u32],
     pub(crate) id: u32,
-    map: ProcessMap,
+    map: Option<ProcessMap>,
     mem: Space<'static>,
     frame: Frame,
     imports: Imports,
     pub(crate) abi: Abi,
-    callbacks: callbacks::Stack,
+    resources: runtime::Resources,
+    trim_pending: bool,
     thread_callbacks: pe::ThreadCallbacks,
 }
 
@@ -88,36 +89,63 @@ impl Process {
         true
     }
 
+    pub fn prepare(&mut self, memory: &mut Arena) -> bool {
+        if self.active() || !self.attach(memory) {
+            return false;
+        }
+        if self.map.is_none() {
+            self.map = ProcessMap::try_new(memory);
+        }
+        if self.map.is_none() || !self.resources.reserve(memory) {
+            self.reclaim(memory);
+            return false;
+        }
+        true
+    }
+
     pub fn reclaim(&mut self, memory: &mut Arena) {
         if self.active() {
-            memory.release(self.mem.trim());
-        } else if self.mem.backed() {
-            memory.release(self.mem.release());
+            if self.trim_pending {
+                memory.release(self.mem.trim());
+                self.trim_pending = false;
+            }
+        } else {
+            self.resources.release(memory);
+            if let Some(map) = self.map.take() {
+                map.release(memory);
+            }
+            if self.mem.backed() {
+                memory.release(self.mem.release());
+            }
         }
     }
 
     pub fn dormant(arena: &mut Arena) -> Self {
         Self {
             state: State::Idle,
-            services: Broker::default(),
             calls: 0,
             ticks: 0,
             name: Text::new(),
             icon: arena.pixels(pe::ICON_PIXELS),
             id: 0,
-            map: ProcessMap::new(arena),
+            map: None,
             mem: Space::dormant(),
             frame: Frame::new(0, 0, Abi::X64),
             imports: Imports::default(),
             abi: Abi::X64,
-            callbacks: callbacks::Stack::default(),
+            resources: runtime::Resources::default(),
+            trim_pending: false,
             thread_callbacks: pe::ThreadCallbacks::default(),
         }
     }
 
-    pub fn inspect(&mut self, apps: &mut lumen::compat::catalog::Catalog) -> lumen::compat::Report {
+    pub fn inspect(
+        &mut self,
+        apps: &mut lumen::compat::catalog::Catalog,
+        verified: impl FnMut(usize, &[u8]),
+    ) -> lumen::compat::Report {
         assert!(!self.active());
-        apps.inspect(&mut self.mem)
+        apps.inspect_with(&mut self.mem, verified)
     }
 
     pub fn start(
@@ -174,9 +202,9 @@ impl Process {
         command: &str,
     ) -> Result<Image, pe::Error> {
         self.state = State::Idle;
-        self.services = Broker::default();
-        self.callbacks = callbacks::Stack::default();
-        self.services
+        let runtime = self.resources.begin().ok_or(pe::Error::Address)?;
+        runtime
+            .services
             .time_origin(crate::hal::rtc::utc(), timer::ticks() * 1000 / timer::HZ);
         self.calls = 0;
         self.ticks = 0;
@@ -196,13 +224,15 @@ impl Process {
         pe::read_icon(files.executable, self.icon);
         let base = self.mem.base() as usize;
         let (region, perms) = self.mem.mapping();
-        if !self.map.rebuild(kernel, base, region, perms) {
+        let map = self.map.as_mut().ok_or(pe::Error::Address)?;
+        if !map.rebuild(kernel, base, region, perms) {
             return Err(pe::Error::Address);
         }
         self.abi = image.abi;
         self.frame = Frame::new(image.entry, image.stack, image.abi);
         self.frame.thread = self.mem.at(lumen::compat::memory::THREAD);
         self.imports = image.imports;
+        self.trim_pending = true;
         self.state = State::Running;
         self.thread_callbacks = image.thread_callbacks;
         if !self.thread_callbacks.entries().is_empty()
@@ -226,13 +256,15 @@ impl Process {
         if !self.active() {
             return;
         }
-        self.services.window.input(event);
+        self.resources.running().services.window.input(event);
         self.deliver_message();
     }
 
     fn deliver_message(&mut self) {
         if self.state == State::Message {
             match self
+                .resources
+                .running()
                 .services
                 .window
                 .wake(&mut self.mem, timer::ticks() * 1000 / timer::HZ)
@@ -250,10 +282,14 @@ impl Process {
     pub fn answer(&mut self, text: &str) {
         match self.state {
             State::Input(req) => {
-                self.frame.rax = self.services.finish_input(&mut self.mem, req, text)
+                self.frame.rax =
+                    self.resources
+                        .running()
+                        .services
+                        .finish_input(&mut self.mem, req, text)
             }
             State::Dialog => {
-                self.services.dialog = None;
+                self.resources.running().services.dialog = None;
                 self.frame.rax = 1;
             }
             _ => return,
@@ -264,7 +300,7 @@ impl Process {
     pub fn stop(&mut self) {
         if self.active() {
             self.state = State::Stopped;
-            self.services.dialog = None;
+            self.resources.running().services.dialog = None;
             log!("APP stopped={}", self.name);
         }
     }
@@ -309,9 +345,10 @@ impl Process {
                 return;
             }
 
+            let map = self.map.as_ref().expect("active process map");
             crate::arch::disable_timer();
             unsafe {
-                self.frame.resume(&self.map);
+                self.frame.resume(map);
             }
             crate::arch::enable_timer();
             let vector = self.frame.vector;
@@ -363,21 +400,31 @@ impl Process {
                 self.fail(13);
                 return;
             };
-            if let Some(size) = self.services.required_heap(&self.mem, api, args) {
+            if let Some(size) = self
+                .resources
+                .running()
+                .services
+                .required_heap(&self.mem, api, args)
+            {
                 if size > self.mem.heap_capacity() && !self.commit_heap(kernel, memory, size) {
                     self.fail(13);
                     return;
                 }
             }
             let now = timer::ticks();
-            let effect =
-                self.services
-                    .dispatch(&mut self.mem, api, args, now * 1000 / timer::HZ, self.id);
+            let runtime = self.resources.running();
+            let effect = runtime.services.dispatch(
+                &mut self.mem,
+                api,
+                args,
+                now * 1000 / timer::HZ,
+                self.id,
+            );
             self.state = match effect {
                 Effect::Callbacks => {
-                    if !self
+                    if !runtime
                         .callbacks
-                        .push(self.frame, self.services.take_callbacks())
+                        .push(self.frame, runtime.services.take_callbacks())
                     {
                         self.fail(13);
                         return;
@@ -400,7 +447,7 @@ impl Process {
                     continue;
                 }
                 Effect::Audio(sound) => {
-                    let (result, delay) = self.services.play(&self.mem, sound, &mut output);
+                    let (result, delay) = runtime.services.play(&self.mem, sound, &mut output);
                     self.frame.rax = result;
                     if delay == 0 {
                         continue;

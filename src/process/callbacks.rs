@@ -31,6 +31,12 @@ impl Stack {
         self.count -= 1;
         self.entries[self.count] = None;
     }
+
+    fn clear(&mut self) {
+        while self.count != 0 {
+            self.pop();
+        }
+    }
 }
 
 impl Process {
@@ -42,12 +48,12 @@ impl Process {
         let Some(pending) = Callbacks::module(&self.mem, &targets, exit) else {
             return false;
         };
-        self.callbacks.push(self.frame, pending) && self.resume_callbacks(0)
+        self.resources.running().callbacks.push(self.frame, pending) && self.resume_callbacks(0)
     }
 
     pub(super) fn exit_process(&mut self, code: u32) {
         let module = core::mem::take(&mut self.thread_callbacks);
-        self.callbacks = Stack::default();
+        self.resources.running().callbacks.clear();
         if module.entries().is_empty() {
             self.state = self.exited(code);
         } else if !self.call_module(module, Some(code)) {
@@ -62,13 +68,14 @@ impl Process {
             code,
             self.calls,
             self.ticks,
-            self.services.output.as_str().len()
+            self.output().len()
         );
         State::Exited(code)
     }
 
     pub(super) fn resume_callbacks(&mut self, result: u64) -> bool {
-        let Some(current) = self.callbacks.last() else {
+        let callbacks = &mut self.resources.running().callbacks;
+        let Some(current) = callbacks.last() else {
             self.fail(13);
             return false;
         };
@@ -82,12 +89,12 @@ impl Process {
                 false
             }
             Some(Next::AttachFailed) => {
-                self.callbacks = Stack::default();
+                callbacks.clear();
                 self.state = self.exited(0xc0000142);
                 false
             }
             Some(Next::Exit(code)) => {
-                self.callbacks.pop();
+                callbacks.pop();
                 self.exit_process(code);
                 false
             }
@@ -104,7 +111,7 @@ impl Process {
                 true
             }
             Some(Next::Return(value)) => {
-                self.callbacks.pop();
+                callbacks.pop();
                 self.frame.rax = value;
                 true
             }

@@ -29,7 +29,7 @@ enum Status {
 }
 
 pub(super) struct Worker {
-    map: ProcessMap,
+    map: Option<ProcessMap>,
     heap: Heap,
     mem: Space<'static>,
     frame: Frame,
@@ -50,9 +50,9 @@ pub(super) enum Trap {
 }
 
 impl Worker {
-    pub fn new(arena: &mut Arena) -> Self {
+    pub fn new() -> Self {
         Self {
-            map: ProcessMap::browser(arena),
+            map: None,
             heap: Heap::default(),
             mem: Space::dormant(),
             frame: Frame::new(0, 0, Abi::X64),
@@ -65,7 +65,9 @@ impl Worker {
     }
 
     pub fn backing_bytes(&self) -> usize {
-        self.mem.backing_bytes() + self.heap.committed()
+        self.mem.backing_bytes()
+            + self.heap.committed()
+            + self.map.as_ref().map_or(0, ProcessMap::backing_bytes)
     }
 
     pub fn ready(&self) -> bool {
@@ -106,10 +108,13 @@ impl Worker {
         arena.release(self.mem.trim());
         let base = self.mem.base() as usize;
         let (region, perms) = self.mem.mapping();
-        if !self.map.rebuild(kernel, base, region, perms) {
+        let map = self
+            .map
+            .insert(ProcessMap::try_browser(arena).ok_or(Failure::Memory)?);
+        if !map.rebuild(kernel, base, region, perms) {
             return Err(Failure::Protocol);
         }
-        self.heap.init(arena, &mut self.map, view, source_size)?;
+        self.heap.init(arena, map, view, source_size)?;
         let mut frame = Frame::new(image.entry, image.stack, Abi::X64);
         frame.thread = self.mem.at(THREAD);
         frame.rcx = WEB_HEAP as u64;
@@ -135,6 +140,9 @@ impl Worker {
         self.report_turn(false);
         self.state = Status::Inactive;
         self.pending_size = 0;
+        if let Some(map) = self.map.take() {
+            map.release(arena);
+        }
         self.heap.clear(arena);
         if self.mem.backed() {
             arena.release(self.mem.release());
@@ -246,10 +254,10 @@ impl Worker {
         if self.deadline - now <= TIMEOUT - timer::HZ / 4 {
             self.report_turn(true);
         }
+        let map = self.map.as_mut().ok_or(Failure::Protocol)?;
         arch::disable_timer();
-
         unsafe {
-            self.frame.resume(&self.map);
+            self.frame.resume(map);
         }
         arch::enable_timer();
         let f = &self.frame;
@@ -257,8 +265,8 @@ impl Worker {
             32 => return Ok(Trap::Yield),
             14 if matches!(f.error, 4 | 6) => {
                 let address = arch::fault_address();
-                let mut commit = Commit::new(&mut self.mem, &mut self.map, kernel, arena);
-                if commit.stack(Abi::X64, address) && self.heap.remap(&mut self.map) {
+                let mut commit = Commit::new(&mut self.mem, map, kernel, arena);
+                if commit.stack(Abi::X64, address) && self.heap.remap(map) {
                     return Ok(Trap::Yield);
                 }
                 return Err(Failure::Fault(14));
@@ -306,7 +314,7 @@ impl Worker {
                 let result = if f.rcx == 0 {
                     self.heap.limit
                 } else {
-                    self.heap.grow(f.rcx as usize, arena, &mut self.map)?
+                    self.heap.grow(f.rcx as usize, arena, map)?
                 };
                 if cfg!(any(feature = "trace-apps", feature = "diagnostics"))
                     && result >= 5 * 1024 * 1024
@@ -323,7 +331,7 @@ impl Worker {
                 Ok(Trap::Yield)
             }
             7 if f.rcx <= MAX_HEAP as u64 => {
-                self.heap.trim(f.rcx as usize, arena, &mut self.map)?;
+                self.heap.trim(f.rcx as usize, arena, map)?;
                 self.reply(f.rcx);
                 Ok(Trap::Yield)
             }

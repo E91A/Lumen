@@ -45,29 +45,37 @@ struct System {
 }
 
 impl System {
-    fn snapshot(&self) -> Context<'_> {
+    fn stats(&self) -> Stats {
         let counters = self.display.counters;
-        Context {
+        Stats {
+            frames: counters.frames,
+            pixels: counters.pixels,
+            cursor_moves: counters.cursor_moves,
+            task_capacity: self.tasks.capacity(),
+            committed_kib: (self.fixed_bytes + self.memory.allocated()).div_ceil(1024),
+            peak_kib: (self.fixed_bytes + self.memory.peak()).div_ceil(1024),
+            web_kib: self.web.backing_kib() + self.network.as_ref().map_or(0, Network::heap_kib),
+            ..self.stats
+        }
+    }
+
+    fn frame(&mut self) -> (Context<'_>, &mut Display) {
+        let ctx = Context {
             web_frame: self.web.display(),
             apps: self.apps.as_slice(),
             media: self.volumes.view(),
             details: self.apps.details(),
             clock: &self.clock,
             ticks: timer::ticks(),
-            stats: Stats {
-                frames: counters.frames,
-                pixels: counters.pixels,
-                cursor_moves: counters.cursor_moves,
-                task_capacity: self.tasks.capacity(),
-                committed_kib: (self.fixed_bytes + self.memory.allocated()).div_ceil(1024),
-                peak_kib: (self.fixed_bytes + self.memory.peak()).div_ceil(1024),
-                web_kib: self.web.backing_kib()
-                    + self.network.as_ref().map_or(0, Network::heap_kib),
-                ..self.stats
-            },
+            stats: self.stats(),
             tasks: self.tasks.views(),
             terminal: self.tasks.terminal,
-        }
+        };
+        (ctx, &mut self.display)
+    }
+
+    fn snapshot(&mut self) -> Context<'_> {
+        self.frame().0
     }
 
     fn clock(&mut self, desktop: &mut Desktop) {
@@ -89,7 +97,7 @@ impl System {
         }
         #[cfg(feature = "diagnostics")]
         {
-            let stats = self.snapshot().stats;
+            let stats = self.stats();
             log!(
                 "MEMORY live_kib={} peak_kib={}",
                 stats.committed_kib,
@@ -129,6 +137,8 @@ impl System {
         if let Some(output) = self.audio.as_mut() {
             output.poll();
         }
+        let had_apps = self.tasks.active();
+        let mut handled = false;
         for _ in 0..96 {
             let Some(event) = self.input.poll(desktop.profile.preferences.french) else {
                 break;
@@ -139,6 +149,7 @@ impl System {
             }
             if let Some(cmd) = desktop.command() {
                 self.handle(desktop, cmd);
+                handled = true;
                 break;
             }
         }
@@ -150,44 +161,36 @@ impl System {
         if desktop.save_due(timer::ticks()) {
             self.commit(desktop);
         }
-        self.schedule(desktop);
-        self.tasks.reclaim(&mut self.memory);
+        let active = self.tasks.active();
+        if active {
+            self.schedule(desktop);
+        }
+        if active || handled || had_apps {
+            self.tasks.reclaim(&mut self.memory);
+        }
         self.web
             .step(desktop, &mut self.memory, &self.maps, &mut self.network);
-        desktop.sync_program(&self.snapshot());
+        if active || had_apps || handled {
+            desktop.sync_program(&self.snapshot());
+        }
         let damage = desktop.damage();
-        let area = if !damage.empty() {
-            let current = self.snapshot();
-
-            let ctx = Context {
-                web_frame: self.web.display(),
-                clock: &self.clock,
-                ticks: current.ticks,
-                stats: current.stats,
-                apps: self.apps.as_slice(),
-                media: self.volumes.view(),
-                details: self.apps.details(),
-                tasks: self.tasks.views(),
-                terminal: self.tasks.terminal,
-            };
-            let wall = desktop.profile.preferences.wallpaper as usize;
-            let mut painted = lumen::ui::Damage::default();
-            for &rect in damage.rectangles() {
-                let area = self
-                    .display
-                    .compose(rect, wall, desktop.wallpaper_cover(rect), |c| {
-                        desktop.draw(c, regions, &ctx)
-                    });
-                painted.add(area);
-                if area == self.display.bounds() {
-                    break;
-                }
+        if damage.empty() {
+            self.display.present(damage, desktop.pointer);
+            return;
+        }
+        let (ctx, display) = self.frame();
+        let wall = desktop.profile.preferences.wallpaper as usize;
+        let mut painted = lumen::ui::Damage::default();
+        for &rect in damage.rectangles() {
+            let area = display.compose(rect, wall, desktop.wallpaper_cover(rect), |c| {
+                desktop.draw(c, regions, &ctx)
+            });
+            painted.add(area);
+            if area == display.bounds() {
+                break;
             }
-            painted
-        } else {
-            damage
-        };
-        self.display.present(area, desktop.pointer);
+        }
+        display.present(painted, desktop.pointer);
     }
 }
 
@@ -255,24 +258,23 @@ pub fn run(
     }
     let live = disk.is_none() && boot.record.kind != lumen::storage::BootKind::Lab;
     let icon_count = lumen::desktop::ProgramIcons::PIXELS;
-    let storage = if arena.remaining() > icon_count * 4 + 4 * 1024 * 1024 {
-        arena.pixels(icon_count)
-    } else {
-        &mut [][..]
-    };
+    let storage = arena.icon_storage(icon_count).unwrap_or_default();
     let mut icons = lumen::desktop::ProgramIcons::new(storage);
     if !process.attach(arena) {
         log!("KERNEL insufficient app memory");
     }
-    let checks = process.inspect(&mut apps);
+    let mut embedded = 0;
+    let checks = process.inspect(&mut apps, |index, bytes| {
+        embedded += usize::from(icons.bundled(index, bytes));
+    });
     process.reclaim(arena);
     let tasks = Tasks::new(process, arena);
-    let web = web::BrowserService::new(arena);
+    let web = web::BrowserService::new();
     log!("KERNEL process slots={}", tasks.capacity());
     let fixed_bytes =
         boot.image_bytes.next_multiple_of(4096) + crate::hal::uefi::FIXED_PAGES * 4096;
     let used = arena.allocated() + fixed_bytes;
-    log!("ICONS embedded={}", icons.catalogue(apps.as_slice()));
+    log!("ICONS embedded={}", embedded);
     let supported = apps.details().iter().filter(|info| info.is_ok()).count();
     log!(
         "CATALOG linked={} unavailable={}",
@@ -328,7 +330,7 @@ pub fn run(
         maps,
         clock: rtc::sample().unwrap_or_default(),
         stats,
-        last_second: 0,
+        last_second: timer::ticks() / timer::HZ,
     };
     if desktop.profile.programs.count() > 0 {
         system.verify_catalog(&desktop.profile);

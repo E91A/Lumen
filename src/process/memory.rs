@@ -78,7 +78,10 @@ impl<'a> Commit<'a> {
 
 impl Process {
     pub fn backing_kib(&self) -> usize {
-        self.mem.backing_bytes() / 1024
+        (self.mem.backing_bytes()
+            + self.resources.backing_bytes()
+            + self.map.as_ref().map_or(0, ProcessMap::backing_bytes))
+            / 1024
     }
 
     pub(super) fn commit_heap(
@@ -87,7 +90,10 @@ impl Process {
         arena: &mut Arena,
         needed: usize,
     ) -> bool {
-        Commit::new(&mut self.mem, &mut self.map, kernel, arena).heap(needed)
+        let Some(map) = self.map.as_mut() else {
+            return false;
+        };
+        Commit::new(&mut self.mem, map, kernel, arena).heap(needed)
     }
 
     pub(super) fn commit_stack(
@@ -96,8 +102,10 @@ impl Process {
         arena: &mut Arena,
         address: u64,
     ) -> bool {
-        let ready =
-            Commit::new(&mut self.mem, &mut self.map, kernel, arena).stack(self.abi, address);
+        let Some(map) = self.map.as_mut() else {
+            return false;
+        };
+        let ready = Commit::new(&mut self.mem, map, kernel, arena).stack(self.abi, address);
         if ready && cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
             crate::log!(
                 "APP stack_kib={} id={}",

@@ -74,9 +74,9 @@ pub(super) struct BrowserService {
 }
 
 impl BrowserService {
-    pub fn new(arena: &mut Arena) -> Self {
+    pub fn new() -> Self {
         Self {
-            worker: Worker::new(arena),
+            worker: Worker::new(),
             view: None,
             inbox: Inbox::default(),
             source: source::Source::default(),

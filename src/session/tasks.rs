@@ -77,7 +77,7 @@ impl Tasks {
             return None;
         }
         let slot = self.idle()?;
-        if !self.get(slot)?.attach(memory) {
+        if !self.get(slot)?.prepare(memory) {
             return None;
         }
         if !graphical {
@@ -102,17 +102,9 @@ impl Tasks {
                 state: p.state,
                 calls: p.calls,
                 slices: p.ticks,
-                output: p.services.output.as_str(),
-                surface: if p.active() {
-                    p.services.window.surface()
-                } else {
-                    None
-                },
-                dialog: if p.state == State::Dialog {
-                    p.services.dialog.as_ref()
-                } else {
-                    None
-                },
+                output: p.output(),
+                surface: p.surface(),
+                dialog: p.dialog(),
             }
         })
     }

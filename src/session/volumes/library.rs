@@ -73,7 +73,7 @@ impl Volumes {
         self.reserve(arena, length)?;
         let buffer = self.content.as_deref_mut().ok_or(SPACE)?;
         self.length = disk.program(profile, slot, buffer).map_err(describe)?;
-        Ok(self.inspect(Origin::Saved(slot), process))
+        Ok(self.inspect(Origin::Saved(slot), process, arena))
     }
 
     pub fn run_saved(
