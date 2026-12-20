@@ -43,4 +43,6 @@ The optional Windows picker, `--app` import path and build-time extras ask [AMSI
 
 Browser connects on the first visit or submitted search. Public pages may execute scripts and contact permitted third parties without a prompt. The page process has no direct network or file access. The kernel checks destinations, origin, policy, content types, resource budgets and [tracking rules](browser.md#tracking-protection). Local HTML starts with scripts disabled and has no web access. **Work offline** disconnects Browser. The launcher’s `--offline` option removes network access for the entire VM session.
 
+The browser can contact [related asset and catalog hosts](browser.md#related-host-requests) under a restricted policy. This includes public JSON and, after interaction, additional executable modules that run in the page process. A related host can observe a request even when its response fails a content check. Use **Block external** to disable these requests on a page. A site can observe what you type into its fields through its own scripts.
+
 The bundled tracker list is a snapshot. Detection can miss first-party collection or block a required resource. Assume that any permitted service can observe requests. Use public pages and keep credentials out of the guest.

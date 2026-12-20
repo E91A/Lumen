@@ -1,5 +1,7 @@
 # Signed-out browser survey
 
+The [20 December survey](browser-compatibility.md) covers 240 visits, including more games, forums and marketplaces.
+
 The run started on 2026-12-15 at 12:59 UTC. A single 128 MiB QEMU machine used WHPX, an emulated e1000 adapter and the [Lumen browser](browser.md). The instrumented image was built from [2cf46f0](https://github.com/E91A/Lumen/commit/2cf46f0d1e788a363d5c25723c03360781d559f8). It had SHA-256 `4ba40a91968b987d32a2cf4350f23abb030062367de18a4e28b71d7085e743bc`. The VM used temporary live mode. No user disk, browser profile or host JavaScript engine participated.
 
 ## Results
