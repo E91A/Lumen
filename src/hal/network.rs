@@ -219,7 +219,7 @@ impl Network {
             }
             self.disabled_report = false;
             let random = entropy::random::<8>().map(u64::from_le_bytes);
-            let time = if message.starts_with("GET ") {
+            let time = if message.starts_with("GET ") || message.starts_with("ONCE ") {
                 client.prefer_french(french);
                 rtc::utc()
             } else {
@@ -228,7 +228,7 @@ impl Network {
             client.request(message, milliseconds(), time, random, &mut self.device);
             return self.heap.prepare(client, arena);
         }
-        self.send_bridge(message)
+        !message.starts_with("ONCE ") && self.send_bridge(message)
     }
 
     fn send_bridge(&mut self, message: &str) -> bool {

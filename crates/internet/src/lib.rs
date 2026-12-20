@@ -10,6 +10,8 @@ pub use budget::{RequestClass, ResourceBudget};
 mod document;
 mod ethernet;
 mod http;
+mod language;
+pub use language::LanguageChoice;
 mod policy;
 mod privacy;
 pub use privacy::{BlockReport, BLOCKED as TRACKER_BLOCKED};
@@ -58,7 +60,7 @@ enum Phase {
 struct Visit {
     kind: Kind,
     class: RequestClass,
-    french: bool,
+    language: language::Language,
     url: Url,
     started: u64,
     time: u64,
@@ -89,6 +91,7 @@ impl Visit {
         if self.source_port() == previous {
             self.port_bits ^= 1 << (u32::from(self.redirects) * 16);
         }
+        self.language.once = None;
         self.retried = true;
         self.phase = Phase::Resolving;
         stack.cancel();
@@ -109,6 +112,7 @@ impl Visit {
         if self.url == url {
             return Err("The page redirects to itself.");
         }
+        self.language.once = None;
         self.redirects += 1;
         self.url = url;
         self.phase = Phase::Resolving;
@@ -153,7 +157,7 @@ impl Visit {
                     stack.socket(),
                     self.origin.as_deref(),
                     self.kind,
-                    self.french,
+                    &mut self.language,
                     self.class,
                 )? {
                     Progress::Pending => (),
@@ -247,7 +251,7 @@ impl<'a> Packet<'a> {
 }
 
 enum Target<'a> {
-    Document(&'a mut dyn Hardware),
+    Document(&'a mut dyn Hardware, Option<LanguageChoice>),
     Asset(Kind, RequestClass, Option<String>),
 }
 
@@ -392,7 +396,7 @@ impl Client {
             return Err("Turn on web access first.");
         }
         let (kind, class) = match &target {
-            Target::Document(_) => (Kind::Document, RequestClass::Ordinary),
+            Target::Document(..) => (Kind::Document, RequestClass::Ordinary),
             Target::Asset(kind, class, _) => (*kind, *class),
         };
         let busy = self.needs_transfer();
@@ -411,12 +415,12 @@ impl Client {
             .filter(|t| *t >= 1_704_067_200)
             .ok_or("Check the hardware clock.")?;
         let port_bits = random.ok_or("Hardware randomness is unavailable.")?;
-        let origin = match target {
-            Target::Document(nic) => {
+        let (origin, once) = match target {
+            Target::Document(nic, once) => {
                 self.connection.open(self.mac, now(ms), nic);
-                None
+                (None, once)
             }
-            Target::Asset(_, _, origin) => origin,
+            Target::Asset(_, _, origin) => (origin, None),
         };
         let stack = self.connection.active().ok_or("Open a page first.")?;
         if !busy {
@@ -435,7 +439,10 @@ impl Client {
             Visit {
                 kind,
                 class,
-                french: self.french,
+                language: language::Language {
+                    french: self.french,
+                    once,
+                },
                 url,
                 started: ms,
                 time,
@@ -492,12 +499,10 @@ impl Client {
             _ => {
                 self.cancel();
                 self.report = BlockReport::default();
-                let url = message
-                    .strip_prefix("GET ")
-                    .and_then(Url::parse)
-                    .ok_or("Use a public HTTPS address.")?;
+                let (url, once) =
+                    language::document(message).ok_or("Use a public HTTPS address.")?;
                 return self
-                    .begin(Target::Document(nic), url, ms, utc, random)
+                    .begin(Target::Document(nic, once), url, ms, utc, random)
                     .map(|_| ());
             }
         }
@@ -632,6 +637,52 @@ mod tests {
             &"A".repeat(http::DOCUMENT_LIMIT + 1)
         )
         .is_none());
+    }
+
+    #[test]
+    fn language_grants_never_survive_redirects_cancellation_or_reconnect() {
+        let mut client = Client::new([2, 0, 1, 2, 3, 4]).unwrap();
+        let mut nic = Nic::default();
+        let time = 1_800_000_000;
+        client.request("ON", 0, None, Some(123), &mut nic);
+        assert_eq!(client.poll(0, &mut nic), Some(ON));
+        let send = |client: &mut Client, nic: &mut Nic, message| {
+            client.request(message, 10, Some(time), Some(9), nic);
+        };
+        let approved = "ONCE lang fr https://example.org/";
+        for destination in ["https://example.org/news", "https://example.net/"] {
+            send(&mut client, &mut nic, approved);
+            let visit = client.transfers[0].visit.as_mut().unwrap();
+            assert!(visit.language.once.is_some());
+            visit.redirect(Url::parse(destination).unwrap()).unwrap();
+            assert!(visit.language.once.is_none());
+        }
+        send(&mut client, &mut nic, approved);
+        let visit = client.transfers[0].visit.as_mut().unwrap();
+        visit.phase = Phase::Reading(Box::new(Exchange::new(&visit.url, time).unwrap()));
+        assert!(client.poll(11, &mut nic).is_none());
+        let visit = client.transfers[0].visit.as_ref().unwrap();
+        assert!(visit.retried && visit.language.once.is_none());
+        send(&mut client, &mut nic, approved);
+        client.cancel();
+        send(&mut client, &mut nic, "GET https://example.org/");
+        assert!(client.transfers[0]
+            .visit
+            .as_ref()
+            .unwrap()
+            .language
+            .once
+            .is_none());
+        send(
+            &mut client,
+            &mut nic,
+            "ONCE lang fr https://ads.doubleclick.net/",
+        );
+        assert!(client.transfers[0].visit.is_none());
+        assert_eq!(
+            client.poll(12, &mut nic).unwrap(),
+            format!("ERROR\t{TRACKER_BLOCKED}")
+        );
     }
 
     #[test]

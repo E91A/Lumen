@@ -296,6 +296,20 @@ impl BrowserService {
                             PageSource::Home => message
                                 .strip_prefix("QUERY ")
                                 .is_some_and(|q| desktop.web_home_submit(q)),
+                            PageSource::Remote { scripts: true }
+                                if view.visible && message == "RELOAD" =>
+                            {
+                                desktop.web_reload()
+                            }
+                            PageSource::Remote { scripts: true }
+                                if view.visible && message.starts_with("LANG ") =>
+                            {
+                                lumen_internet::LanguageChoice::parse(
+                                    desktop.web_address(),
+                                    &message[5..],
+                                )
+                                .is_some_and(|choice| desktop.web_offer_language(choice.fields()))
+                            }
                             PageSource::Remote { .. } if self.source.policy.is_none() => message
                                 .strip_prefix("FORM ")
                                 .is_some_and(|s| desktop.web_site_submit(s)),

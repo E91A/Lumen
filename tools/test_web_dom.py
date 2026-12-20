@@ -128,11 +128,12 @@ async function test(page) {
             if (text.startsWith('REPORT ')) report = text.slice(7).split(' ').map(Number);
             else requests.push(text);
             if(page.denied?.includes(text))return false;
+            if(page.approvals && (text==='RELOAD' || text.startsWith('LANG ')))return true;
             return !!page.stub || !!page.binary || !!page.serve;
         },
     };
     const handler = evaluate(input.engine);
-    const header = ['LOAD', 800, 450, 0, page.mode, 'https://example.org/', page.unprotected?0:1, page.mask, page.nonce, page.allowExternal?1:0, page.external?1:0, page.externalImages?1:0, page.french?1:0];
+    const header = ['LOAD', 800, 450, 0, page.mode, page.address || 'https://example.org/', page.unprotected?0:1, page.mask, page.nonce, page.allowExternal?1:0, page.external?1:0, page.externalImages?1:0, page.french?1:0];
     handler(header.join('\t') + '\n' + page.html);
     await new Promise(resolve => setImmediate(resolve));
     handler();
@@ -2305,6 +2306,93 @@ class DocumentPolicy(unittest.TestCase):
            new Intl.ListFormat('en').format(['A','B','C'])==='A, B, and C')document.title='Passed';
         </script>
         """)
+
+    def test_reload_needs_real_input_and_cannot_repeat_an_approved_language_choice(self):
+        html = """
+        <button id=refresh>Reload</button><button id=locale>French</button>
+        <script>
+        const refresh=document.getElementById('refresh'), locale=document.getElementById('locale');
+        let refused=0;
+        function attempt(){
+            try {location.reload()} catch(e){if(e.name==='SecurityError')refused++}
+        }
+        refresh.onclick=()=>{attempt();attempt()};
+        locale.onclick=()=>{
+            document.cookie='locale=fr; Path=/';
+            setTimeout(()=>location.reload(),0);
+            document.cookie='lang=de';
+        };
+        attempt();
+        refresh.click();
+        if(refused===3)document.title='Passed';
+        </script>"""
+        case = dict(
+            mode="ACTIVE", mask=66, nonce="", html=html, steps=[dict(advance=20)], approvals=True
+        )
+        idle, active, selected, local = evaluate(
+            [
+                case,
+                dict(case, keys=[dict(click="Reload")]),
+                dict(case, keys=[dict(click="French")]),
+                dict(case, keys=[dict(click="Reload")], mode="LOCAL"),
+            ]
+        )
+        self.assertEqual(idle["requests"], [])
+        self.assertEqual(active["requests"], ["RELOAD"])
+        self.assertEqual(selected["requests"], ["LANG locale fr"])
+        self.assertEqual(local["requests"], [])
+        for result in [idle, active, selected, local]:
+            self.assertEqual(result["title"], "Passed", result)
+
+    def test_language_requests_require_a_native_gesture_and_discard_other_fields(self):
+        html = """
+        <button id=choose>Apply</button>
+        <script>
+        const choice=document.getElementById('choose');
+        document.cookie='locale=fr';
+        choice.onclick=()=>{
+            document.cookie='session=fr';
+            document.cookie='locale=fr&device=123';
+            document.cookie='lang=fr%0d%0aevil';
+            document.cookie='lang=%zz';
+            document.cookie='lang=fr; Path=/; Secure';
+            Promise.resolve().then(()=>{document.cookie='lang=de'});
+            setTimeout(()=>{document.cookie='lang=it'},1);
+            if(!navigator.cookieEnabled&&document.cookie==='')document.title='Passed';
+        };
+        choice.click();
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, steps=[dict(advance=20)])
+        clicked = dict(case, keys=[dict(click="Apply")])
+        idle, active, local = evaluate([case, clicked, dict(clicked, mode="LOCAL")])
+        self.assertEqual(idle["requests"], [])
+        self.assertEqual(active["requests"], ["LANG lang fr"])
+        self.assertEqual(active["title"], "Passed")
+        self.assertEqual(local["requests"], [])
+
+    def test_regional_cookie_cannot_supply_non_default_data_or_an_extra_identifier(self):
+        html = """
+        <button id=save>Save</button>
+        <script>
+        document.getElementById('save').onclick=()=>{
+            const regional = {country:'US',language:'fr',currency:'USD'};
+            for(const changes of [{device:'abc'},{currency:'EUR'},{country:'FR'},{language:'fr;id=x'},{}]){
+                const encoded=encodeURIComponent(JSON.stringify({...regional,...changes}));
+                document.cookie='g2g_regional='+encoded+'; Path=/; Secure';
+            }
+        };
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, keys=[dict(click="Save")])
+        ordinary, allowed, subdomain = evaluate(
+            [
+                case,
+                dict(case, address="https://www.g2g.com/"),
+                dict(case, address="https://cdn.g2g.com/"),
+            ]
+        )
+        self.assertEqual(ordinary["requests"], [])
+        self.assertEqual(allowed["requests"], ["LANG g2g_regional fr"])
+        self.assertEqual(subdomain["requests"], [])
 
     def test_caption_metadata_and_disabled_cues_are_live_and_inert(self):
         html = """

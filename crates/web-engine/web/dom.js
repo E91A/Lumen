@@ -848,7 +848,9 @@
             return '';
         }
 
-        set cookie(value) {}
+        set cookie(value) {
+            if (this === document) requestLanguage(value);
+        }
 
         get referrer() {
             return '';

@@ -8,6 +8,7 @@ pub(super) use damage::footer;
 mod draw;
 mod forms;
 mod interactive;
+mod language;
 use interactive::Interactive;
 pub use interactive::{PageInput, PageSource, Viewport};
 mod page;
@@ -32,6 +33,7 @@ pub enum Web {
     Home,
     Page,
     Site,
+    ReloadOnce,
     Scripts,
     Extras,
     Refresh,
@@ -248,6 +250,10 @@ impl Browser {
     }
 
     pub fn act(&mut self, action: Web, area: crate::ui::Rect) {
+        if action == Web::ReloadOnce {
+            self.reload_once();
+            return;
+        }
         if action == Web::Site {
             self.toggle_controls();
             return;

@@ -56,6 +56,7 @@ pub(super) struct Interactive {
     edit_pending: bool,
     pub form_blocked: bool,
     pub controls: Option<super::controls::Setting>,
+    pub language: Option<super::language::Choice>,
     pub scripts_stopped: bool,
     pub hovered: u16,
     pub(super) regions: super::regions::Regions,
@@ -81,6 +82,7 @@ impl Default for Interactive {
             edit_pending: false,
             form_blocked: false,
             controls: None,
+            language: None,
             scripts_stopped: false,
             hovered: 0,
             regions: super::regions::Regions::default(),
@@ -437,6 +439,13 @@ impl Browser {
         start.checked_add(u16::try_from(label[..i].encode_utf16().count()).ok()?)
     }
 
+    pub(super) fn can_reload_page(&self) -> bool {
+        self.has_controls()
+            && self.interactive.painted
+            && !self.entry.focused
+            && self.interactive.source == Some(PageSource::Remote { scripts: true })
+    }
+
     pub(in crate::desktop) fn click_page(&mut self, page: Option<Frame<'_>>, area: Rect, p: Point) {
         if self.dismiss_controls() {
             return;
@@ -589,6 +598,19 @@ impl Desktop {
             self.invalidate(App::Browser);
         }
         event
+    }
+
+    pub fn web_reload(&mut self) -> bool {
+        if self.active() != Some(App::Browser)
+            || !self.reader.can_reload_page()
+            || self.reader.interactive.controls.is_some()
+        {
+            return false;
+        }
+        let address = self.reader.location;
+        self.reader.navigate(address.as_str(), false);
+        self.invalidate(App::Browser);
+        true
     }
 
     pub fn web_address(&self) -> &str {

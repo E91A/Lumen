@@ -91,6 +91,7 @@ SCRIPTS = (
     "network_api",
     "clone",
     "history",
+    "language",
     "navigator",
     "performance_observer",
     "performance",

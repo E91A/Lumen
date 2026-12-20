@@ -31,6 +31,39 @@
         }
     }
 
+    let inActivation = false;
+    let reloadRequested = false;
+
+    function withActivation(callback) {
+        reloadRequested = false;
+        inActivation = true;
+        try {
+            callback();
+        } finally {
+            inActivation = false;
+        }
+    }
+
+    function pageLocation(url) {
+        Object.defineProperty(url, 'reload', {
+            enumerable: true,
+            value() {
+                if (reloadRequested) return;
+                if (
+                    !inActivation ||
+                    page.local ||
+                    !page.scripts ||
+                    url !== page.location ||
+                    !port.request('RELOAD', 0)
+                )
+                    throw new DOMException('A user action is required to reload', 'SecurityError');
+                reloadRequested = true;
+                inActivation = false;
+            },
+        });
+        return Object.freeze(url);
+    }
+
     const histories = new WeakMap();
 
     function moveHistory(record, next) {
@@ -56,7 +89,7 @@
                 (page.local && next.href !== location.href)
             )
                 throw new DOMException('History cannot change the site', 'SecurityError');
-            location = Object.freeze(next);
+            location = pageLocation(next);
         }
         const index = record.index + (replace ? 0 : 1);
         const entry = { state: snapshot, location, scroll: record.entries[record.index].scroll };

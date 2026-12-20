@@ -26,7 +26,7 @@ impl BrowserService {
         if let Some(request) = desktop.web_request() {
             let op = request.as_str();
             if op != "HELLO" {
-                self.navigating = op.starts_with("GET ");
+                self.navigating = op.starts_with("GET ") || op.starts_with("ONCE ");
             }
             if !net.request(op, arena, desktop.profile.preferences.web_french) {
                 self.navigating = false;

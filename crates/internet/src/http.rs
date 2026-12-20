@@ -158,12 +158,13 @@ pub enum Response {
 }
 type Result<T> = core::result::Result<T, &'static str>;
 
-pub fn request(url: &Url, origin: Option<&str>, french: bool) -> String {
-    let language = if french && origin.is_none() {
-        "Accept-Language: fr-FR, fr;q=0.9, en;q=0.6\r\n"
-    } else {
-        ""
-    };
+pub fn request(
+    url: &Url,
+    origin: Option<&str>,
+    kind: Kind,
+    preference: &mut crate::language::Language,
+) -> String {
+    let language = preference.headers(kind, origin);
     let origin = origin
         .map(|value| format!("Origin: {value}\r\n"))
         .unwrap_or_default();
@@ -631,13 +632,26 @@ mod tests {
     #[test]
     fn cdn_response_requires_unambiguous_permission_for_the_exact_origin() {
         let url = Url::parse("https://cdn.example.org/file.css").unwrap();
-        let sending = request(&url, Some("https://www.example.org"), true);
+        let mut language = crate::language::Language {
+            french: true,
+            once: None,
+        };
+        let sending = request(
+            &url,
+            Some("https://www.example.org"),
+            Kind::Style,
+            &mut language,
+        );
         assert!(!sending.contains("Accept-Language:"));
         assert!(sending.contains("\r\nOrigin: https://www.example.org\r\n"));
         assert!(!sending.contains("Referer:") && !sending.contains("Cookie:"));
-        assert!(!request(&url, None, false).contains("Origin:"));
-        assert!(!request(&url, None, false).contains("Accept-Language:"));
-        assert!(request(&url, None, true).contains("\r\nAccept-Language: fr-FR,"));
+        assert!(!request(&url, None, Kind::Document, &mut Default::default()).contains("Origin:"));
+        assert!(
+            !request(&url, None, Kind::Document, &mut Default::default())
+                .contains("Accept-Language:")
+        );
+        assert!(request(&url, None, Kind::Document, &mut language)
+            .contains("\r\nAccept-Language: fr-FR,"));
         let allowed = |header: &str| {
             let mut reader = Reader {
                 origin: Some("https://www.example.org".into()),
@@ -996,7 +1010,8 @@ mod tests {
     #[test]
     fn fragmented_compressed_chunked_response_decodes_only_after_last_byte() {
         let url = Url::parse("https://www.iana.org/").unwrap();
-        assert!(request(&url, None, false).contains("Accept-Encoding: gzip, deflate\r\n"));
+        assert!(request(&url, None, Kind::Document, &mut Default::default())
+            .contains("Accept-Encoding: gzip, deflate\r\n"));
         let mut response=b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gZiP\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
         let data: &[u8] = &[
             31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 243, 72, 205, 201, 201, 87, 240, 41, 205, 77, 205,

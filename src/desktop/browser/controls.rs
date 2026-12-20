@@ -10,6 +10,7 @@ pub(super) enum Setting {
     Close,
     Scripts,
     External,
+    ReloadOnce,
 }
 
 impl Setting {
@@ -18,6 +19,7 @@ impl Setting {
             Self::Close => Web::Site,
             Self::Scripts => Web::Scripts,
             Self::External => Web::Extras,
+            Self::ReloadOnce => Web::ReloadOnce,
         }
     }
 }
@@ -40,7 +42,7 @@ impl Browser {
     }
 
     pub(super) fn toggle_controls(&mut self) {
-        if self.interactive.controls.take().is_none() && self.site() {
+        if !self.dismiss_controls() && self.site() {
             self.entry = super::Entry::new(self.location);
             self.interactive.send(super::PageInput::Blur);
             self.interactive.controls = Some(Setting::Close);
@@ -49,6 +51,7 @@ impl Browser {
     }
 
     pub(in crate::desktop) fn dismiss_controls(&mut self) -> bool {
+        self.interactive.language = None;
         self.interactive.controls.take().is_some()
     }
 
@@ -64,7 +67,19 @@ impl Browser {
             return None;
         } else {
             match stroke.key {
-                Key::Escape => self.interactive.controls = None,
+                Key::Escape => {
+                    self.dismiss_controls();
+                }
+                Key::Enter | Key::Char(' ') if stroke.press.repeat => return Some(Rect::default()),
+                Key::Tab | Key::Left | Key::Right | Key::Up | Key::Down
+                    if self.interactive.language.is_some() =>
+                {
+                    self.interactive.controls = Some(if current == Setting::Close {
+                        Setting::ReloadOnce
+                    } else {
+                        Setting::Close
+                    });
+                }
                 Key::Enter | Key::Char(' ') => self.act(current.action(), area),
                 Key::Tab | Key::Up | Key::Down => {
                     if !self.has_controls() {
@@ -158,6 +173,10 @@ impl Browser {
             return;
         };
         if !self.site() {
+            return;
+        }
+        if let Some(choice) = self.interactive.language {
+            self.draw_language(v, area, choice, focus);
             return;
         }
         let permissions = self.has_controls();

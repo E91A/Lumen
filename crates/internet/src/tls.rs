@@ -190,7 +190,7 @@ impl Exchange {
         socket: &mut tcp::Socket<'_>,
         origin: Option<&str>,
         requested: crate::resource::Kind,
-        french: bool,
+        language: &mut crate::language::Language,
         class: crate::RequestClass,
     ) -> Result<Progress> {
         if self.filled < self.incoming.len() && socket.can_recv() {
@@ -250,7 +250,7 @@ impl Exchange {
                     self.reader.origin = origin.map(alloc::string::String::from);
                     self.reader.requested = Some(requested);
                     self.reader.class = class;
-                    let request = http::request(url, origin, french);
+                    let request = http::request(url, origin, requested, language);
                     self.encoded = w
                         .encrypt(request.as_bytes(), &mut self.outgoing)
                         .map_err(|_| TLS)?;

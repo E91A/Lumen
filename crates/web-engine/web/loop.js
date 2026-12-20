@@ -111,7 +111,7 @@
     }
 
     async function populate(html, mode, url, fields) {
-        page.location = Object.freeze(new URL(url));
+        page.location = pageLocation(new URL(url));
         page.baseURL = page.location.href.split('#')[0];
         page.local = mode === 'LOCAL' || page.location.protocol === 'lumen:';
         permissions(mode, fields);
@@ -293,14 +293,16 @@
                 break;
             case 'CLICK':
                 activated = true;
-                if (pickerClick(Number(fields[1]))) break;
-                activate(
-                    nodes.get(Number(fields[1])),
-                    fields[2] ? Number(fields[2]) : undefined,
-                    false,
-                    true,
-                    { clientX: Number(fields[3]) || 0, clientY: Number(fields[4]) || 0 }
-                );
+                withActivation(() => {
+                    if (pickerClick(Number(fields[1]))) return;
+                    activate(
+                        nodes.get(Number(fields[1])),
+                        fields[2] ? Number(fields[2]) : undefined,
+                        false,
+                        true,
+                        { clientX: Number(fields[3]) || 0, clientY: Number(fields[4]) || 0 }
+                    );
+                });
                 break;
             case 'HOVER': {
                 const now = nodes.get(Number(fields[1])) || null;
@@ -335,7 +337,11 @@
             case 'KEY':
                 if (content === 'Enter' || (content === '/' && !editable(focusTarget)))
                     activated = true;
-                keyInput(content, Number(fields[1]) || 0, Number(fields[2]) || 0);
+                if (content === 'Enter')
+                    withActivation(() =>
+                        keyInput(content, Number(fields[1]) || 0, Number(fields[2]) || 0)
+                    );
+                else keyInput(content, Number(fields[1]) || 0, Number(fields[2]) || 0);
                 break;
             case 'TIMER':
                 wakePage();
