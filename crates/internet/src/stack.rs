@@ -1,16 +1,18 @@
 mod resolver;
+mod streams;
+pub(super) use streams::Channel;
 
 use super::{
     address::public_ip,
     ethernet::{Buffers, Hardware},
-    Result,
+    Result, TRANSFERS,
 };
-use alloc::{boxed::Box, vec};
+use alloc::{boxed::Box, vec::Vec};
 use resolver::Resolver;
 use smoltcp::{
     iface::{Config, Interface, SocketHandle, SocketSet},
-    socket::{dhcpv4, tcp},
-    time::{Duration, Instant},
+    socket::dhcpv4,
+    time::Instant,
     wire::{EthernetAddress, IpAddress, IpCidr, Ipv4Address, Ipv4Cidr},
 };
 
@@ -53,7 +55,7 @@ pub(super) struct Stack {
     sockets: SocketSet<'static>,
     lease: SocketHandle,
     resolver: Resolver,
-    stream: SocketHandle,
+    streams: [Option<SocketHandle>; TRANSFERS],
     network: Option<Ipv4Cidr>,
 }
 
@@ -63,29 +65,20 @@ impl Stack {
         let mut config = Config::new(EthernetAddress(mac).into());
         config.random_seed = seed;
         let iface = Interface::new(config, &mut buffers.borrow(nic), now);
-        let mut sockets = SocketSet::new(vec![]);
+        let mut sockets = SocketSet::new(Vec::with_capacity(2 + TRANSFERS));
         let lease = sockets.add(dhcpv4::Socket::new());
         let resolver = Resolver::new(&mut sockets);
-        let mut tcp = tcp::Socket::new(
-            tcp::SocketBuffer::new(vec![0; 48 * 1024]),
-            tcp::SocketBuffer::new(vec![0; 16 * 1024]),
-        );
-        tcp.set_timeout(Some(Duration::from_secs(12)));
-        tcp.set_nagle_enabled(false);
-        let stream = sockets.add(tcp);
+        let mut streams = [None; TRANSFERS];
+        streams[0] = Some(sockets.add(streams::socket()));
         Self {
             iface,
             buffers,
             sockets,
             lease,
             resolver,
-            stream,
+            streams,
             network: None,
         }
-    }
-
-    pub fn socket(&mut self) -> &mut tcp::Socket<'static> {
-        self.sockets.get_mut::<tcp::Socket>(self.stream)
     }
 
     pub fn forget_names(&mut self) {
@@ -97,8 +90,10 @@ impl Stack {
     }
 
     pub fn cancel(&mut self) {
-        self.resolver.cancel(&mut self.sockets);
-        self.socket().abort();
+        self.end_queries();
+        for slot in 0..TRANSFERS {
+            self.release(slot);
+        }
         self.buffers = Buffers::new();
     }
 
@@ -161,23 +156,6 @@ impl Stack {
             return Err(LINK);
         }
         Ok(())
-    }
-
-    pub fn connect(&mut self, host: &str, port: u16, ms: u64) -> Result<bool> {
-        let Some(network) = self.network else {
-            return Ok(false);
-        };
-        let Some(address) = self
-            .resolver
-            .resolve(&mut self.sockets, network, host, ms)?
-        else {
-            return Ok(false);
-        };
-        self.sockets
-            .get_mut::<tcp::Socket>(self.stream)
-            .connect(self.iface.context(), (address, 443), port)
-            .map_err(|_| TCP)?;
-        Ok(true)
     }
 }
 

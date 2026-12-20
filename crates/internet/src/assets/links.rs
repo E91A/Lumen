@@ -6,11 +6,13 @@ use crate::{
 use alloc::{borrow::Cow, format};
 
 const LIMIT: usize = 24;
+const ICON_DEPTH: usize = 4;
 
 #[derive(Clone, Copy, Default)]
 struct Link {
     start: u32,
     len: u16,
+    thumbnail: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -121,7 +123,74 @@ fn declared_size(attrs: Attrs<'_>, axis: &str) -> bool {
         .is_some_and(|n| (16..=8192).contains(&n))
 }
 
-fn source<'a>(key: &str, attrs: Attrs<'a>) -> Option<(Kind, &'a str)> {
+fn icon_box(attrs: Attrs<'_>) -> bool {
+    let Some(style) = attrs.get("style").filter(|s| s.len() <= 96) else {
+        return false;
+    };
+    let mut size = [None; 2];
+    for pair in style.split(';').map(str::trim).filter(|v| !v.is_empty()) {
+        let Some((key, value)) = pair.split_once(':') else {
+            return false;
+        };
+        let slot = match key.trim() {
+            "width" => &mut size[0],
+            "height" => &mut size[1],
+            _ => return false,
+        };
+        let Some(px) = value
+            .trim()
+            .strip_suffix("px")
+            .and_then(|v| v.parse::<u8>().ok())
+        else {
+            return false;
+        };
+        if !(16..=128).contains(&px) || slot.replace(px).is_some() {
+            return false;
+        }
+    }
+    size[0].is_some() && size[0] == size[1]
+}
+
+fn fitted(attrs: Attrs<'_>) -> bool {
+    attrs.get("width").is_none()
+        && attrs.get("height").is_none()
+        && attrs.get("style").is_some_and(|style| {
+            style
+                .trim()
+                .trim_end_matches(';')
+                .split_once(':')
+                .is_some_and(|(key, value)| {
+                    key.trim() == "object-fit" && matches!(value.trim(), "cover" | "contain")
+                })
+        })
+}
+
+fn wrapped_icon(attrs: Attrs<'_>, wrappers: &[Option<Attrs<'_>>]) -> bool {
+    fitted(attrs)
+        && attrs
+            .get("alt")
+            .is_some_and(|s| (1..=64).contains(&s.trim().len()))
+        && wrappers.iter().flatten().copied().any(icon_box)
+}
+
+pub(super) fn thumbnail_path(path: &str) -> bool {
+    path.strip_prefix('/')
+        .and_then(|path| path.split_once('/'))
+        .is_some_and(|(directory, name)| {
+            matches!(directory, "img" | "images" | "icons" | "assets")
+                && name
+                    .rsplit_once('.')
+                    .is_some_and(|(_, ext)| matches!(ext, "webp" | "png" | "jpeg" | "jpg"))
+                && safe_path(name)
+        })
+}
+
+fn source<'a>(
+    key: &str,
+    attrs: Attrs<'a>,
+    wrappers: &[Option<Attrs<'_>>],
+    in_picture: bool,
+) -> Option<(Kind, &'a str, bool)> {
     if !matches!(key, "link" | "img") {
         return None;
     }
@@ -132,10 +201,19 @@ fn source<'a>(key: &str, attrs: Attrs<'a>) -> Option<(Kind, &'a str)> {
         return None;
     }
     if key == "img" {
-        if !declared_size(attrs, "width") || !declared_size(attrs, "height") {
-            return None;
+        let src = attrs.get("src")?.trim();
+        if declared_size(attrs, "width") && declared_size(attrs, "height")
+            || src.ends_with(".svg") && wrapped_icon(attrs, wrappers)
+        {
+            return Some((Kind::Picture, src, false));
         }
-        return Some((Kind::Picture, attrs.get("src")?.trim()));
+        return (in_picture
+            && src.len() <= 256
+            && fitted(attrs)
+            && attrs.get("alt") == Some("")
+            && attrs.get("srcset").is_none()
+            && attrs.get("decoding") == Some("async"))
+        .then_some((Kind::Picture, src, true));
     }
     if !attrs.get("rel")?.trim().eq_ignore_ascii_case("stylesheet")
         || attrs
@@ -144,7 +222,7 @@ fn source<'a>(key: &str, attrs: Attrs<'a>) -> Option<(Kind, &'a str)> {
     {
         return None;
     }
-    Some((Kind::Style, attrs.get("href")?.trim()))
+    Some((Kind::Style, attrs.get("href")?.trim(), false))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -155,17 +233,23 @@ pub(super) struct Links {
 
 impl Links {
     pub fn present(&self) -> bool {
-        self.styles.count != 0 || self.pictures.count != 0
+        self.styles.count != 0 || self.images()
     }
 
     pub fn images(&self) -> bool {
-        self.pictures.count != 0
+        self.pictures.urls[..usize::from(self.pictures.count)]
+            .iter()
+            .any(|entry| !entry.thumbnail)
+    }
+
+    pub fn thumbnail(&self, html: &[u8], value: &str) -> bool {
+        self.pictures.matches(html, value, true)
     }
 
     pub fn matches(&self, html: &[u8], kind: Kind, value: &str) -> bool {
         match kind {
-            Kind::Style => self.styles.matches(html, value),
-            Kind::Picture => self.pictures.matches(html, value),
+            Kind::Style => self.styles.matches(html, value, false),
+            Kind::Picture => self.pictures.matches(html, value, false),
             _ => false,
         }
     }
@@ -175,16 +259,31 @@ impl Links {
         if !html.contains("//") {
             return result;
         }
-        for token in Tokens::new(html).take(8192) {
-            let Token::Tag {
-                key,
-                attrs,
-                end: false,
-            } = token
-            else {
-                continue;
+        let mut wrappers = [None; ICON_DEPTH];
+        let mut in_picture = false;
+        for token in Tokens::assets(html).take(8192) {
+            let candidate = match token {
+                Token::Text(value) if value.trim().is_empty() => continue,
+                Token::Tag {
+                    key,
+                    attrs,
+                    end: false,
+                } if matches!(key.as_str(), "div" | "span" | "picture") => {
+                    in_picture = key == "picture";
+                    wrappers.rotate_right(1);
+                    wrappers[0] = Some(attrs);
+                    continue;
+                }
+                Token::Tag {
+                    key,
+                    attrs,
+                    end: false,
+                } => source(&key, attrs, &wrappers, in_picture),
+                _ => None,
             };
-            let Some((kind, raw)) = source(&key, attrs) else {
+            wrappers.fill(None);
+            in_picture = false;
+            let Some((kind, raw, thumbnail)) = candidate else {
                 continue;
             };
             let list = if kind == Kind::Picture {
@@ -204,7 +303,9 @@ impl Links {
             let Some(url) = Url::parse(&href) else {
                 continue;
             };
-            let allowed = if kind == Kind::Picture {
+            let allowed = if thumbnail {
+                thumbnail_path(&url.path)
+            } else if kind == Kind::Picture {
                 picture(&url.path)
             } else {
                 sheet(&url.path)
@@ -221,6 +322,7 @@ impl Links {
             list.urls[usize::from(list.count)] = Link {
                 start,
                 len: raw.len() as u16,
+                thumbnail,
             };
             list.count += 1;
         }
@@ -229,8 +331,11 @@ impl Links {
 }
 
 impl List {
-    pub fn matches(&self, html: &[u8], value: &str) -> bool {
+    fn matches(&self, html: &[u8], value: &str, thumbnail: bool) -> bool {
         self.urls[..usize::from(self.count)].iter().any(|e| {
+            if e.thumbnail != thumbnail {
+                return false;
+            }
             let start = e.start as usize;
             html.get(start..start.saturating_add(usize::from(e.len)))
                 .and_then(|b| core::str::from_utf8(b).ok())

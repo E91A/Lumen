@@ -71,9 +71,10 @@ impl Protection {
         let op = request.split_once(' ').map(|p| p.0);
         let bit = match op {
             Some("CSS") => CSS,
-            Some("IMAGE") => IMAGE,
-            Some("SCRIPT") if enabled => SCRIPT,
-            Some("FETCH") if enabled && self.scripts() => FETCH,
+            Some("STYLE") if enabled => CSS,
+            Some("IMAGE" | "ICON") => IMAGE,
+            Some("SCRIPT" | "MODULE") if enabled => SCRIPT,
+            Some("FETCH" | "XCATALOG") if enabled && self.scripts() => FETCH,
             _ => return false,
         };
         self.flags & bit != 0
@@ -188,8 +189,10 @@ mod tests {
         let p = policy("default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
         assert_eq!(p.flags(), INLINE_CSS | IMAGE | DATA_IMAGE);
         assert!(p.permits("IMAGE a", false));
+        assert!(p.permits("ICON a", false));
         assert!(!p.permits("CSS a", false));
         assert!(!p.permits("SCRIPT a", true));
+        assert!(!p.permits("MODULE a", true));
         let p = policy("default-src 'self'");
         assert_eq!(p.flags(), CSS | IMAGE | SCRIPT | FETCH);
         assert!(p.scripts());
@@ -197,6 +200,8 @@ mod tests {
         let restricted = policy("style-src 'none'; script-src 'self'; connect-src 'none'");
         assert!(restricted.scripts());
         assert!(restricted.permits("SCRIPT a", true));
+        assert!(restricted.permits("MODULE a", true));
+        assert!(!restricted.permits("MODULE a", false));
         assert!(!restricted.permits("CSS a", false));
         assert!(!restricted.permits("FETCH a", true));
         assert_eq!(

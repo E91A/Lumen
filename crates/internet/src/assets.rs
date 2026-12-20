@@ -1,4 +1,8 @@
+mod catalog;
+mod library;
 mod links;
+pub(super) use catalog::locale_list;
+pub(super) use library::Library;
 
 use crate::{address::Url, resource::Kind};
 use alloc::{format, string::String};
@@ -67,6 +71,7 @@ pub struct AssetPolicy {
     open_style: bool,
     open_picture: bool,
     linked: links::Links,
+    libraries: library::Sources,
     count: u8,
 }
 
@@ -77,6 +82,7 @@ impl Default for AssetPolicy {
             open_style: false,
             open_picture: false,
             linked: links::Links::default(),
+            libraries: library::Sources::default(),
             count: 0,
         }
     }
@@ -96,6 +102,7 @@ impl AssetPolicy {
                 continue;
             };
             if name.eq_ignore_ascii_case("script-src") {
+                override_script |= scripts.is_some();
                 scripts = Some(directive);
             }
             if name.eq_ignore_ascii_case("script-src-elem") {
@@ -104,6 +111,8 @@ impl AssetPolicy {
         }
         if !override_script {
             out.include(scripts, Kind::Script);
+            out.libraries =
+                library::Sources::from_directive(scripts, catalog::permits_https(header));
         }
         out.include(links::effective(header, Kind::Style), Kind::Style);
         out.include(links::effective(header, Kind::Picture), Kind::Picture);
@@ -167,6 +176,12 @@ impl AssetPolicy {
                 .iter()
                 .any(|h| h.matches(name) && if picture { h.picture } else { h.style })
         });
+    }
+
+    pub(super) fn bind_libraries(&mut self, host: &str, covers: impl Fn(&str) -> bool) {
+        if self.linked.images() {
+            self.libraries.bind(host, covers);
+        }
     }
 
     pub fn external_images(&self) -> bool {
@@ -399,6 +414,49 @@ mod tests {
             assert!(page
                 .external_request("FETCH https://assets.example.org/picture.jpg")
                 .is_none());
+        }
+    }
+
+    #[test]
+    fn static_vector_icons_require_a_visible_size_and_the_exact_marked_up_source() {
+        let html = r#"<button><span><div style="width: 20px; height: 20px;"><div><div><picture>
+        <img src="https://cdn.example.net/icon.svg" alt="EN" style="object-fit: cover;">
+        </picture></div></div></div></span></button>"#;
+        let mut policy = AssetPolicy::compile("img-src https://cdn.example.net");
+        policy.bind("news.example.org", html);
+        assert!(policy.external_images());
+        let page = Page {
+            address: ADDRESS,
+            scripts: true,
+            external: Some((&policy, html.as_bytes())),
+        };
+        assert!(page
+            .external_request("XIMAGE https://cdn.example.net/icon.svg")
+            .is_some());
+        for cmd in [
+            "XIMAGE https://cdn.example.net/other.svg",
+            "XIMAGE https://cdn.example.net/icon.svg?id=1",
+            "FETCH https://cdn.example.net/icon.svg",
+            "XSCRIPT https://cdn.example.net/icon.svg",
+        ] {
+            assert!(page.external_request(cmd).is_none());
+        }
+        for bad in [
+            format!("<template>{html}</template>"),
+            format!("<form>{html}</form>"),
+            html.replace("20px", "1px"),
+            html.replace("width: 20px", "width: 20px; width: 1px"),
+            html.replace("20px", "20%"),
+            html.replace("<div><picture>", "</div><div><picture>"),
+            html.replace("<div><picture>", "<div><div><picture>"),
+            html.replace("alt=\"EN\"", "alt=\"\""),
+            html.replace("alt=", "width=1 alt="),
+            html.replace("object-fit: cover", "display:none"),
+            html.replace(".svg", ".jpg"),
+            html.replace("cdn.example.net", "other.example.net"),
+        ] {
+            policy.bind("news.example.org", &bad);
+            assert!(!policy.external_images(), "{bad}");
         }
     }
 

@@ -7,6 +7,7 @@ pub(super) enum Kind {
     Style,
     Script,
     Fetch,
+    Catalog,
     Picture,
 }
 
@@ -18,8 +19,9 @@ impl Kind {
         let (op, value) = message.split_once(' ')?;
         let kind = match op {
             "CSS" => Self::Style,
-            "IMAGE" => Self::Picture,
-            "SCRIPT" if scripts => Self::Script,
+            "STYLE" if scripts => Self::Style,
+            "IMAGE" | "ICON" => Self::Picture,
+            "SCRIPT" | "MODULE" if scripts => Self::Script,
             "FETCH" if scripts => Self::Fetch,
             _ => return None,
         };
@@ -135,12 +137,17 @@ impl Kind {
             Self::Style if mime != Media::Css => Err(failure),
             Self::Script if mime != Media::Script => Err(failure),
             Self::Fetch if !matches!(mime, Media::Plain | Media::Json) => Err(failure),
+            Self::Catalog if mime != Media::Json => Err(failure),
             _ => {
                 if data.len() > limit || data.contains(&0) {
                     return Err(failure);
                 }
                 let text = core::str::from_utf8(&data).map_err(|_| failure)?;
-                Ok(format!("RESOURCE\t1\n{text}"))
+                if self == Self::Fetch && mime == Media::Json {
+                    Ok(format!("RESOURCE\t1\tapplication/json\n{text}"))
+                } else {
+                    Ok(format!("RESOURCE\t1\n{text}"))
+                }
             }
         }
     }
@@ -159,6 +166,8 @@ mod tests {
         assert!(Kind::resource(BASE, "CSS https://example.org/a.css", false).is_some());
         assert!(Kind::resource(BASE, "SCRIPT https://example.org/a.js", true).is_some());
         assert!(Kind::resource(BASE, "IMAGE https://example.org/a.png", false).is_some());
+        assert!(Kind::resource(BASE, "ICON https://example.org/a.svg", false).is_some());
+        assert!(Kind::resource(BASE, "ICON https://other.example.org/a.svg", false).is_none());
         assert!(Kind::resource(BASE, "IMAGE https://cdn.example.org/a.png", true).is_none());
         assert!(!Kind::Picture.allows(&current, &cdn));
         assert!(Kind::resource(BASE, "FETCH https://example.org:443/a", true).is_some());
@@ -312,9 +321,14 @@ mod tests {
         );
         assert!(run(Kind::Picture, Media::Png, &vec![0; 120 * 1024 + 1]).is_err());
         assert!(run(Kind::Style, Media::Html, b"html{}").is_err());
-        assert!(run(Kind::Fetch, Media::Json, b"{}")
-            .unwrap()
-            .starts_with("RESOURCE\t1"));
+        assert_eq!(
+            run(Kind::Fetch, Media::Json, b"{}").unwrap(),
+            "RESOURCE\t1\tapplication/json\n{}"
+        );
+        assert_eq!(
+            run(Kind::Fetch, Media::Plain, b"{}").unwrap(),
+            "RESOURCE\t1\n{}"
+        );
         assert!(run(Kind::Document, Media::Html, b"<p>Hi")
             .unwrap()
             .starts_with("HTML\t"));

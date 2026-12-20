@@ -5,6 +5,8 @@ extern crate alloc;
 mod address;
 mod assets;
 pub use assets::{AssetPolicy, Page};
+mod budget;
+pub use budget::{RequestClass, ResourceBudget};
 mod document;
 mod ethernet;
 mod http;
@@ -14,6 +16,9 @@ pub use privacy::{BlockReport, BLOCKED as TRACKER_BLOCKED};
 mod resource;
 mod stack;
 mod tls;
+mod transfer;
+
+pub const TRANSFERS: usize = 3;
 
 pub use ethernet::{Hardware, MTU};
 pub use linked_list_allocator::{Heap, LockedHeap};
@@ -25,8 +30,9 @@ use alloc::{boxed::Box, format, string::String, vec::Vec};
 use http::Response;
 use resource::Kind;
 use smoltcp::{socket::tcp, time::Instant};
-use stack::{Connection, Stack};
+use stack::{Channel, Connection};
 use tls::{Exchange, Progress};
+use transfer::Transfer;
 
 pub fn reader_copy(address: &str, html: &str) -> Option<String> {
     if html.len() > http::DOCUMENT_LIMIT || html.is_empty() {
@@ -51,6 +57,8 @@ enum Phase {
 
 struct Visit {
     kind: Kind,
+    class: RequestClass,
+    french: bool,
     url: Url,
     started: u64,
     time: u64,
@@ -67,7 +75,7 @@ impl Visit {
         49152 + ((self.port_bits >> (u32::from(self.redirects) * 16)) as u16 & 0x3fff)
     }
 
-    fn reconnect(&mut self, stack: &mut Stack) -> Result<()> {
+    fn reconnect(&mut self, stack: &mut Channel<'_>) -> Result<()> {
         if self.retried {
             return Err(tls::CLOSED);
         }
@@ -114,7 +122,7 @@ impl Visit {
 
     fn poll(
         &mut self,
-        stack: &mut Stack,
+        stack: &mut Channel<'_>,
         ms: u64,
         assets: &mut AssetPolicy,
         payload: &mut Vec<u8>,
@@ -140,7 +148,14 @@ impl Visit {
                 _ => return Err("The site refused the connection."),
             },
             Phase::Reading(exchange) => {
-                match exchange.poll(&self.url, stack.socket(), self.origin.as_deref(), self.kind)? {
+                match exchange.poll(
+                    &self.url,
+                    stack.socket(),
+                    self.origin.as_deref(),
+                    self.kind,
+                    self.french,
+                    self.class,
+                )? {
                     Progress::Pending => (),
                     Progress::NoReply => self.reconnect(stack)?,
                     Progress::Received(Response::Next(url)) => {
@@ -172,6 +187,7 @@ impl Visit {
                             };
                             if let Ok(html) = core::str::from_utf8(&data) {
                                 assets.bind(&self.url.host, html);
+                                assets.bind_libraries(&self.url.host, |name| exchange.covers(name));
                             }
                         }
                         return match self.kind.render(&self.url, data, mime, payload) {
@@ -200,7 +216,7 @@ fn clean(socket: &mut tcp::Socket<'_>) -> bool {
 }
 
 impl Idle {
-    fn available(&self, stack: &mut Stack, ms: u64) -> bool {
+    fn available(&self, stack: &mut Channel<'_>, ms: u64) -> bool {
         ms.saturating_sub(self.since) < IDLE_TIMEOUT && clean(stack.socket())
     }
 }
@@ -212,6 +228,7 @@ pub struct FreshImage {
 }
 
 pub struct Packet<'a> {
+    pub slot: usize,
     pub text: &'a str,
     pub assets: Option<&'a AssetPolicy>,
     pub payload: &'a [u8],
@@ -220,6 +237,7 @@ pub struct Packet<'a> {
 impl<'a> Packet<'a> {
     pub fn plain(text: &'a str) -> Self {
         Self {
+            slot: 0,
             text,
             assets: None,
             payload: &[],
@@ -230,18 +248,20 @@ impl<'a> Packet<'a> {
 
 enum Target<'a> {
     Document(&'a mut dyn Hardware),
-    Asset(Kind, Option<String>),
+    Asset(Kind, RequestClass, Option<String>),
 }
 
 pub struct Client {
+    french: bool,
     report: BlockReport,
+    library: assets::Library,
     fresh: Option<FreshImage>,
     assets: AssetPolicy,
     payload: Vec<u8>,
     mac: [u8; 6],
     connection: Connection,
-    visit: Option<Visit>,
-    idle: Option<Idle>,
+    transfers: [Transfer; TRANSFERS],
+    completed: usize,
     reused: bool,
     reply: String,
     ready: bool,
@@ -258,13 +278,15 @@ impl Client {
         }
         Some(Self {
             assets: AssetPolicy::default(),
+            french: false,
+            library: assets::Library::default(),
             fresh: None,
             report: BlockReport::default(),
             payload: Vec::new(),
             mac,
             connection: Connection::Off,
-            visit: None,
-            idle: None,
+            transfers: Default::default(),
+            completed: 0,
             reused: false,
             reply: String::new(),
             ready: false,
@@ -284,9 +306,10 @@ impl Client {
             stack.cancel();
             stack.forget_names();
         }
-        self.visit = None;
+        self.transfers = Default::default();
+        self.completed = 0;
         self.assets = AssetPolicy::default();
-        self.idle = None;
+        self.library = assets::Library::default();
         self.reply = String::new();
         self.payload = Vec::new();
         self.ready = false;
@@ -307,31 +330,46 @@ impl Client {
         ms: u64,
         utc: Option<u64>,
         random: Option<u64>,
-    ) -> bool {
-        if self.ready || self.visit.is_some() {
-            return false;
+    ) -> Option<usize> {
+        let (class, address) = RequestClass::parse(message)?;
+        if self.ready || self.needs_transfer() && !class.parallel() {
+            return None;
         }
-        if let Some((kind, url)) = Kind::resource(page.address, message, page.scripts) {
-            self.begin(Target::Asset(kind, None), url, ms, utc, random)
-                .is_ok()
-        } else if let Some((kind, url, origin)) = page.external_request(message) {
-            self.begin(Target::Asset(kind, Some(origin)), url, ms, utc, random)
-                .is_ok()
+        let (kind, url, origin) = if let Some((kind, url)) =
+            Kind::resource(page.address, message, page.scripts)
+        {
+            (kind, url, None)
         } else {
-            false
-        }
+            let (kind, url, origin) = match class {
+                RequestClass::Catalog => self.library.catalog(&page, address, utc.unwrap_or(0))?,
+                RequestClass::Library => self.library.request(&page, address, utc.unwrap_or(0))?,
+                RequestClass::Thumbnail => self.library.thumbnail(&page, address)?,
+                RequestClass::Ordinary => page.external_request(message)?,
+                _ => return None,
+            };
+            (kind, url, Some(origin))
+        };
+        self.begin(Target::Asset(kind, class, origin), url, ms, utc, random)
+            .ok()
     }
 
     pub fn needs_transfer(&self) -> bool {
-        self.visit.is_some()
+        self.transfers.iter().any(Transfer::pending)
     }
 
     pub fn idle(&self) -> bool {
         !self.needs_transfer()
-            && self.idle.is_none()
+            && self
+                .transfers
+                .iter()
+                .all(|transfer| transfer.idle.is_none())
             && self.reply.is_empty()
             && self.payload.is_empty()
             && !self.ready
+    }
+
+    pub fn prefer_french(&mut self, french: bool) {
+        self.french = french;
     }
 
     pub fn cached_lookups(&self) -> u16 {
@@ -349,14 +387,25 @@ impl Client {
         ms: u64,
         utc: Option<u64>,
         random: Option<u64>,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         if matches!(self.connection, Connection::Off) {
             return Err("Turn on web access first.");
         }
-        let kind = match &target {
-            Target::Document(_) => Kind::Document,
-            Target::Asset(kind, _) => *kind,
+        let (kind, class) = match &target {
+            Target::Document(_) => (Kind::Document, RequestClass::Ordinary),
+            Target::Asset(kind, class, _) => (*kind, *class),
         };
+        let busy = self.needs_transfer();
+        if busy
+            && (!class.parallel() || !self.transfers.iter().all(|v| v.can_share(&url.host, class)))
+        {
+            return Err("The connection is busy.");
+        }
+        let slot = self
+            .transfers
+            .iter()
+            .position(|v| !v.pending())
+            .ok_or("The connection is busy.")?;
         self.report.guard(&mut url, kind)?;
         let time = utc
             .filter(|t| *t >= 1_704_067_200)
@@ -367,33 +416,38 @@ impl Client {
                 self.connection.open(self.mac, now(ms), nic);
                 None
             }
-            Target::Asset(_, origin) => origin,
+            Target::Asset(_, _, origin) => origin,
         };
         let stack = self.connection.active().ok_or("Open a page first.")?;
-        let candidate = self.idle.take().filter(|idle| {
-            kind != Kind::Document && idle.host == url.host && idle.available(stack, ms)
-        });
-        self.reused = candidate.is_some();
-        let phase = match candidate {
-            Some(idle) => Phase::Reading(idle.channel),
-            None => {
-                stack.cancel();
-                Phase::Resolving
+        if !busy {
+            stack.end_queries();
+        }
+        if !class.parallel() {
+            for (index, other) in self.transfers.iter_mut().enumerate().skip(1) {
+                if other.idle.take().is_some() {
+                    stack.release(index);
+                }
             }
-        };
-        self.visit = Some(Visit {
-            kind,
-            url,
-            started: ms,
-            time,
-            port_bits,
-            redirects: 0,
-            after_refresh: false,
-            retried: false,
-            origin,
-            phase,
-        });
-        Ok(())
+        }
+        let mut stream = stack.open_channel(slot).ok_or(tls::CLOSED)?;
+        self.reused = self.transfers[slot].start(
+            &mut stream,
+            Visit {
+                kind,
+                class,
+                french: self.french,
+                url,
+                started: ms,
+                time,
+                port_bits,
+                redirects: 0,
+                after_refresh: false,
+                retried: false,
+                origin,
+                phase: Phase::Resolving,
+            },
+        );
+        Ok(slot)
     }
 
     pub fn request(
@@ -407,6 +461,7 @@ impl Client {
         self.reply = String::new();
         self.payload = Vec::new();
         self.ready = false;
+        self.completed = 0;
         if let Err(message) = self.start(message, ms, utc, random, nic) {
             self.reply = format!("ERROR\t{message}");
             self.ready = true;
@@ -424,9 +479,9 @@ impl Client {
         match message {
             "HELLO" => (),
             "OFF" => {
+                self.library = assets::Library::default();
                 self.report = BlockReport::default();
-                self.visit = None;
-                self.idle = None;
+                self.transfers = Default::default();
                 self.connection = Connection::Off;
             }
             "ON" if matches!(self.connection, Connection::Off) => {
@@ -441,7 +496,9 @@ impl Client {
                     .strip_prefix("GET ")
                     .and_then(Url::parse)
                     .ok_or("Use a public HTTPS address.")?;
-                return self.begin(Target::Document(nic), url, ms, utc, random);
+                return self
+                    .begin(Target::Document(nic), url, ms, utc, random)
+                    .map(|_| ());
             }
         }
         self.reply.push_str(self.status());
@@ -452,6 +509,7 @@ impl Client {
     pub fn packet(&mut self, ms: u64, nic: &mut dyn Hardware) -> Option<Packet<'_>> {
         self.poll(ms, nic)?;
         Some(Packet {
+            slot: self.completed,
             text: &self.reply,
             assets: Some(&self.assets),
             payload: &self.payload,
@@ -470,36 +528,59 @@ impl Client {
             self.payload = Vec::new();
         }
         let stack = self.connection.active()?;
-        let link = stack.poll(now(ms), nic);
-        if self
-            .idle
-            .as_ref()
-            .is_some_and(|s| link.is_err() || !s.available(stack, ms))
-        {
-            self.idle = None;
+        if let Err(reason) = stack.poll(now(ms), nic) {
             stack.cancel();
+            for transfer in &mut self.transfers {
+                transfer.abort(reason);
+            }
         }
-        let visit = self.visit.as_mut()?;
-        let response =
-            link.and_then(|_| visit.poll(stack, ms, &mut self.assets, &mut self.payload));
-        let (reply, complete) = match response {
-            Ok(Some(page)) => (page, true),
-            Ok(None) => {
-                stack.flush(now(ms), nic);
-                return None;
+        let mut pending = false;
+        for (index, transfer) in self.transfers.iter_mut().enumerate() {
+            transfer.expire(stack, index, ms);
+            pending |= transfer.pending();
+        }
+        if !pending {
+            return None;
+        }
+        let mut ready = None;
+        for offset in 1..=TRANSFERS {
+            let slot = (self.completed + offset) % TRANSFERS;
+            let transfer = &mut self.transfers[slot];
+            if let Some(message) = transfer.take_failure() {
+                self.completed = slot;
+                self.reply = message;
+                return Some(&self.reply);
             }
-            Err(reason) => {
-                if reason == privacy::BLOCKED {
-                    self.report
-                        .indirect(matches!(visit.phase, Phase::Reading(_)));
-                }
-                (format!("ERROR\t{reason}"), false)
+            if let Some(outcome) = transfer.poll(
+                stack,
+                slot,
+                ms,
+                &mut self.assets,
+                &mut self.payload,
+                &mut self.report,
+            ) {
+                self.completed = slot;
+                ready = Some(outcome);
+                break;
             }
+        }
+        let Some((finished, reply, complete)) = ready else {
+            stack.flush(now(ms), nic);
+            return None;
         };
         self.reply = reply;
-        let finished = self.visit.take()?;
         if complete && finished.redirects == 0 && self.reply.starts_with("BINARY\t") {
             if let Phase::Reading(channel) = &finished.phase {
+                if finished.kind == Kind::Picture {
+                    if let Some(origin) = &finished.origin {
+                        self.library.observe_image(
+                            origin,
+                            &finished.url.host,
+                            &self.assets,
+                            |host| channel.covers(host),
+                        );
+                    }
+                }
                 self.fresh = channel
                     .fresh_image(finished.time, ms.saturating_sub(finished.started))
                     .map(|(seconds, age_secs)| FreshImage {
@@ -508,24 +589,10 @@ impl Client {
                     });
             }
         }
-        if complete
-            && clean(stack.socket())
+        let keep = complete
             && (finished.kind != Kind::Document
-                || matches!(self.reply.split_once('\t'), Some(("HTML" | "PROTECTED", _))))
-        {
-            if let Phase::Reading(mut channel) = finished.phase {
-                if channel.prepare_next() {
-                    self.idle = Some(Idle {
-                        channel,
-                        host: finished.url.host,
-                        since: ms,
-                    });
-                }
-            }
-        }
-        if self.idle.is_none() {
-            stack.cancel();
-        }
+                || matches!(self.reply.split_once('\t'), Some(("HTML" | "PROTECTED", _))));
+        self.transfers[self.completed].finish(stack, self.completed, ms, finished, keep);
         Some(&self.reply)
     }
 }
@@ -586,13 +653,13 @@ mod tests {
         assert!(c.poll(10, &mut nic).is_none());
         let sent = nic.0;
         assert!(sent > 0);
-        let v = c.visit.as_mut().unwrap();
+        let v = c.transfers[0].visit.as_mut().unwrap();
         v.redirect(Url::parse("https://example.org/news").unwrap())
             .unwrap();
         let previous = v.source_port();
         v.phase = Phase::Reading(Box::new(Exchange::new(&v.url, time).unwrap()));
         assert!(c.poll(11, &mut nic).is_none());
-        let v = c.visit.as_mut().unwrap();
+        let v = c.transfers[0].visit.as_mut().unwrap();
         assert!(v.retried && matches!(v.phase, Phase::Resolving));
         assert_eq!(v.started, 10);
         assert_eq!(v.time, time);
@@ -607,8 +674,121 @@ mod tests {
             c.poll(12, &mut nic).unwrap(),
             format!("ERROR\t{}", tls::CLOSED)
         );
-        assert!(c.visit.is_none());
+        assert!(c.transfers[0].visit.is_none());
         assert_eq!(nic.0, sent);
+    }
+
+    #[test]
+    fn concurrent_requests_stay_within_one_site_and_resource_class() {
+        let mut c = Client::new([2, 0, 1, 2, 3, 4]).unwrap();
+        let mut nic = Nic::default();
+        c.request("ON", 0, None, Some(123), &mut nic);
+        assert_eq!(c.poll(0, &mut nic), Some(ON));
+        let utc = Some(1_800_000_000);
+        c.request("GET https://example.org/", 1, utc, Some(9), &mut nic);
+        c.cancel();
+        let submit = |c: &mut Client, address, message, scripts| {
+            let page = Page {
+                address,
+                scripts,
+                external: None,
+            };
+            c.resource(page, message, 500, utc, Some(36))
+        };
+        let site = "https://example.org/";
+        let other = "https://news.example.org/";
+        let request = "MODULE https://example.org/panel.js";
+        assert_eq!(submit(&mut c, site, request, true), Some(0));
+        assert_eq!(submit(&mut c, site, request, false), None);
+        assert_eq!(
+            submit(&mut c, site, "CSS https://example.org/page.css", true),
+            None
+        );
+        assert_eq!(
+            submit(&mut c, site, "SCRIPT https://example.org/plain.js", true),
+            None
+        );
+        assert_eq!(
+            submit(
+                &mut c,
+                other,
+                "MODULE https://news.example.org/info.js",
+                true
+            ),
+            None
+        );
+        assert_eq!(
+            submit(
+                &mut c,
+                site,
+                "MODULE https://news.example.org/info.js",
+                true
+            ),
+            None
+        );
+        assert_eq!(
+            submit(&mut c, site, "MODULE https://example.org/lib.js", true),
+            Some(1)
+        );
+        assert_eq!(
+            submit(&mut c, site, "MODULE https://example.org/app.js", true),
+            Some(2)
+        );
+        assert_eq!(
+            submit(&mut c, site, "MODULE https://example.org/overflow.js", true),
+            None
+        );
+        assert!(c.needs_transfer());
+        c.transfers[1].visit.as_mut().unwrap().started = 0;
+        let reply = c.packet(MAX_TIME, &mut nic).unwrap();
+        assert_eq!(reply.slot, 1);
+        assert!(reply.text.starts_with("ERROR\t"));
+        assert_eq!(
+            submit(&mut c, site, "MODULE https://example.org/more.js", true),
+            Some(1)
+        );
+        assert_eq!(c.transfers[0].visit.as_ref().unwrap().url.path, "/panel.js");
+        assert_eq!(c.transfers[2].visit.as_ref().unwrap().url.path, "/app.js");
+        c.cancel();
+        assert!(c.idle());
+        assert!(c.connection.active().unwrap().channel(1).is_none());
+        assert!(c.connection.active().unwrap().channel(2).is_none());
+        assert_eq!(
+            submit(&mut c, site, "CSS https://example.org/page.css", true),
+            Some(0)
+        );
+        assert_eq!(submit(&mut c, site, request, true), None);
+        assert_eq!(
+            submit(&mut c, site, "CSS https://example.org/theme.css", false),
+            Some(1)
+        );
+        assert_eq!(
+            submit(&mut c, site, "CSS https://news.example.org/style.css", true),
+            None
+        );
+        assert_eq!(
+            submit(
+                &mut c,
+                other,
+                "CSS https://news.example.org/style.css",
+                true
+            ),
+            None
+        );
+        assert_eq!(
+            submit(&mut c, site, "STYLE https://example.org/menu.css", true),
+            None
+        );
+        assert_eq!(
+            submit(&mut c, site, "CSS https://example.org/global.css", false),
+            Some(2)
+        );
+        assert_eq!(
+            submit(&mut c, site, "CSS https://example.org/overflow.css", false),
+            None
+        );
+        c.cancel();
+        assert!(c.idle());
     }
 
     #[test]
@@ -626,15 +806,20 @@ mod tests {
         );
         c.cancel();
         c.begin(
-            Target::Asset(Kind::Style, Some("https://example.org".into())),
+            Target::Asset(
+                Kind::Style,
+                RequestClass::Ordinary,
+                Some("https://example.org".into()),
+            ),
             Url::parse("https://static.example.org/main.css").unwrap(),
             5,
             Some(1_800_000_000),
             Some(78),
         )
         .unwrap();
-        let v = c.visit.as_mut().unwrap();
-        v.reconnect(c.connection.active().unwrap()).unwrap();
+        let v = c.transfers[0].visit.as_mut().unwrap();
+        v.reconnect(&mut c.connection.active().unwrap().channel(0).unwrap())
+            .unwrap();
         assert_eq!(v.origin.as_deref(), Some("https://example.org"));
         assert_eq!(v.kind, Kind::Style);
         assert_eq!(v.url.full(), "https://static.example.org/main.css");
@@ -645,7 +830,7 @@ mod tests {
             c.poll(MAX_TIME + 5, &mut nic),
             Some("ERROR\tThe connection timed out.")
         );
-        assert!(c.visit.is_none());
+        assert!(c.transfers[0].visit.is_none());
     }
 
     #[test]
@@ -662,10 +847,10 @@ mod tests {
                 Some(9),
                 &mut nic,
             );
-            assert!(c.visit.is_some());
+            assert!(c.transfers[0].visit.is_some());
             c.request(next, 3, Some(1_800_000_000), Some(9), &mut nic);
             assert!(c.poll(3, &mut nic).unwrap().starts_with("ERROR\t"));
-            assert!(c.visit.is_none());
+            assert!(c.transfers[0].visit.is_none());
             assert!(c.poll(26_000, &mut nic).is_none());
         }
     }
@@ -684,7 +869,7 @@ mod tests {
             Some(9),
             &mut nic,
         );
-        let v = c.visit.as_mut().unwrap();
+        let v = c.transfers[0].visit.as_mut().unwrap();
         let next = |path: &str| {
             let html = format!(r#"<meta http-equiv="refresh" content="0;url={path}">"#);
             document::immediate(
@@ -727,7 +912,7 @@ mod tests {
             c.poll(10, &mut nic),
             Some("ERROR\tTracking protection blocked this address.")
         );
-        assert!(c.visit.is_none());
+        assert!(c.transfers[0].visit.is_none());
         assert_eq!(c.blocked(), 1);
         assert_eq!(nic.0, sent);
         open(
@@ -735,7 +920,7 @@ mod tests {
             &mut nic,
             "https://example.org/a?utm_source=site&item=12",
         );
-        let visit = c.visit.as_mut().unwrap();
+        let visit = c.transfers[0].visit.as_mut().unwrap();
         assert_eq!(visit.url.path, "/a?item=12");
         assert_eq!(
             visit.redirect(Url::parse("https://www.google-analytics.com/gather").unwrap()),
@@ -758,27 +943,31 @@ mod tests {
                 br#"<script src="https://www.googletagmanager.com/tag.js"></script>"#,
             )),
         };
-        assert!(!c.resource(
-            page,
-            "XSCRIPT https://www.googletagmanager.com/tag.js",
-            20,
-            Some(1_800_000_000),
-            Some(6)
-        ));
+        assert!(c
+            .resource(
+                page,
+                "XSCRIPT https://www.googletagmanager.com/tag.js",
+                20,
+                Some(1_800_000_000),
+                Some(6)
+            )
+            .is_none());
         assert_eq!(c.blocked(), 1);
-        assert!(c.visit.is_none());
+        assert!(c.transfers[0].visit.is_none());
         let local = Page {
             address: "https://example.org/",
             scripts: true,
             external: None,
         };
-        assert!(!c.resource(
-            local,
-            "FETCH https://example.org/api/telemetry",
-            30,
-            Some(1_800_000_000),
-            Some(8)
-        ));
+        assert!(c
+            .resource(
+                local,
+                "FETCH https://example.org/api/telemetry",
+                30,
+                Some(1_800_000_000),
+                Some(8)
+            )
+            .is_none());
         assert_eq!(c.blocked(), 2);
         assert_eq!(
             c.tracker_report().rules().nth(1),
@@ -805,13 +994,15 @@ mod tests {
             scripts: true,
             external: None,
         };
-        assert!(!c.resource(
-            page,
-            "SCRIPT https://example.org/app.js",
-            2,
-            Some(1_800_000_000),
-            Some(5)
-        ));
+        assert!(c
+            .resource(
+                page,
+                "SCRIPT https://example.org/app.js",
+                2,
+                Some(1_800_000_000),
+                Some(5)
+            )
+            .is_none());
         for (request, time, random) in [
             (
                 "GET https://stats.doubleclick.net/img",

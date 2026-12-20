@@ -2,7 +2,7 @@ mod coding;
 mod encoding;
 mod freshness;
 mod member;
-use super::{address::Url, resource::Kind};
+use super::{address::Url, resource::Kind, RequestClass};
 use alloc::{format, string::String, vec::Vec};
 use coding::Coding;
 use encoding::Encoding;
@@ -11,6 +11,7 @@ const HEADER_LIMIT: usize = 16 * 1024;
 pub(super) const BODY_LIMIT: usize = 384 * 1024;
 pub(super) const DOCUMENT_LIMIT: usize = 3584 * 1024;
 const LARGE_WIRE_LIMIT: usize = 1024 * 1024;
+const MODULE_WIRE: usize = super::budget::MODULE_SIZE + 32 * 1024;
 const MAX_WIRE: usize = HEADER_LIMIT + member::SCRIPT_WIRE_LIMIT + 32 * 1024;
 const TOO_LARGE: &str = "The page exceeds the reader limit.";
 const INVALID: &str = "Invalid or incomplete HTTPS response.";
@@ -76,6 +77,19 @@ fn inline_content(value: &str) -> bool {
         }
     }
     true
+}
+
+fn raster_type(path: &str) -> Option<Media> {
+    if path.contains('?') {
+        return None;
+    }
+    match path.rsplit_once('.')?.1 {
+        "webp" => Some(Media::Webp),
+        "png" => Some(Media::Png),
+        "jpg" | "jpeg" => Some(Media::Jpeg),
+        "gif" => Some(Media::Gif),
+        _ => None,
+    }
 }
 
 fn content_type(value: &str) -> (Media, Encoding) {
@@ -144,11 +158,16 @@ pub enum Response {
 }
 type Result<T> = core::result::Result<T, &'static str>;
 
-pub fn request(url: &Url, origin: Option<&str>) -> String {
+pub fn request(url: &Url, origin: Option<&str>, french: bool) -> String {
+    let language = if french && origin.is_none() {
+        "Accept-Language: fr-FR, fr;q=0.9, en;q=0.6\r\n"
+    } else {
+        ""
+    };
     let origin = origin
         .map(|value| format!("Origin: {value}\r\n"))
         .unwrap_or_default();
-    format!("GET {} HTTP/1.1\r\nHost: {}\r\n{origin}User-Agent: Lumen/0.1\r\nAccept: text/html, text/plain, text/css, text/javascript, application/javascript, application/json, image/png, image/jpeg, image/webp, image/gif, image/svg+xml\r\nAccept-Encoding: gzip, deflate\r\nConnection: keep-alive\r\n\r\n",url.path,url.host)
+    format!("GET {} HTTP/1.1\r\nHost: {}\r\n{origin}{language}User-Agent: Lumen/0.1\r\nAccept: text/html, text/plain, text/css, text/javascript, application/javascript, application/json, image/png, image/jpeg, image/webp, image/gif, image/svg+xml\r\nAccept-Encoding: gzip, deflate\r\nConnection: keep-alive\r\n\r\n",url.path,url.host)
 }
 
 fn status_error(code: &str, challenge: bool) -> &'static str {
@@ -186,6 +205,7 @@ struct Body {
 #[derive(Default)]
 pub struct Reader {
     pub requested: Option<Kind>,
+    pub class: RequestClass,
     pub assets: crate::AssetPolicy,
     pub origin: Option<String>,
     input: Vec<u8>,
@@ -223,10 +243,22 @@ impl Reader {
             return Err(INVALID);
         }
         let old = self.input.len();
-        if data.len() > MAX_WIRE.saturating_sub(old) {
+        let wire = match self.class {
+            RequestClass::Module => Some(MODULE_WIRE),
+            RequestClass::Stylesheet => Some(BODY_LIMIT),
+            class => class.file_limit(),
+        };
+        let max = wire.map_or(MAX_WIRE, |limit| HEADER_LIMIT + limit + 32 * 1024);
+        if data.len() > max.saturating_sub(old) {
             return Err(TOO_LARGE);
         }
-        self.input.try_reserve(data.len()).map_err(|_| TOO_LARGE)?;
+        if old + data.len() > self.input.capacity() && self.input.capacity() > max / 2 {
+            self.input
+                .try_reserve_exact(max - old)
+                .map_err(|_| TOO_LARGE)?;
+        } else {
+            self.input.try_reserve(data.len()).map_err(|_| TOO_LARGE)?;
+        }
         self.input.extend_from_slice(data);
         if self.body.is_none() {
             let start = old.saturating_sub(3);
@@ -301,7 +333,15 @@ impl Reader {
                         if mime.is_some() {
                             return Err(INVALID);
                         }
-                        mime = Some(content_type(value));
+                        let mut parsed = content_type(value);
+                        if self.requested == Some(Kind::Picture)
+                            && self.origin.is_none()
+                            && (value.eq_ignore_ascii_case("application/octet-stream")
+                                || value.eq_ignore_ascii_case("binary/octet-stream"))
+                        {
+                            parsed.0 = raster_type(&base.path).unwrap_or(Media::Other);
+                        }
+                        mime = Some(parsed);
                     }
                     "cf-mitigated" if value.eq_ignore_ascii_case("challenge") => challenge = true,
                     "access-control-allow-origin" if self.origin.is_some() => {
@@ -349,10 +389,13 @@ impl Reader {
                 }
             }
             if matches!(code, "301" | "302" | "303" | "307" | "308") {
-                return Ok(Some(Response::Next(
-                    base.join(redirect.ok_or(INVALID)?)
-                        .ok_or("Unsupported redirect.")?,
-                )));
+                let location = redirect.ok_or(INVALID)?;
+                let next = if self.requested == Some(Kind::Document) {
+                    base.document_redirect(location)
+                } else {
+                    base.join(location)
+                };
+                return Ok(Some(Response::Next(next.ok_or("Unsupported redirect.")?)));
             }
             if code != "200" || challenge {
                 return Err(status_error(code, challenge));
@@ -374,6 +417,7 @@ impl Reader {
                 ) => LARGE_WIRE_LIMIT,
                 _ => BODY_LIMIT,
             };
+            let limit = limit.min(wire.unwrap_or(limit));
             if let Some(size) = length {
                 if size > limit {
                     return Err(TOO_LARGE);
@@ -436,11 +480,13 @@ impl Reader {
             && body.coding == Coding::Gzip
             && member::member(
                 &bytes,
-                if body.media == Media::Script {
-                    member::SCRIPT_LIMIT
-                } else {
-                    2 * 1024 * 1024
-                },
+                self.class
+                    .file_limit()
+                    .unwrap_or(if body.media == Media::Script {
+                        member::SCRIPT_LIMIT
+                    } else {
+                        2 * 1024 * 1024
+                    }),
             )?
             .size
                 > 160 * 1024
@@ -453,6 +499,7 @@ impl Reader {
         } else {
             BODY_LIMIT
         };
+        let expanded = expanded.min(self.class.file_limit().unwrap_or(expanded));
         let decoded = body.coding.decode(bytes, expanded)?;
         let (decoded, mime) = if self.requested == Some(Kind::Document)
             && matches!(body.media, Media::Html | Media::Protected(_))
@@ -584,10 +631,13 @@ mod tests {
     #[test]
     fn cdn_response_requires_unambiguous_permission_for_the_exact_origin() {
         let url = Url::parse("https://cdn.example.org/file.css").unwrap();
-        let sending = request(&url, Some("https://www.example.org"));
+        let sending = request(&url, Some("https://www.example.org"), true);
+        assert!(!sending.contains("Accept-Language:"));
         assert!(sending.contains("\r\nOrigin: https://www.example.org\r\n"));
         assert!(!sending.contains("Referer:") && !sending.contains("Cookie:"));
-        assert!(!request(&url, None).contains("Origin:"));
+        assert!(!request(&url, None, false).contains("Origin:"));
+        assert!(!request(&url, None, false).contains("Accept-Language:"));
+        assert!(request(&url, None, true).contains("\r\nAccept-Language: fr-FR,"));
         let allowed = |header: &str| {
             let mut reader = Reader {
                 origin: Some("https://www.example.org".into()),
@@ -734,6 +784,84 @@ mod tests {
     }
 
     #[test]
+    fn bounded_assets_reject_oversized_headers_and_expansion_before_delivery() {
+        use miniz_oxide::deflate::{compress_to_vec, compress_to_vec_zlib};
+        let url = Url::parse("https://assets.example.org/test").unwrap();
+        for (class, kind, mime) in [
+            (RequestClass::Icon, Kind::Picture, "image/svg+xml"),
+            (RequestClass::Thumbnail, Kind::Picture, "image/webp"),
+            (RequestClass::ComponentStyle, Kind::Style, "text/css"),
+            (RequestClass::Catalog, Kind::Catalog, "application/json"),
+            (
+                RequestClass::Library,
+                Kind::Script,
+                "application/javascript",
+            ),
+        ] {
+            let limit = class.file_limit().unwrap();
+            let make_reader = || Reader {
+                requested: Some(kind),
+                class,
+                ..Default::default()
+            };
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n",
+                limit + 1
+            );
+            let mut reader = make_reader();
+            assert!(matches!(
+                reader.feed(&url, header.as_bytes(), false),
+                Err(TOO_LARGE)
+            ));
+            assert!(reader.input.capacity() < limit);
+            let oversized = alloc::vec![b'a'; limit + 1];
+            let mut gzip = b"\x1f\x8b\x08\0\0\0\0\0\0\xff".to_vec();
+            gzip.extend_from_slice(&compress_to_vec(&oversized, 4));
+            gzip.extend_from_slice(&crc32fast::hash(&oversized).to_le_bytes());
+            gzip.extend_from_slice(&(oversized.len() as u32).to_le_bytes());
+            let zlib = compress_to_vec_zlib(&oversized, 4);
+            for (coding, bytes) in [("gzip", gzip), ("deflate", zlib)] {
+                let mut packet = format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Encoding: {coding}\r\nContent-Length: {}\r\n\r\n", bytes.len()).into_bytes();
+                packet.extend_from_slice(&bytes);
+                assert!(
+                    matches!(make_reader().feed(&url, &packet, false), Err(TOO_LARGE)),
+                    "{class:?} {coding}"
+                );
+            }
+            let mut reader = make_reader();
+            let header = format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n", limit + 1);
+            assert!(matches!(
+                reader.feed(&url, header.as_bytes(), false),
+                Err(TOO_LARGE)
+            ));
+        }
+    }
+
+    #[test]
+    fn module_transfers_bound_the_advertised_and_streamed_body() {
+        let url = Url::parse("https://example.org/main.js").unwrap();
+        let mut reader = Reader {
+            requested: Some(Kind::Script),
+            class: RequestClass::Module,
+            ..Default::default()
+        };
+        let header = format!("HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n", MODULE_WIRE + 1);
+        assert!(matches!(
+            reader.feed(&url, header.as_bytes(), false),
+            Err(TOO_LARGE)
+        ));
+        let mut reader = Reader {
+            requested: Some(Kind::Script),
+            class: RequestClass::Module,
+            ..Default::default()
+        };
+        let header = b"HTTP/1.1 200 OK\r\nContent-Type: application/javascript\r\nContent-Encoding: gzip\r\n\r\n";
+        assert!(matches!(reader.feed(&url, header, false), Ok(None)));
+        let bytes = alloc::vec![0; MODULE_WIRE + 1];
+        assert!(matches!(reader.feed(&url, &bytes, false), Err(TOO_LARGE)));
+    }
+
+    #[test]
     fn packed_sources_require_matching_requests_mime_types_and_bounded_trailers() {
         use miniz_oxide::deflate::compress_to_vec;
         let url = Url::parse("https://example.org/theme.css").unwrap();
@@ -868,7 +996,7 @@ mod tests {
     #[test]
     fn fragmented_compressed_chunked_response_decodes_only_after_last_byte() {
         let url = Url::parse("https://www.iana.org/").unwrap();
-        assert!(request(&url, None).contains("Accept-Encoding: gzip, deflate\r\n"));
+        assert!(request(&url, None, false).contains("Accept-Encoding: gzip, deflate\r\n"));
         let mut response=b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gZiP\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
         let data: &[u8] = &[
             31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 243, 72, 205, 201, 201, 87, 240, 41, 205, 77, 205,
@@ -931,6 +1059,85 @@ mod tests {
             "inline; filename=../../style.css",
         ] {
             assert!(!accepts(header), "{header}");
+        }
+    }
+
+    #[test]
+    fn generic_binary_requires_a_same_origin_raster_with_matching_signature() {
+        let response = |kind, path, headers: &str, origin| {
+            let url = Url {
+                host: "example.org".into(),
+                path,
+            };
+            let mut reader = Reader {
+                requested: Some(kind),
+                origin,
+                ..Reader::default()
+            };
+            let wire =
+                format!("HTTP/1.1 200 OK\r\n{headers}Content-Length: 12\r\n\r\nRIFF\0\0\0\0WEBP");
+            reader.feed(&url, wire.as_bytes(), true)
+        };
+        let mime = "Content-Type: binary/octet-stream\r\n";
+        let path = "/art.webp";
+        for header in [mime, "Content-Type: application/octet-stream\r\n"] {
+            let result = response(Kind::Picture, path.into(), header, None);
+            let Ok(Some(Response::Text(data, media))) = result else {
+                panic!()
+            };
+            assert_eq!(media, Media::Webp);
+            let url = Url::parse("https://example.org/art.webp").unwrap();
+            assert!(Kind::Picture
+                .render(&url, data, media, &mut Vec::new())
+                .is_ok());
+            assert!(Kind::Picture
+                .render(&url, b"<svg/>".to_vec(), media, &mut Vec::new())
+                .is_err());
+        }
+        for kind in [Kind::Document, Kind::Fetch, Kind::Style, Kind::Script] {
+            assert!(response(kind, path.into(), mime, None).is_err());
+        }
+        for name in ["/art.svg", "/art", "/art.webp?x", "/api?as=.webp"] {
+            assert!(response(Kind::Picture, name.into(), mime, None).is_err());
+        }
+        let strict = format!("X-Content-Type-Options: nosniff\r\n{mime}");
+        assert!(response(Kind::Picture, path.into(), &strict, None).is_ok());
+        for kind in [Kind::Document, Kind::Fetch, Kind::Style, Kind::Script] {
+            assert!(response(kind, path.into(), &strict, None).is_err());
+        }
+        let cors = format!("{mime}Access-Control-Allow-Origin: *\r\n");
+        assert!(response(
+            Kind::Picture,
+            path.into(),
+            &cors,
+            Some("https://other.example".into())
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn only_top_level_aliases_can_upgrade_a_redirect() {
+        let base = Url::parse("https://example.org/").unwrap();
+        let wire = b"HTTP/1.1 301 Moved\r\nLocation: http://www.example.org/shop\r\n\r\n";
+        for kind in [
+            Kind::Document,
+            Kind::Style,
+            Kind::Script,
+            Kind::Fetch,
+            Kind::Picture,
+        ] {
+            let mut reader = Reader {
+                requested: Some(kind),
+                ..Reader::default()
+            };
+            let response = reader.feed(&base, wire, true);
+            if kind == Kind::Document {
+                assert!(
+                    matches!(response, Ok(Some(Response::Next(url))) if url.full() == "https://www.example.org/shop")
+                );
+            } else {
+                assert!(matches!(response, Err("Unsupported redirect.")));
+            }
         }
     }
 

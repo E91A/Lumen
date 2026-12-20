@@ -83,6 +83,7 @@ pub struct Tokens<'a> {
     rest: &'a str,
     hidden: Option<(String, usize)>,
     reading: bool,
+    assets: bool,
     scope: Option<(String, usize)>,
 }
 
@@ -92,7 +93,15 @@ impl<'a> Tokens<'a> {
             rest,
             hidden: None,
             reading: false,
+            assets: false,
             scope: None,
+        }
+    }
+
+    pub fn assets(input: &'a str) -> Self {
+        Self {
+            assets: true,
+            ..Self::new(input)
         }
     }
 
@@ -278,13 +287,13 @@ impl<'a> Iterator for Tokens<'a> {
                         .get("aria-hidden")
                         .is_some_and(|v| v.eq_ignore_ascii_case("true"))));
             if menu
+                || !self.assets && key == "button"
                 || matches!(
                     key.as_str(),
                     "template"
                         | "object"
                         | "svg"
                         | "form"
-                        | "button"
                         | "select"
                         | "video"
                         | "audio"

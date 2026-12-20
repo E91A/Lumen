@@ -1,4 +1,4 @@
-use super::{Result, BODY_LIMIT, INVALID, TOO_LARGE};
+use super::{Result, INVALID, TOO_LARGE};
 use alloc::vec::Vec;
 use miniz_oxide::inflate::{
     core::{decompress, inflate_flags::*, DecompressorOxide},
@@ -33,32 +33,32 @@ impl Coding {
         match self {
             Self::Identity => Ok(body),
             Self::Gzip => gzip(&body, limit),
-            Self::Zlib => inflate(&body, None),
+            Self::Zlib => inflate(&body, None, limit),
         }
     }
 }
 
 fn gzip(bytes: &[u8], limit: usize) -> Result<Vec<u8>> {
     let member = super::member::member(bytes, limit)?;
-    let decoded = inflate(member.deflated, Some(member.size))?;
+    let decoded = inflate(member.deflated, Some(member.size), limit)?;
     if crc32fast::hash(&decoded) != member.crc {
         return Err(INVALID);
     }
     Ok(decoded)
 }
 
-fn inflate(data: &[u8], expected: Option<usize>) -> Result<Vec<u8>> {
+fn inflate(data: &[u8], expected: Option<usize>, limit: usize) -> Result<Vec<u8>> {
     let mut decoder = DecompressorOxide::new();
     let mut flags = TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
     if expected.is_none() {
         flags |= TINFL_FLAG_PARSE_ZLIB_HEADER;
     }
 
-    let cap = expected.unwrap_or(BODY_LIMIT) + 1;
+    let cap = expected.unwrap_or(limit).checked_add(1).ok_or(TOO_LARGE)?;
     let mut target = if expected.is_some() {
         cap
     } else {
-        (2 * data.len()).clamp(4096, cap)
+        data.len().saturating_mul(2).max(4096).min(cap)
     };
     let mut out = Vec::new();
     let (mut consumed, mut written) = (0, 0);
@@ -91,6 +91,7 @@ fn inflate(data: &[u8], expected: Option<usize>) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::http::BODY_LIMIT;
     use alloc::vec;
     use miniz_oxide::deflate::{compress_to_vec, compress_to_vec_zlib};
 
@@ -141,6 +142,17 @@ mod tests {
         header[3] = 0x08;
         header[10..].fill(1);
         assert!(gzip(&header, BODY_LIMIT).is_err());
+    }
+
+    #[test]
+    fn compressed_and_expanded_sizes_obey_the_callers_limit() {
+        for limit in [1024, 32768, 160 * 1024] {
+            let buffer = vec![b'x'; limit + 1];
+            let encoded = compress_to_vec_zlib(&buffer, 6);
+            assert!(encoded.len() < limit);
+            assert_eq!(Coding::Zlib.decode(encoded.clone(), limit), Err(TOO_LARGE));
+            assert_eq!(Coding::Zlib.decode(encoded, limit + 1).unwrap(), buffer);
+        }
     }
 
     #[test]

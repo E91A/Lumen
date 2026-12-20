@@ -95,6 +95,22 @@ impl Url {
         self.join(href)
     }
 
+    pub(super) fn document_redirect(&self, location: &str) -> Option<Self> {
+        if location.len() > MAX_URL {
+            return None;
+        }
+        if let Some(target) = location.strip_prefix("http://") {
+            let upgraded = Self::parse(&format!("https://{target}"))?;
+            if upgraded.host.strip_prefix("www.") == Some(&self.host)
+                || self.host.strip_prefix("www.") == Some(&upgraded.host)
+            {
+                return Some(upgraded);
+            }
+            return None;
+        }
+        self.link(location)
+    }
+
     pub fn join(&self, href: &str) -> Option<Self> {
         if href.is_empty() || href.len() > MAX_URL || href.starts_with('#') {
             return None;
@@ -176,7 +192,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_clicked_link_can_inherit_https() {
+    fn document_links_can_inherit_https() {
         let base = Url::parse("https://www.iana.org/").unwrap();
         assert_eq!(
             base.link("//example.org/test").unwrap().full(),
@@ -192,6 +208,31 @@ mod tests {
             "//example.org\\@foo.org/",
         ] {
             assert!(base.link(bad).is_none());
+        }
+    }
+
+    #[test]
+    fn alias_redirects_remain_https_and_subject_to_normal_url_limits() {
+        let host = Url::parse("https://example.org/").unwrap();
+        let www = host
+            .document_redirect("http://www.example.org/store?x=3")
+            .unwrap();
+        assert_eq!(www.full(), "https://www.example.org/store?x=3");
+        assert_eq!(
+            www.document_redirect("http://example.org/"),
+            Some(host.clone())
+        );
+        for invalid in [
+            "http://example.org/",
+            "http://www.example.org:80/",
+            "http://www.example.org.evil.com/",
+            "http://www.example.org@evil.com/",
+            "http://other.example.org/",
+            "http://127.0.0.1/",
+            "//home.local/",
+            "javascript:alert(1)",
+        ] {
+            assert!(host.document_redirect(invalid).is_none());
         }
     }
 

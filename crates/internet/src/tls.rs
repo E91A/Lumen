@@ -147,6 +147,19 @@ impl Exchange {
         })
     }
 
+    pub fn covers(&self, host: &str) -> bool {
+        let Some(leaf) = self.tls.peer_certificates().and_then(|chain| chain.first()) else {
+            return false;
+        };
+        let Ok(cert) = rustls::server::ParsedCertificate::try_from(leaf) else {
+            return false;
+        };
+        let Ok(name) = ServerName::try_from(host) else {
+            return false;
+        };
+        rustls::client::verify_server_name(&cert, &name).is_ok()
+    }
+
     pub fn prepare_next(&mut self) -> bool {
         if !self.reader.reusable()
             || self.filled != 0
@@ -177,6 +190,8 @@ impl Exchange {
         socket: &mut tcp::Socket<'_>,
         origin: Option<&str>,
         requested: crate::resource::Kind,
+        french: bool,
+        class: crate::RequestClass,
     ) -> Result<Progress> {
         if self.filled < self.incoming.len() && socket.can_recv() {
             self.filled += socket
@@ -205,6 +220,14 @@ impl Exchange {
                 self.written = 0;
                 self.transmitting = false;
             }
+            let verify_origin = !self.requested && class.sibling();
+            let pending_identity = verify_origin && self.tls.peer_certificates().is_none();
+            if verify_origin && !pending_identity {
+                let host = origin.and_then(|s| s.strip_prefix("https://")).ok_or(TLS)?;
+                if !self.covers(host) {
+                    return Err(TLS);
+                }
+            }
             let status = self
                 .tls
                 .process_tls_records(&mut self.incoming[..self.filled]);
@@ -222,10 +245,12 @@ impl Exchange {
                     data.done();
                 }
                 ConnectionState::BlockedHandshake => needs_input = true,
+                ConnectionState::WriteTraffic(_) if pending_identity => (),
                 ConnectionState::WriteTraffic(mut w) if !self.requested => {
                     self.reader.origin = origin.map(alloc::string::String::from);
                     self.reader.requested = Some(requested);
-                    let request = http::request(url, origin);
+                    self.reader.class = class;
+                    let request = http::request(url, origin, french);
                     self.encoded = w
                         .encrypt(request.as_bytes(), &mut self.outgoing)
                         .map_err(|_| TLS)?;
