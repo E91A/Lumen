@@ -22,6 +22,8 @@ article {min-width: 0}
 article:target {outline: 3px solid #f47e45; outline-offset: 8px; border-radius: 6px}
 .shot {display: block; position: relative; overflow: hidden; aspect-ratio: 884/600; border-radius: 9px; background: #25272b; border: 1px solid #202225}
 .shot img {position: absolute; top: -11.667%; left: -26.697%; width: 144.797%; height: auto; display: block}
+.desktop .shot {aspect-ratio: 1820/996}
+.desktop .shot img {top: -1.205%; left: -4.835%; width: 105.495%}
 .maximized .shot {aspect-ratio: 1180/716}
 .maximized .shot img {top: -1.676%; left: -7.458%; width: 108.475%}
 .row {display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; margin: .9rem 0 .25rem}
@@ -38,5 +40,5 @@ nav {display: flex; flex-wrap: wrap; gap:.3rem 1rem; margin-top:.4rem; font-size
 .rated-L .note strong, .rated-S .note strong {color:#914900}
 .rated-B .note strong, .rated-E .note strong {color:#92332d}
 footer {padding: 1.3rem 0; margin-top: 2rem; border-top: 1px solid #d5d6d3; font-size:.84rem; overflow-wrap:anywhere}
-@media print {label {display:none} article {break-inside:avoid} .shot img, .maximized .shot img {position:static; width:100%} .shot, .maximized .shot {aspect-ratio:auto}}
+@media print {label {display:none} article {break-inside:avoid} .shot img, .maximized .shot img, .desktop .shot img {position:static; width:100%} .shot, .maximized .shot, .desktop .shot {aspect-ratio:auto}}
 """

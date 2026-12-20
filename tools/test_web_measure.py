@@ -2,6 +2,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from browser_benchmark import reach_field
+from browser_matrix import Browser
+from web.view import SurveyView
 from web.actions import ACTIONS, EXAMPLES, interact
 from web.cases import CASES, Visit
 from web.report import render
@@ -198,6 +200,19 @@ class Measurements(unittest.TestCase):
             describe("READER response=error\nWEB response_failure=tls")["state"], "tls"
         )
 
+    def test_concurrent_requests_and_engine_recovery_are_reported(self):
+        report = describe(
+            "NETWORK resource reused=true dns_hits=1 slot=0\n"
+            "NETWORK resource reused=false dns_hits=1 slot=1\n"
+            "NETWORK resource reused=false dns_hits=1 slot=2\n"
+            "WEB scripts stopped reason=Engine(23) worker_kib=4016\n"
+            "WEB surface=content text=440\nWEB assets js=0 css=3\n"
+        )
+        self.assertEqual(report["simultaneous_requests"], 3)
+        self.assertEqual(report["stop_code"], 23)
+        self.assertTrue(report["scripts_stopped"])
+        self.assertEqual(describe("WEB frame=1")["simultaneous_requests"], 0)
+
     def test_interaction_is_only_for_demonstration_pages(self):
         self.assertEqual(len({case.name for case in CASES}), len(CASES))
         for case in CASES:
@@ -237,6 +252,44 @@ class Measurements(unittest.TestCase):
 
         self.assertEqual(changed_pixels(frame(), frame((913, 758), (995, 145))), 0)
         self.assertEqual(changed_pixels(frame(), frame((550, 340), (607, 344), (1112, 420))), 2)
+
+    def test_desktop_and_language_surveys_keep_the_default_gallery_intact(self):
+        names = set()
+        for desktop in (False, True):
+            for french in (False, True):
+                view = SurveyView(desktop=desktop, french=french)
+                guest = Mock()
+                guest.log.return_value = ""
+                browser = Browser(guest, view)
+                case = Visit("example", "example.org", "resize")
+                sample = dict(state="content", timed_out=False, content_ms=125)
+                with patch("browser_matrix.observe", return_value=(sample, "")):
+                    stage, _ = browser.measure(case, "automatic", lambda: None)
+                names.add(stage["capture"])
+                self.assertEqual(view.interactive, not french and not desktop)
+                row = dict(name=case.name, address=case.address, stages=[stage])
+                gallery = render(
+                    dict(
+                        started="2026-03-16T20:01:14+00:00",
+                        image_sha256="b" * 64,
+                        ram_mib=128,
+                        accel="whpx",
+                        pages=[row],
+                        **view.metadata(),
+                    )
+                )
+                self.assertEqual('width="1920" height="1080"' in gallery, desktop)
+                self.assertEqual("requested French" in gallery, french)
+                self.assertIn(f'href="{stage["capture"]}"', gallery)
+                if not view.interactive:
+                    with (
+                        patch("browser_matrix.observe", return_value=(sample, "")),
+                        patch("browser_matrix.interact") as interact_case,
+                    ):
+                        browser.visit(case)
+                    interact_case.assert_not_called()
+        self.assertIn("survey-example-automatic.png", names)
+        self.assertEqual(len(names), 4)
 
     def test_report_contains_only_local_captures_and_escaped_review_text(self):
         stage = dict(

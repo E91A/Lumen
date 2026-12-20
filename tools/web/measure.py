@@ -50,6 +50,9 @@ def describe(events):
         elif not (surface.get("text") or surface.get("fields")) and surface.get("images"):
             state = "images"
     code = last(r"WEB engine stopped code=(\d+)", events)
+    if code is None:
+        code = last(r"WEB scripts stopped reason=Engine\((\d+)\)", events)
+    slots = re.findall(r"NETWORK resource [^\r\n]*\bslot=(\d+)", events)
     sizes = re.findall(r"(?:worker|heap)_kib=(\d+)", events)
     return dict(
         state=state,
@@ -65,6 +68,7 @@ def describe(events):
         resource_rejections=events.count("WEB subresource=false"),
         resources=events.count("WEB subresource="),
         worker_peak_kib=max(map(int, sizes), default=0),
+        simultaneous_requests=max(map(int, slots), default=-1) + 1,
     )
 
 def observe(guest, mark, start, timeout=70):
@@ -110,7 +114,7 @@ def observe(guest, mark, start, timeout=70):
             or current.count("NETWORK resource") > current.count("WEB subresource=")
         )
         visual = last(r"WEB surface=([a-z]+)", current)
-        settling = max(4.0, quiet) if visual in ("loading", "summary") else quiet
+        settling = max(4.0, quiet) if visual in ("loading", "summary", "empty") else quiet
         if first is not None and not pending and now - max(changed, first) > settling:
             break
         if now - start >= timeout:

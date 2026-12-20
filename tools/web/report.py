@@ -60,6 +60,7 @@ NAMES = {
     "openoffice": "OpenOffice",
     "winehq": "WineHQ",
     "reactos": "ReactOS",
+    "g2g": "G2G",
     "7zip": "7-Zip",
     "obs": "OBS",
     "ffmpeg": "FFmpeg",
@@ -106,6 +107,9 @@ NAMES = {
     "sqlite": "SQLite",
     "npm": "npm",
     "elitepvpers": "elitepvpers",
+    "g2g": "G2G",
+    "steamdb": "SteamDB",
+    "pcgamingwiki": "PCGamingWiki",
     "jquery": "jQuery",
     "fr": "FR",
     "ja": "JA",
@@ -142,7 +146,7 @@ def duration(ms):
         return "No timed content"
     return f"{ms / 1000:.2f} s to content" if ms >= 1000 else f"{int(ms)} ms to content"
 
-def card(row, number, note, rating=None):
+def card(row, number, note, rating=None, desktop=False):
     name = row["name"]
     if not re.fullmatch("[a-z0-9-]+", name):
         raise ValueError("Invalid case name")
@@ -156,10 +160,18 @@ def card(row, number, note, rating=None):
     metrics = [duration(last.get("content_ms"))]
     if last.get("worker_peak_kib"):
         metrics.append(f"{last['worker_peak_kib'] / 1024:.1f} MiB peak")
-    if assets.get("js"):
-        metrics.append(f"{int(assets['js'])} scripts")
+    for key, singular, plural in [
+        ("css", "style sheet", "style sheets"),
+        ("js", "script", "scripts"),
+        ("modules", "module entry", "module entries"),
+        ("rejected", "module error", "module errors"),
+    ]:
+        count = int(assets.get(key, 0))
+        if count:
+            metrics.append(f"{count} {singular if count == 1 else plural}")
     if last.get("scripts_stopped"):
-        metrics.append("Scripts stopped · Static retry")
+        code = f" ({int(last['stop_code'])})" if last.get("stop_code") is not None else ""
+        metrics.append(f"Scripts stopped{code} · Static retry")
     if last.get("trackers_blocked"):
         count = int(last["trackers_blocked"])
         metrics.append(f"{count} tracker request{'s' if count != 1 else ''} blocked")
@@ -175,7 +187,10 @@ def card(row, number, note, rating=None):
             ]
         )
     flags = [cat]
-    if last.get("input_maximized"):
+    width, height = (1920, 1080) if desktop else (1280, 800)
+    if desktop:
+        flags.append("desktop")
+    elif last.get("input_maximized"):
         flags.append("maximized")
     feedback = ""
     if tested:
@@ -208,7 +223,7 @@ def card(row, number, note, rating=None):
     address = escape(row["address"])
     title = " ".join(NAMES.get(word, word.capitalize()) for word in name.split("-"))
     return f"""<article id="{name}" class="{" ".join(flags)}">
-<a class="shot" href="{path}" aria-label="View full capture of {address}"><img width="1280" height="800" loading="lazy" decoding="async" src="{path}" alt="{address} in Lumen"></a>
+<a class="shot" href="{path}" aria-label="View full capture of {address}"><img width="{width}" height="{height}" loading="lazy" decoding="async" src="{path}" alt="{address} in Lumen"></a>
 <div class="row"><h2>{number:02d} &nbsp;{title}</h2><span class="status">{label}</span></div>
 <small class="address" title="{address}">{address}</small>
 <div class="metrics">{" &middot; ".join(metrics)}</div>
@@ -249,12 +264,19 @@ def render(report, notes=None, ratings=None):
         if not checked:
             rules.append(f"body:has(#show-{key}:checked) article:not(.{key}) {{display:none}}")
     content = "\n".join(
-        card(r, i, notes.get(r["name"]), ratings.get(r["name"])) for i, r in enumerate(rows, 1)
+        card(r, i, notes.get(r["name"]), ratings.get(r["name"]), bool(report.get("desktop")))
+        for i, r in enumerate(rows, 1)
     )
     date = escape(report["started"][:16].replace("T", " "))
     version = escape(report["image_sha256"])
     if report.get("browsing") == "automatic":
         explanation += " Each site opened from the address bar with automatic networking, eligible scripts and external files, and tracking protection."
+    if report.get("desktop"):
+        explanation += " The guest used a maximized browser at 1920×1080 in light mode."
+    if report.get("language") == "fr-FR":
+        explanation += " Lumen requested French. Sites may choose another language."
+    if report.get("input_tests") is False:
+        explanation += " This view skips scripted input checks."
     engine = escape(report["accel"].upper())
     return f"""<!doctype html>
 <html lang="en">
