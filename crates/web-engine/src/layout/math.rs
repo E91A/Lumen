@@ -1,4 +1,4 @@
-use super::style::Length;
+use super::length::Length;
 use alloc::vec::Vec;
 use serde::Deserialize;
 use taffy::CalcHandle;
@@ -59,7 +59,7 @@ impl<'a> Calculations<'a> {
             }
             Some(Formula::TrackMinimum(length)) => {
                 let width = match length {
-                    Length::Math { calc } => evaluate(calc, basis).unwrap_or(0.),
+                    Length::Math(expression) => evaluate(&expression.calc, basis).unwrap_or(0.),
                     _ => match length.number() {
                         Some((n, true)) => n * basis,
                         Some((n, false)) => n,

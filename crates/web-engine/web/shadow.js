@@ -47,9 +47,10 @@
         if (!shadowCount) return walk(root, visit);
         const stack = [...children(root)].reverse();
         let count = 0;
-        while (stack.length && ++count <= LIMIT.nodes + textLeaves) {
+        while (stack.length && ++count <= nodeLimit()) {
             const node = stack.pop();
             if (visit(node) === false) return node;
+            if (node.nodeType === 3 || node.nodeType === 8) continue;
             const list = children(node);
             for (let i = list.length - 1; i >= 0; i--) stack.push(list[i]);
         }
@@ -118,7 +119,7 @@
         }
     }
 
-    class HTMLSlotElement extends Element {
+    class HTMLSlotElement extends HTMLElement {
         assignedNodes(options = {}) {
             if (!options?.flatten) return [...(slotContents.get(this) || [])];
             const result = [];
@@ -247,7 +248,7 @@
     function attachTemplate(template) {
         const host = template.parentElement;
         if (!host || shadowByHost.has(host) || !host.isConnected) return;
-        if (shadowCount >= LIMIT.shadowRoots || lastId >= LIMIT.nodes + textLeaves - 8) {
+        if (shadowCount >= LIMIT.shadowRoots || lastId >= idLimit() - 8) {
             page.incomplete = true;
             return;
         }
@@ -274,8 +275,8 @@
         });
 
     constructors.slot = HTMLSlotElement;
-    define('ShadowRoot', ShadowRoot);
-    define('HTMLSlotElement', HTMLSlotElement);
+    defineInterface(ShadowRoot);
+    defineInterface(HTMLSlotElement);
 
     let focusTarget = null;
 
@@ -302,11 +303,23 @@
         return closed;
     }
 
+    function relatedFor(related, listener) {
+        for (let i = 0; i <= LIMIT.depth; i++) {
+            const root = treeRoot(related);
+            const info = shadowByRoot.get(root);
+            if (!info || includesHost(root, listener)) return related;
+            related = info.host;
+        }
+        return null;
+    }
+
     function componentPath(origin, event) {
         const path = [origin];
         let node = origin,
             target = origin;
         const targets = (path.targets = new Map([[node, target]]));
+        const other = event.relatedTarget;
+        if (other instanceof Node) path.related = new Map([[node, relatedFor(other, node)]]);
         for (let i = 0; i < LIMIT.depth * 2 + 3; i++) {
             const root = shadowByRoot.get(node);
             if (root) {
@@ -324,6 +337,11 @@
                           : nodeSlot.get(node) || node.parentNode;
             }
             if (!node || targets.has(node)) break;
+            if (path.related) {
+                const related = relatedFor(other, node);
+                if (related === target) break;
+                path.related.set(node, related);
+            }
             path.push(node);
             targets.set(node, target);
         }

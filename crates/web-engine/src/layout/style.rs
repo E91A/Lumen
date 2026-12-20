@@ -1,62 +1,12 @@
 use super::{
     grid::{self, Track},
-    math::{Calculations, Step},
+    keywords::{Alignment, Direction, DisplayMode, PositionMode, WrapMode},
+    length::Length,
+    math::Calculations,
 };
-use alloc::{boxed::Box, string::String, vec::Vec};
+use alloc::boxed::Box;
 use serde::Deserialize;
 use taffy::{prelude::*, style::Overflow};
-
-#[derive(Default, Deserialize)]
-#[serde(untagged)]
-pub(super) enum Length {
-    Px(f32),
-    Value(String),
-    Math {
-        calc: Box<[Step]>,
-    },
-    #[default]
-    Auto,
-}
-
-impl Length {
-    pub(super) fn number(&self) -> Option<(f32, bool)> {
-        match self {
-            Self::Px(x) if x.is_finite() => Some((x.clamp(-8192., 8192.), false)),
-            Self::Value(s) => {
-                let pct = s.strip_suffix('%')?.parse::<f32>().ok()?;
-                pct.is_finite()
-                    .then_some((pct.clamp(-500., 500.) / 100., true))
-            }
-            _ => None,
-        }
-    }
-
-    fn unit<'a>(&'a self, math: &mut Calculations<'a>) -> LengthPercentage {
-        if let Self::Math { calc } = self {
-            return LengthPercentage::calc(math.register(calc, true));
-        }
-        match self.number() {
-            Some((v, true)) => percent(v.max(0.)),
-            Some((v, false)) => length(v.max(0.)),
-            _ => zero(),
-        }
-    }
-
-    pub(super) fn optional<'a>(
-        &'a self,
-        math: &mut Calculations<'a>,
-        nonnegative: bool,
-    ) -> LengthPercentageAuto {
-        if let Self::Math { calc } = self {
-            return LengthPercentageAuto::calc(math.register(calc, nonnegative));
-        }
-        match self.number() {
-            Some((v, true)) => percent(v),
-            Some((v, false)) => length(v),
-            _ => auto(),
-        }
-    }
-}
 
 fn edges<'a, T>(values: &'a [Length], mut convert: impl FnMut(&'a Length) -> T) -> Rect<T>
 where
@@ -84,63 +34,40 @@ fn sizes<'a, T: From<LengthPercentageAuto>>(
     }
 }
 
-fn items(keyword: &str) -> AlignItems {
-    match keyword {
-        "center" => AlignItems::CENTER,
-        "start" | "flex-start" | "left" => AlignItems::START,
-        "end" | "flex-end" | "right" => AlignItems::END,
-        "stretch" => AlignItems::STRETCH,
-        "baseline" => AlignItems::BASELINE,
-        _ => AlignItems::NORMAL,
-    }
-}
-
-fn content(keyword: &str) -> AlignContent {
-    match keyword {
-        "center" => AlignContent::CENTER,
-        "start" | "flex-start" | "left" => AlignContent::START,
-        "end" | "flex-end" | "right" => AlignContent::END,
-        "stretch" => AlignContent::STRETCH,
-        "space-between" => AlignContent::SPACE_BETWEEN,
-        "space-around" => AlignContent::SPACE_AROUND,
-        "space-evenly" => AlignContent::SPACE_EVENLY,
-        _ => AlignContent::NORMAL,
-    }
-}
-
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct Css {
-    display: String,
-    size: Vec<Length>,
-    min: Vec<Length>,
-    max: Vec<Length>,
+    display: DisplayMode,
+    size: Box<[Length]>,
+    min: Box<[Length]>,
+    max: Box<[Length]>,
     content_box: bool,
-    padding: Vec<Length>,
-    margin: Vec<Length>,
-    pub position: String,
+    pub contain_size: bool,
+    padding: Box<[Length]>,
+    margin: Box<[Length]>,
+    position: PositionMode,
     pub containing: bool,
     pub overflow: [u8; 2],
-    translate: Vec<Length>,
+    translate: Box<[Length]>,
     pub edges: Option<[u8; 4]>,
-    inset: Vec<Length>,
+    inset: Box<[Length]>,
     pub border: u8,
-    gap: Vec<Length>,
-    direction: String,
-    wrap: String,
+    gap: Box<[Length]>,
+    direction: Direction,
+    wrap: WrapMode,
     grow: f32,
     shrink: Option<f32>,
     basis: Length,
-    align: String,
-    align_self: String,
-    align_content: String,
-    justify: String,
-    justify_items: String,
+    align: Alignment,
+    align_self: Alignment,
+    align_content: Alignment,
+    justify: Alignment,
+    justify_items: Alignment,
     pub implicit: Option<Box<grid::Implicit>>,
-    columns: Vec<Track>,
-    rows: Vec<Track>,
-    column: Vec<i16>,
-    row: Vec<i16>,
+    columns: Box<[Track]>,
+    rows: Box<[Track]>,
+    column: Box<[i16]>,
+    row: Box<[i16]>,
     aspect: Option<f32>,
 }
 
@@ -186,16 +113,20 @@ impl Css {
     }
 
     pub fn positioned(&self) -> bool {
-        self.containing
-            || matches!(
-                self.position.as_str(),
-                "relative" | "fixed" | "absolute" | "sticky"
-            )
+        self.containing || self.position != PositionMode::Static
+    }
+
+    pub fn out_of_flow(&self) -> bool {
+        matches!(self.position, PositionMode::Absolute | PositionMode::Fixed)
+    }
+
+    pub fn fixed(&self) -> bool {
+        self.position == PositionMode::Fixed
     }
 
     pub fn row(&self) -> bool {
-        matches!(self.display.as_str(), "flex" | "inline-flex")
-            && !self.direction.starts_with("column")
+        self.display == DisplayMode::Flex
+            && matches!(self.direction, Direction::Row | Direction::RowReverse)
     }
 
     pub fn width(&self) -> Option<(f32, bool)> {
@@ -205,7 +136,7 @@ impl Css {
     pub fn proportional_panel(&self, parent: &Self) -> bool {
         parent.row()
             && self.aspect.is_some()
-            && !matches!(self.position.as_str(), "fixed" | "absolute")
+            && !self.out_of_flow()
             && matches!(parent.size.get(1), None | Some(Length::Auto))
             && matches!((self.width(),self.basis.number()),(Some((width,true)),Some((basis,true))) if basis<width)
             && self.overflow[0] == 0
@@ -280,11 +211,11 @@ impl Css {
             self.gap.get(i).map_or_else(zero, |v| v.unit(table))
         };
         Style {
-            display: match self.display.as_str() {
-                "flex" | "inline-flex" => Display::Flex,
-                "grid" | "inline-grid" => Display::Grid,
-                "none" => Display::None,
-                _ => Display::Block,
+            display: match self.display {
+                DisplayMode::Flex => Display::Flex,
+                DisplayMode::Grid => Display::Grid,
+                DisplayMode::None => Display::None,
+                DisplayMode::Block => Display::Block,
             },
             box_sizing: if self.content_box {
                 BoxSizing::ContentBox
@@ -297,10 +228,10 @@ impl Css {
             aspect_ratio: self.aspect.filter(|a| (0.01..=100.).contains(a)),
             padding: edges(&self.padding, |v| v.unit(math)),
             margin: edges(&self.margin, |v| v.optional(math, false)),
-            position: match self.position.as_str() {
-                "relative" => Position::Relative,
-                "absolute" | "fixed" => Position::Absolute,
-                _ => Position::Static,
+            position: match self.position {
+                PositionMode::Relative => Position::Relative,
+                PositionMode::Absolute | PositionMode::Fixed => Position::Absolute,
+                PositionMode::Sticky | PositionMode::Static => Position::Static,
             },
             inset: if self.inset.len() == 4 {
                 edges(&self.inset, |v| v.optional(math, false))
@@ -321,26 +252,26 @@ impl Css {
                 width: gap(1, math),
                 height: gap(0, math),
             },
-            flex_direction: match self.direction.as_str() {
-                "column" => FlexDirection::Column,
-                "column-reverse" => FlexDirection::ColumnReverse,
-                "row-reverse" => FlexDirection::RowReverse,
-                _ => FlexDirection::Row,
+            flex_direction: match self.direction {
+                Direction::Column => FlexDirection::Column,
+                Direction::ColumnReverse => FlexDirection::ColumnReverse,
+                Direction::RowReverse => FlexDirection::RowReverse,
+                Direction::Row => FlexDirection::Row,
             },
-            flex_wrap: match self.wrap.as_str() {
-                "wrap" => FlexWrap::Wrap,
-                "wrap-reverse" => FlexWrap::WrapReverse,
-                _ => FlexWrap::NoWrap,
+            flex_wrap: match self.wrap {
+                WrapMode::Wrap => FlexWrap::Wrap,
+                WrapMode::WrapReverse => FlexWrap::WrapReverse,
+                WrapMode::NoWrap => FlexWrap::NoWrap,
             },
             flex_grow: self.grow.clamp(0., 100.),
             flex_shrink: self.shrink.unwrap_or(1.).clamp(0., 100.),
             flex_basis: self.basis.optional(math, true).into(),
-            align_items: items(&self.align),
-            align_self: (!self.align_self.is_empty() && self.align_self != "auto")
-                .then(|| items(&self.align_self)),
-            align_content: content(&self.align_content),
-            justify_content: content(&self.justify),
-            justify_items: items(&self.justify_items),
+            align_items: self.align.items(),
+            align_self: (!matches!(self.align_self, Alignment::Auto))
+                .then(|| self.align_self.items()),
+            align_content: self.align_content.content(),
+            justify_content: self.justify.content(),
+            justify_items: self.justify_items.items(),
             grid_template_columns: grid::template(&self.columns, math),
             grid_template_rows: grid::template(&self.rows, math),
             grid_column: placement(&self.column, grid::LIMIT as i16),

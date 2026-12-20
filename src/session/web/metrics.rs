@@ -10,7 +10,7 @@ pub(super) fn surface(frame: Frame<'_>) {
                 shapes |= color != frame.background;
             }
             Item::Text { label, color, .. } if color >> 24 != 0 => text += label.trim().len(),
-            Item::Raster { .. } => images += 1,
+            Item::Raster { .. } | Item::Photo { .. } => images += 1,
             Item::Hit { .. } => targets += 1,
             Item::Field { .. } => fields += 1,
             _ => {}

@@ -1,4 +1,4 @@
-use super::{gradient, style::Length, Bounds, Builder, Node, Pictures};
+use super::{gradient, length::Length, Bounds, Builder, FrameImages, Node};
 use alloc::{string::String, vec::Vec};
 use serde::Deserialize;
 
@@ -36,7 +36,7 @@ pub(super) fn paint(
     node: &Node,
     area: Bounds,
     radius: u8,
-    images: &Pictures,
+    images: &mut FrameImages<'_>,
     out: &mut Builder,
 ) -> Option<()> {
     if area.w <= 0 || area.h <= 0 {
@@ -50,27 +50,28 @@ pub(super) fn paint(
     for texture in node.textures.iter().rev() {
         let back = gradients.partition_point(|layer| layer.index < texture.index);
         gradient::paint(&gradients[back..], area, radius, out)?;
-        texture.paint(area, images, node.invert, out)?;
+        texture.paint(area, radius, images, node.invert, out)?;
         gradients = &gradients[..back];
     }
     gradient::paint(gradients, area, radius, out)
 }
 
 impl Texture {
-    fn tile(&self, area: Bounds) -> Option<Bounds> {
+    pub(super) fn tile(&self, area: Bounds) -> Option<Bounds> {
         let [w, h] = self.natural;
-        if !(1..=2048).contains(&w) || !(1..=2048).contains(&h) || area.w < 1 || area.h < 1 {
+        if !(1..=8192).contains(&w) || !(1..=8192).contains(&h) || area.w < 1 || area.h < 1 {
             return None;
         }
         let (w, h) = (f32::from(w), f32::from(h));
         let (aw, ah) = (area.w as f32, area.h as f32);
         let (width, height) = match self.fit.as_str() {
-            "contain" | "cover" => {
+            "fill" => (aw, ah),
+            "contain" | "cover" | "scale-down" => {
                 let (x, y) = (aw / w, ah / h);
-                let scale = if self.fit == "contain" {
-                    x.min(y)
-                } else {
-                    x.max(y)
+                let scale = match self.fit.as_str() {
+                    "cover" => x.max(y),
+                    "scale-down" => x.min(y).min(1.0),
+                    _ => x.min(y),
                 };
                 (w * scale, h * scale)
             }
@@ -99,7 +100,14 @@ impl Texture {
         })
     }
 
-    fn paint(&self, area: Bounds, images: &Pictures, invert: u8, out: &mut Builder) -> Option<()> {
+    fn paint(
+        &self,
+        area: Bounds,
+        radius: u8,
+        images: &mut FrameImages<'_>,
+        invert: u8,
+        out: &mut Builder,
+    ) -> Option<()> {
         let Some(tile) = self.tile(area) else {
             return Some(());
         };
@@ -128,7 +136,14 @@ impl Texture {
                     y: area.y + y,
                     ..tile
                 };
-                if !images.crop(self.image, target, area, invert, self.mask, out)? {
+                if !images.crop(
+                    self.image,
+                    target,
+                    area.rounded(radius),
+                    invert,
+                    self.mask,
+                    out,
+                )? {
                     return Some(());
                 }
                 if !repeat || !repeat_x {
@@ -160,6 +175,61 @@ mod tests {
             .unwrap()
             .tile(AREA)
             .unwrap()
+    }
+
+    #[test]
+    fn replaced_images_keep_their_ratio_and_position_relative_to_unused_space() {
+        for (fit, natural, expected) in [
+            (
+                "scale-down",
+                [12, 24],
+                Bounds {
+                    x: 76,
+                    y: 28,
+                    w: 12,
+                    h: 24,
+                },
+            ),
+            (
+                "scale-down",
+                [200, 200],
+                Bounds {
+                    x: 48,
+                    y: 15,
+                    w: 50,
+                    h: 50,
+                },
+            ),
+            (
+                "cover",
+                [300, 100],
+                Bounds {
+                    x: -28,
+                    y: 15,
+                    w: 150,
+                    h: 50,
+                },
+            ),
+            (
+                "none",
+                [20, 20],
+                Bounds {
+                    x: 70,
+                    y: 30,
+                    w: 20,
+                    h: 20,
+                },
+            ),
+            ("fill", [4, 8], AREA),
+        ] {
+            let object = Texture {
+                fit: fit.into(),
+                natural,
+                position: alloc::vec![Length::Ratio(0.75), Length::Ratio(0.5)],
+                ..Texture::default()
+            };
+            assert_eq!(object.tile(AREA), Some(expected));
+        }
     }
 
     #[test]

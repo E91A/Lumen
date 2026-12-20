@@ -1,6 +1,40 @@
     const corners = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
     const borderStyles = /^(none|hidden|dotted|dashed|solid|double|groove|ridge|inset|outset)$/i;
 
+    function boxShadows(value, style) {
+        if (!value || value === 'none' || value.length > 2048) return;
+        const layers = [];
+        for (const layer of splitOutside(value, ',').slice(0, 8)) {
+            const words = splitOutside(layer, /\s/);
+            if (words.includes('inset')) continue;
+            const lengths = [];
+            let ink = null;
+            for (const word of words) {
+                const length = unit(word, style.font);
+                if (typeof length === 'number' && Number.isFinite(length)) {
+                    if (word.includes('%') || (length && /[\d.]$/.test(word))) return;
+                    lengths.push(length);
+                } else {
+                    if (ink !== null) return;
+                    ink = color(word, null, style.ink);
+                    if (ink === null) return;
+                }
+            }
+            const [x, y, blur = 0, spread = 0] = lengths;
+            if (lengths.length < 2 || lengths.length > 4 || blur < 0) return;
+            ink ??= style.ink;
+            if (!(ink >>> 24) || (!x && !y && !blur && spread <= 0)) continue;
+            layers.push({
+                color: ink,
+                offset: [Math.round(clamp(x, -128, 127)), Math.round(clamp(y, -128, 127))],
+                blur: Math.round(Math.min(blur, 48)),
+                spread: Math.round(clamp(spread, -32, 32)),
+            });
+            if (layers.length === 3) break;
+        }
+        if (layers.length) return layers;
+    }
+
     function borderValues(key, value, rtl) {
         const logicalCorner = /^border-(start|end)-(start|end)-radius$/.exec(key);
         if (logicalCorner) {

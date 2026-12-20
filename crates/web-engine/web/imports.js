@@ -104,10 +104,10 @@
         if (entries.length) return gatherImports(entries, [owner], [], []);
     }
 
-    function applySheet(text, media, base, imports) {
+    function applySheet(text, media, base, imports, filtered = false) {
         const conditions = media ? [media] : [];
         if (imports)
             for (const child of imports)
                 addStyle(child.text, conditions.concat(child.queries), 0, child.url);
-        addStyle(text, conditions, 0, base);
+        addStyle(text, conditions, 0, base, new Map(), null, filtered);
     }

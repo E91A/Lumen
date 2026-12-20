@@ -25,7 +25,7 @@ fn stops_handle_implicit_offsets_hard_edges_and_premultiplied_alpha() {
     let cut = Ramp::new(
         &[
             (0xff000000, Length::Px(40.)),
-            (0xffffffff, Length::Value("20%".into())),
+            (0xffffffff, Length::Ratio(0.2)),
         ],
         100.,
     )
@@ -47,11 +47,11 @@ fn direction_is_clockwise_from_the_top_and_strips_stay_small() {
         w: 640,
         h: 480,
     };
-    assert_eq!(sampling(&[up], visible, 0), [1, 256]);
-    assert_eq!(sampling(&[right], visible, 0), [256, 1]);
+    assert_eq!(sampling(&[up], visible), [1, 256]);
+    assert_eq!(sampling(&[right], visible), [256, 1]);
     let corner = brush(r#"{"corner":[1,-1],"stops":[[4278190080,null],[4294967295,null]]}"#);
     assert!((corner.geometry.at(200., 0.) - 1.).abs() < 0.0001);
-    assert_eq!(sampling(&[corner], visible, 0), [64, 64]);
+    assert_eq!(sampling(&[corner], visible), [64, 64]);
 }
 
 #[test]
@@ -67,27 +67,34 @@ fn radial_layers_use_their_own_center_and_composite_in_source_order() {
 }
 
 #[test]
-fn encoded_gradient_inherits_clipping_and_never_uses_a_full_page_texture() {
-    let source=br#"{"width":720,"height":480,"nodes":[{},{"radius":24,"css":{"size":[512,320]},"gradients":[{"index":0,"angle":90,"stops":[[4294901760,null],[4278190335,null]]}]}]}"#;
-    let data = Stream::default()
-        .finish(source, &Pictures::default())
-        .unwrap();
-    let frame = Frame::parse(&data).unwrap();
-    let Some(Item::Raster {
-        area,
-        width,
-        height,
-        rgba,
-    }) = frame.items().find(|i| matches!(i, Item::Raster { .. }))
-    else {
-        panic!("missing gradient")
-    };
-    assert_eq!((area.w, area.h), (512, 320));
-    assert_eq!((width, height), (64, 64));
-    assert_eq!(rgba[3], 0);
-    let mid = 4 * 32 * 64;
-    assert!(rgba[mid] > 245 && rgba[mid + 3] == 255);
-    assert!(rgba[mid + 4 * 63 + 2] > 245);
+fn rounded_gradients_clip_at_display_resolution_without_baking_the_mask() {
+    for (angle, expected) in [(0, (1, 194)), (90, (256, 1)), (135, (64, 64))] {
+        let source = alloc::format!(
+            r#"{{"width":720,"height":480,"nodes":[{{}},{{"radius":24,"css":{{"size":[512,194]}},"gradients":[{{"index":0,"angle":{angle},"stops":[[4294901760,null],[4278190335,null]]}}]}}]}}"#
+        );
+        let data = Stream::default()
+            .finish(source.as_bytes(), &Pictures::default())
+            .unwrap();
+        let frame = Frame::parse(&data).unwrap();
+        let Some(Item::Raster {
+            area,
+            width,
+            height,
+            radius,
+            rgba,
+        }) = frame.items().find(|i| matches!(i, Item::Raster { .. }))
+        else {
+            panic!("missing gradient")
+        };
+        assert_eq!((area.w, area.h), (512, 194));
+        assert_eq!(radius, 24);
+        assert_eq!((width, height), expected);
+        assert!(rgba.chunks_exact(4).all(|p| p[3] == 255));
+        if angle == 90 {
+            assert!(rgba[0] > 245);
+            assert!(rgba[rgba.len() - 2] > 245);
+        }
+    }
 }
 
 #[test]

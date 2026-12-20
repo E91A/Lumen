@@ -1,20 +1,31 @@
 use super::{
-    budget::RasterBudget, Bounds, Frame, Item, DOCUMENT, MAGIC, MAX_COMMANDS, MAX_FRAME, MAX_TITLE,
+    budget::{PaintCost, RasterBudget},
+    Bounds, Frame, ImageArea, Item, DOCUMENT, MAGIC, MAX_COMMANDS, MAX_FRAME, MAX_TITLE,
 };
 use alloc::vec::Vec;
 
 #[derive(Clone, Copy)]
+pub struct RasterId(u8);
+
+#[derive(Clone, Copy)]
 pub struct Mark {
+    cost: PaintCost,
     offset: usize,
     count: u16,
     raster: usize,
+    inline: u16,
+    draws: u16,
     layer: u8,
 }
 
 pub struct Builder {
+    cost: PaintCost,
+    width: u16,
     bytes: Vec<u8>,
     count: u16,
     raster: usize,
+    inline: u16,
+    draws: u16,
     scaled: RasterBudget,
     layer: u8,
     exhausted: bool,
@@ -40,9 +51,13 @@ impl Builder {
         bytes.extend_from_slice(&0u16.to_le_bytes());
         bytes.extend_from_slice(&0u16.to_le_bytes());
         let mut this = Self {
+            cost: PaintCost::default(),
+            width,
             bytes,
             count: 0,
             raster: 0,
+            inline: 0,
+            draws: 0,
             scaled: RasterBudget::new(),
             layer: DOCUMENT,
             exhausted: false,
@@ -92,7 +107,26 @@ impl Builder {
         Some(())
     }
 
+    fn image_command(&mut self, tag: u8, site: ImageArea, bytes: usize) -> Option<()> {
+        if site.radius > 64 {
+            return None;
+        }
+        let rounded = site.radius != 0;
+        let size = bytes + usize::from(rounded);
+        self.room(1, size)?;
+        self.bytes.try_reserve(size).ok()?;
+        self.begin(
+            if rounded { tag | super::ROUNDED } else { tag },
+            site.bounds,
+        )?;
+        if rounded {
+            self.bytes.push(site.radius);
+        }
+        Some(())
+    }
+
     pub fn push(&mut self, item: Item<'_>) -> Option<()> {
+        self.cost.add(self.width, &item);
         match item {
             Item::View { layer, clip } => {
                 if let Some(area) = clip {
@@ -117,6 +151,20 @@ impl Builder {
             }
             Item::Shield { area } => self.begin(9, area)?,
             Item::Anchor { area } => self.begin(11, area)?,
+            Item::Shadow { area, shadow } => {
+                if !shadow.valid() {
+                    return None;
+                }
+                self.begin(15, area)?;
+                self.bytes.extend_from_slice(&shadow.color.to_le_bytes());
+                self.bytes.extend_from_slice(&[
+                    shadow.radius,
+                    shadow.offset[0] as u8,
+                    shadow.offset[1] as u8,
+                    shadow.blur,
+                    shadow.spread as u8,
+                ]);
+            }
             Item::Outline {
                 area,
                 color,
@@ -141,11 +189,15 @@ impl Builder {
                 area,
                 color,
                 font,
+                spacing,
                 label,
             } => {
-                self.begin(2, area)?;
+                self.begin(if spacing == 0 { 2 } else { 13 }, area)?;
                 self.bytes.extend_from_slice(&color.to_le_bytes());
                 self.bytes.push(font);
+                if spacing != 0 {
+                    self.bytes.push(spacing as u8);
+                }
                 self.text(label)?;
             }
             Item::Hit { area, node, url } => {
@@ -155,6 +207,7 @@ impl Builder {
             }
             Item::Raster {
                 area,
+                radius,
                 width,
                 height,
                 rgba,
@@ -162,8 +215,35 @@ impl Builder {
                 if super::raster_bytes(width, height)? != rgba.len() {
                     return None;
                 }
-                self.raster_from(area, width, height, rgba, usize::from(width) * 4)?;
+                self.raster_from(
+                    area.rounded(radius),
+                    width,
+                    height,
+                    rgba,
+                    usize::from(width) * 4,
+                )?;
                 return Some(());
+            }
+            Item::Photo {
+                area,
+                radius,
+                image,
+            } => {
+                let bytes = image.blocks.len();
+                if !self.raster_fits(area, bytes) {
+                    self.exhausted = true;
+                    return None;
+                }
+                self.image_command(14, area.rounded(radius), 24 + bytes)?;
+                for n in image.size.into_iter().chain(image.crop) {
+                    self.bytes.extend_from_slice(&n.to_le_bytes());
+                }
+                self.bytes.push(image.invert);
+                self.bytes.extend_from_slice(image.blocks);
+                self.raster += bytes;
+                self.inline += 1;
+                self.draws += 1;
+                self.scaled.charge(self.layer, area);
             }
             Item::Field {
                 area,
@@ -185,24 +265,30 @@ impl Builder {
         Some(())
     }
 
-    fn begin_raster(&mut self, area: Bounds, width: u16, height: u16) -> Option<usize> {
+    fn begin_raster(&mut self, site: ImageArea, width: u16, height: u16) -> Option<usize> {
+        let area = site.bounds;
         let bytes = super::raster_bytes(width, height)?;
         if bytes > self.raster_remaining() {
             return None;
         }
-        self.room(1, 15 + bytes)?;
-        self.bytes.try_reserve(15 + bytes).ok()?;
-        self.begin(4, area)?;
+        self.image_command(4, site, 15 + bytes)?;
         self.bytes.extend_from_slice(&width.to_le_bytes());
         self.bytes.extend_from_slice(&height.to_le_bytes());
         self.count += 1;
         self.raster += bytes;
+        self.inline += 1;
+        self.draws += 1;
         self.scaled.charge(self.layer, area);
         Some(bytes)
     }
 
-    pub fn raster_mut(&mut self, area: Bounds, width: u16, height: u16) -> Option<&mut [u8]> {
-        let bytes = self.begin_raster(area, width, height)?;
+    pub fn raster_mut(
+        &mut self,
+        area: impl Into<ImageArea>,
+        width: u16,
+        height: u16,
+    ) -> Option<&mut [u8]> {
+        let bytes = self.begin_raster(area.into(), width, height)?;
         let start = self.bytes.len();
         self.bytes.resize(start + bytes, 0);
         Some(&mut self.bytes[start..])
@@ -210,7 +296,7 @@ impl Builder {
 
     pub fn raster_from(
         &mut self,
-        area: Bounds,
+        area: impl Into<ImageArea>,
         width: u16,
         height: u16,
         source: &[u8],
@@ -224,7 +310,7 @@ impl Builder {
         if stride < row || end > source.len() {
             return None;
         }
-        let bytes = self.begin_raster(area, width, height)?;
+        let bytes = self.begin_raster(area.into(), width, height)?;
         let start = self.bytes.len();
         if stride == row {
             self.bytes.extend_from_slice(&source[..bytes]);
@@ -234,6 +320,29 @@ impl Builder {
             }
         }
         Some(&mut self.bytes[start..])
+    }
+
+    pub fn last_raster(&self) -> Option<RasterId> {
+        let index = usize::from(self.inline.checked_sub(1)?);
+        (index < super::RASTER_SLOTS).then_some(RasterId(index as u8))
+    }
+
+    pub fn repeat_raster(&mut self, site: impl Into<ImageArea>, id: RasterId) -> Option<bool> {
+        let site = site.into();
+        let area = site.bounds;
+        if u16::from(id.0) >= self.inline {
+            return None;
+        }
+        if !self.scaled.fits(self.layer, area) {
+            self.mark_partial();
+            return Some(false);
+        }
+        self.image_command(12, site, 12)?;
+        self.bytes.push(id.0);
+        self.count += 1;
+        self.draws += 1;
+        self.scaled.charge(self.layer, area);
+        Some(true)
     }
 
     pub fn raster_fits(&self, area: Bounds, bytes: usize) -> bool {
@@ -246,9 +355,12 @@ impl Builder {
 
     pub fn mark(&self) -> Mark {
         Mark {
+            cost: self.cost,
             offset: self.bytes.len(),
             count: self.count,
             raster: self.raster,
+            inline: self.inline,
+            draws: self.draws,
             layer: self.layer,
         }
     }
@@ -261,13 +373,17 @@ impl Builder {
             result?;
             if self.count as usize + 4 <= MAX_COMMANDS
                 && self.bytes.len() - self.raster + 64 <= super::MAX_COMMAND_BYTES
+                && self.cost.fits()
             {
                 return Some(true);
             }
         }
-        let redraw = self.raster != start.raster;
+        let redraw = self.draws != start.draws;
+        self.cost = start.cost;
         self.bytes.truncate(start.offset);
         self.raster = start.raster;
+        self.inline = start.inline;
+        self.draws = start.draws;
         self.layer = start.layer;
         self.count = start.count;
         if redraw {
@@ -285,7 +401,7 @@ impl Builder {
         for item in self.frame()?.items() {
             match item {
                 Item::View { layer, .. } => current = layer,
-                Item::Raster { area, .. } => {
+                Item::Raster { area, .. } | Item::Photo { area, .. } => {
                     scaled.charge(current, area);
                 }
                 _ => (),
@@ -311,14 +427,15 @@ impl Builder {
             || begin.count > end.count
             || end.count > self.count
             || begin.raster != end.raster
+            || begin.draws != end.draws
             || end.raster > self.raster
         {
             return None;
         }
-        let mut part = Self::new(1, 1, 0, false, "")?;
+        let mut part = Self::new(self.width, 1, 0, false, "")?;
         let header = part.bytes.len();
         draw(&mut part)?;
-        if part.raster != 0 {
+        if part.raster != 0 || part.draws != 0 {
             return None;
         }
         let bytes = &part.bytes[header..];
@@ -330,6 +447,9 @@ impl Builder {
         {
             return None;
         }
+        let cost = self.cost.replace(begin.cost, end.cost, part.cost)?;
+        end.cost = end.cost.replace(begin.cost, end.cost, part.cost)?;
+        self.cost = cost;
         self.bytes
             .splice(begin.offset..end.offset, bytes.iter().copied());
         self.count = count;

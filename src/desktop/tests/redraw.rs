@@ -201,6 +201,7 @@ fn web_content_changes_and_offscreen_nodes_only_touch_their_visible_pixels() {
             },
             color: 0xff254587,
             font: 6,
+            spacing: 0,
             label,
         })
         .unwrap();
@@ -213,6 +214,7 @@ fn web_content_changes_and_offscreen_nodes_only_touch_their_visible_pixels() {
             },
             color: 0xff101010,
             font: 3,
+            spacing: 0,
             label: below,
         })
         .unwrap();
@@ -229,7 +231,7 @@ fn web_content_changes_and_offscreen_nodes_only_touch_their_visible_pixels() {
     for (i, p) in states.iter().enumerate() {
         let frame = Frame::parse(p).unwrap();
         d.web_frame(frame, before);
-        ctx.web_frame = p;
+        ctx.web_frame = Some(frame);
         if i == 1 {
             assert!(d.damage.empty());
         }
@@ -258,12 +260,13 @@ fn web_content_changes_and_offscreen_nodes_only_touch_their_visible_pixels() {
     let b = wide(0xff554433);
     let first = Frame::parse(&a).unwrap();
     d.web_frame(first, before);
-    ctx.web_frame = &a;
+    ctx.web_frame = Some(first);
     scene.check(&mut d, &ctx, "wide page");
     key(&mut d, &ctx, Key::Right, false);
     scene.check(&mut d, &ctx, "horizontal scroll");
-    d.web_frame(Frame::parse(&b).unwrap(), Some(first));
-    ctx.web_frame = &b;
+    let second = Frame::parse(&b).unwrap();
+    d.web_frame(second, Some(first));
+    ctx.web_frame = Some(second);
     scene.check(&mut d, &ctx, "scrolled repaint");
     key(&mut d, &ctx, Key::Char('l'), true);
     scene.check(&mut d, &ctx, "address focus");

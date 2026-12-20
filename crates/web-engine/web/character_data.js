@@ -1,3 +1,25 @@
+    function normalizeTextChildren(parent) {
+        const nodes = parent.childNodes;
+        let remaining = nodeLimit();
+        for (let i = 0; i < nodes.length && remaining-- > 0; ) {
+            const node = nodes[i];
+            if (node.nodeType !== 3) {
+                i++;
+                continue;
+            }
+            if (!node.length) {
+                parent.removeChild(node);
+                continue;
+            }
+            let end = ++i;
+            while (end < nodes.length && nodes[end].nodeType === 3) end++;
+            if (end === i) continue;
+            const rest = nodes.slice(i, end);
+            node.appendData(rest.map(text => text.data).join(''));
+            for (const text of rest) parent.removeChild(text);
+        }
+    }
+
     function characterOffset(node, value) {
         const offset = value >>> 0;
         if (offset > node.length)
@@ -8,8 +30,13 @@
     class CharacterData extends Node {
         constructor(kind, name, value) {
             if (new.target === CharacterData) throw new TypeError('Illegal constructor');
-            super(kind, name);
-            this._text = String(value);
+            const text = String(value);
+            super(kind, name, text.length);
+            this._text = text;
+        }
+
+        get childNodes() {
+            return page.scripts ? (this._children ??= []) : noChildren;
         }
 
         get data() {
@@ -20,14 +47,6 @@
             const old = this._text;
             this._text = String(value ?? '');
             mutation(this, 'characterData', null, old);
-        }
-
-        get nodeValue() {
-            return this.data;
-        }
-
-        set nodeValue(value) {
-            this.data = value;
         }
 
         get length() {
@@ -62,11 +81,27 @@
         constructor(value = '') {
             super(8, '#comment', value);
         }
+
+        get nodeType() {
+            return 8;
+        }
+
+        get nodeName() {
+            return '#comment';
+        }
     }
 
     class Text extends CharacterData {
         constructor(value = '') {
             super(3, '#text', value);
+        }
+
+        get nodeType() {
+            return 3;
+        }
+
+        get nodeName() {
+            return '#text';
         }
 
         splitText(offset) {
@@ -90,4 +125,4 @@
         }
     }
 
-    for (const cls of [CharacterData, Text, Comment]) define(cls.name, cls);
+    for (const cls of [CharacterData, Text, Comment]) defineInterface(cls);

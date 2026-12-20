@@ -20,6 +20,7 @@ fn fixture() -> Vec<u8> {
         area: R,
         color: 0x00112233,
         font: 3,
+        spacing: 0,
         label: "Open",
     })
     .unwrap();
@@ -30,6 +31,245 @@ fn fixture() -> Vec<u8> {
     })
     .unwrap();
     list.finish().unwrap()
+}
+
+#[test]
+fn shadows_preserve_signed_offsets_and_reject_invalid_geometry() {
+    let shadow = Shadow {
+        color: 0x40102030,
+        radius: 8,
+        offset: [-4, 1],
+        blur: 10,
+        spread: -3,
+    };
+    let item = Item::Shadow { area: R, shadow };
+    let mut list = Builder::new(700, 600, 0xffff_ffff, false, "").unwrap();
+    list.push(item).unwrap();
+    let data = list.finish().unwrap();
+    let frame = Frame::parse(&data).unwrap();
+    assert_eq!(frame.items().next(), Some(item));
+    assert_eq!(
+        shadow.extent(R),
+        Bounds {
+            x: 4,
+            y: 49,
+            w: 124,
+            h: 44
+        }
+    );
+    for (index, value) in [(1, 33), (1, 223), (2, 49), (5, 65)] {
+        let mut bad = data.clone();
+        bad[data.len() - index] = value;
+        assert!(Frame::parse(&bad).is_none());
+    }
+}
+
+#[test]
+fn thin_outlines_and_filled_rectangles_have_distinct_costs() {
+    let area = Bounds {
+        x: 0,
+        y: 0,
+        w: 1280,
+        h: 800,
+    };
+    let mut list = Builder::new(1280, 800, 0, false, "").unwrap();
+    let line = Item::Outline {
+        area,
+        radius: 8,
+        width: 1,
+        color: 0xff404040,
+    };
+    for _ in 0..80 {
+        assert_eq!(list.try_segment(|out| out.push(line)), Some(true));
+    }
+    let bytes = list.finish().unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    assert_eq!(frame.items().count(), 80);
+    assert!(!frame.partial);
+}
+
+#[test]
+fn narrow_frame_headers_do_not_discount_full_screen_overdraw() {
+    let mut list = Builder::new(64, 1080, 0, false, "").unwrap();
+    let full = Item::Box {
+        area: Bounds {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        },
+        radius: 0,
+        color: 0xff404040,
+    };
+    for _ in 0..12 {
+        list.push(full).unwrap();
+    }
+    assert!(list.finish().is_none());
+}
+
+#[test]
+fn outer_shadows_with_small_blur_skip_the_opaque_interior() {
+    let area = Bounds {
+        x: 0,
+        y: 0,
+        w: 1448,
+        h: 1029,
+    };
+    let mut list = Builder::new(1920, 1080, 0, false, "").unwrap();
+    let item = Item::Shadow {
+        area,
+        shadow: Shadow {
+            color: 0x42000000,
+            radius: 8,
+            offset: [0, 1],
+            spread: 0,
+            blur: 4,
+        },
+    };
+    for _ in 0..15 {
+        assert_eq!(list.try_segment(|out| out.push(item)), Some(true));
+    }
+    let bytes = list.finish().unwrap();
+    assert_eq!(Frame::parse(&bytes).unwrap().items().count(), 15);
+}
+
+#[test]
+fn shadows_charge_the_paint_budget_including_blur_and_spread() {
+    let mut list = Builder::new(1920, 1000, 0, false, "").unwrap();
+    let item = Item::Shadow {
+        area: Bounds {
+            x: 0,
+            y: 0,
+            w: 1712,
+            h: 872,
+        },
+        shadow: Shadow {
+            color: 0x80000000,
+            radius: 12,
+            offset: [0, 2],
+            blur: 48,
+            spread: 32,
+        },
+    };
+    for _ in 0..5 {
+        assert_eq!(list.try_segment(|out| out.push(item)), Some(true));
+    }
+    assert_eq!(list.try_segment(|out| out.push(item)), Some(false));
+    let bytes = list.finish().unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    assert_eq!(frame.items().count(), 5);
+    assert!(frame.partial);
+}
+
+#[test]
+fn oversize_backgrounds_retain_a_checked_prefix_and_restore_paint_cost() {
+    let mut list = Builder::new(1920, 30000, 0xffffff, false, "").unwrap();
+    let block = Item::Box {
+        area: Bounds {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        },
+        color: 0xff303030,
+        radius: 0,
+    };
+    for _ in 0..11 {
+        assert_eq!(list.try_segment(|out| out.push(block)), Some(true));
+    }
+    assert_eq!(list.try_segment(|out| out.push(block)), Some(false));
+    assert_eq!(
+        list.try_segment(|out| out.push(Item::Text {
+            area: R,
+            font: 20,
+            spacing: -13,
+            color: 0xffeeeeee,
+            label: "After",
+        })),
+        Some(true)
+    );
+    let frame = list.frame().unwrap();
+    assert!(frame.partial);
+    assert_eq!(frame.items().count(), 12);
+    assert!(matches!(
+        frame.items().last(),
+        Some(Item::Text { spacing: -13, .. })
+    ));
+}
+
+#[test]
+fn photo_records_reuse_validated_blocks_and_reject_invalid_crops() {
+    let mut list = Builder::new(700, 600, 0, false, "").unwrap();
+    let data = [32; 32];
+    let image = Photo::new([8, 8], [1, 2, 8, 7], 128, &data).unwrap();
+    list.push(Item::Photo {
+        area: R,
+        radius: 0,
+        image,
+    })
+    .unwrap();
+    assert_eq!(
+        list.repeat_raster(R, list.last_raster().unwrap()),
+        Some(true)
+    );
+    assert_eq!(list.raster_remaining(), MAX_RASTER_BYTES - data.len());
+    let bytes = list.finish().unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    assert_eq!(frame.items().count(), 2);
+    for item in frame.items() {
+        assert_eq!(
+            item,
+            Item::Photo {
+                area: R,
+                radius: 0,
+                image
+            }
+        );
+    }
+    for i in 0..bytes.len() {
+        assert!(Frame::parse(&bytes[..i]).is_none());
+    }
+    for i in [32, 34, 36, 38, 40, 42] {
+        let mut bad = bytes.clone();
+        bad[i..i + 2].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert!(Frame::parse(&bad).is_none());
+    }
+}
+
+#[test]
+fn shared_image_placements_keep_independent_corner_radii() {
+    let mut list = Builder::new(700, 600, 0, false, "").unwrap();
+    list.raster_mut(R.rounded(8), 1, 1).unwrap().fill(188);
+    let id = list.last_raster().unwrap();
+    list.repeat_raster(R.rounded(17), id).unwrap();
+    list.repeat_raster(R, id).unwrap();
+    let data = [32; 32];
+    let image = Photo::new([8, 8], [0, 0, 8, 8], 0, &data).unwrap();
+    list.push(Item::Photo {
+        area: R,
+        radius: 5,
+        image,
+    })
+    .unwrap();
+    let bytes = list.finish().unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    let mut items = frame.items();
+    for expect in [8, 17, 0] {
+        let Item::Raster { radius, rgba, .. } = items.next().unwrap() else {
+            panic!()
+        };
+        assert_eq!(radius, expect);
+        assert_eq!(rgba, [188; 4]);
+    }
+    assert!(matches!(items.next(), Some(Item::Photo { radius: 5, .. })));
+    for invalid in [0, 65, 255] {
+        let mut bad = bytes.clone();
+        bad[32] = invalid;
+        assert!(Frame::parse(&bad).is_none());
+    }
+    let mut bad = bytes.clone();
+    bad[21] = super::ROUNDED | 1;
+    assert!(Frame::parse(&bad).is_none());
 }
 
 #[test]
@@ -48,6 +288,13 @@ fn rejects_partial_records_and_trailing_content() {
 #[test]
 fn rejects_non_web_targets_and_bad_metrics() {
     for item in [
+        Item::Text {
+            area: R,
+            font: 4,
+            spacing: -17,
+            color: 0,
+            label: "bad spacing",
+        },
         Item::Hit {
             area: R,
             node: 1,
@@ -61,6 +308,7 @@ fn rejects_non_web_targets_and_bad_metrics() {
         Item::Text {
             area: R,
             font: 255,
+            spacing: 0,
             color: 0,
             label: "wrong font",
         },
@@ -98,9 +346,102 @@ fn byte_variations_are_bounded_and_total() {
 }
 
 #[test]
+fn repeated_images_use_verified_inline_pixels_and_each_draw_is_charged() {
+    let mut list = Builder::new(700, 600, 0, false, "").unwrap();
+    assert!(list.last_raster().is_none());
+    list.raster_mut(R, 2, 1)
+        .unwrap()
+        .copy_from_slice(b"12345678");
+    let id = list.last_raster().unwrap();
+    let cost = list.raster_remaining();
+    let huge = Bounds {
+        w: 1200,
+        h: 1000,
+        ..R
+    };
+    assert_eq!(list.repeat_raster(huge, id), Some(true));
+    assert_eq!(list.repeat_raster(huge, id), Some(false));
+    assert_eq!(list.raster_remaining(), cost);
+    let mut bytes = list.finish().unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    assert!(frame.partial);
+    let mut items = frame.items();
+    let Some(Item::Raster { rgba: a, .. }) = items.next() else {
+        panic!()
+    };
+    let Some(Item::Raster { rgba: b, area, .. }) = items.next() else {
+        panic!()
+    };
+    assert_eq!(area, huge);
+    assert!(core::ptr::eq(a, b));
+    assert_eq!(a, b"12345678");
+    drop(items);
+    for bad in [1, 31, 32, 255] {
+        *bytes.last_mut().unwrap() = bad;
+        assert!(Frame::parse(&bytes).is_none());
+    }
+    let mut other = Builder::new(700, 600, 0, false, "").unwrap();
+    assert_eq!(other.repeat_raster(R, id), None);
+}
+
+#[test]
+fn repeats_survive_replaced_text_and_rolled_back_segments() {
+    let mut list = Builder::new(700, 600, 0, false, "").unwrap();
+    let start = list.mark();
+    let mut end = list.mark();
+    list.raster_mut(R, 1, 1).unwrap().fill(97);
+    let id = list.last_raster().unwrap();
+    assert_eq!(
+        list.try_segment(|out| {
+            out.repeat_raster(
+                Bounds {
+                    w: 1400,
+                    h: 1000,
+                    ..R
+                },
+                id,
+            )?;
+            for _ in 0..MAX_COMMANDS {
+                out.push(Item::Shield { area: R })?;
+            }
+            Some(())
+        }),
+        Some(false)
+    );
+    assert_eq!(
+        list.repeat_raster(
+            Bounds {
+                w: 1400,
+                h: 1000,
+                ..R
+            },
+            id
+        ),
+        Some(true)
+    );
+    list.replace(start, &mut end, |out| {
+        out.push(Item::Text {
+            area: R,
+            color: 0,
+            font: 1,
+            spacing: -13,
+            label: "Longer text",
+        })
+    })
+    .unwrap();
+    let frame = list.frame().unwrap();
+    assert_eq!(frame.items().count(), 3);
+    assert!(matches!(
+        frame.items().last(),
+        Some(Item::Raster { rgba: b"aaaa", .. })
+    ));
+}
+
+#[test]
 fn raster_sizes_content_and_paint_cost_are_bounded() {
     let rgba = [255, 0, 20, 255, 1, 2, 3, 100];
     let image = Item::Raster {
+        radius: 0,
         area: R,
         width: 2,
         height: 1,
@@ -122,6 +463,7 @@ fn raster_sizes_content_and_paint_cost_are_bounded() {
     let mut cost = Builder::new(1920, 1080, 0, false, "").unwrap();
     for _ in 0..2 {
         cost.push(Item::Raster {
+            radius: 0,
             area: Bounds {
                 w: 1920,
                 h: 1080,
@@ -137,6 +479,7 @@ fn raster_sizes_content_and_paint_cost_are_bounded() {
     let mut invalid = Builder::new(700, 600, 0, false, "").unwrap();
     assert!(invalid
         .push(Item::Raster {
+            radius: 0,
             area: R,
             width: 1,
             height: 1,
@@ -191,6 +534,7 @@ fn edit_keeps_neighboring_raster_and_hit_order() {
         url: "",
     };
     let ahead = Item::Raster {
+        radius: 0,
         area: R,
         width: 2,
         height: 1,
@@ -396,6 +740,77 @@ fn truncated_content_is_distinct_from_password_and_focus_flags() {
     assert!(!frame.password && !frame.editing);
     bytes[14] |= 8;
     assert!(Frame::parse(&bytes).is_none());
+}
+
+#[test]
+fn frame_ingress_checks_text_and_links_before_they_can_be_retained() {
+    let source = fixture();
+    let text = source.windows(4).position(|w| w == b"Open").unwrap();
+    let link = source.windows(8).position(|w| w == b"https://").unwrap();
+    for (offset, injected) in [
+        (text, b"\x00".as_slice()),
+        (text, "\u{202e}".as_bytes()),
+        (text, "\u{2069}".as_bytes()),
+        (link, b"file://"),
+        (link + 8, b" "),
+        (link + 8, "é".as_bytes()),
+        (link + 8, b"\xff"),
+    ] {
+        let mut bad = source.clone();
+        bad[offset..offset + injected.len()].copy_from_slice(injected);
+        assert!(Frame::parse(&bad).is_none());
+    }
+}
+
+#[test]
+fn retained_frames_are_independent_of_the_producer_and_keep_layer_metadata() {
+    let mut list = Builder::new(700, 600, 0xffffffff, false, "Français").unwrap();
+    list.push(Item::Shield { area: R }).unwrap();
+    list.push(Item::View {
+        layer: FIXED,
+        clip: None,
+    })
+    .unwrap();
+    list.push(Item::Anchor { area: R }).unwrap();
+    list.push(Item::Hit {
+        area: R,
+        node: 5,
+        url: "",
+    })
+    .unwrap();
+    let mut bytes = list.finish().unwrap();
+    let mut storage = [0xffu8; 512];
+    let mut slot = RetainedFrame::new(&mut storage);
+    assert!(slot.frame().is_none());
+    slot.store(Frame::parse(&bytes).unwrap()).unwrap();
+    assert_eq!(slot.bytes(), bytes);
+    bytes.fill(0);
+    let frame = slot.frame().unwrap();
+    assert!(frame.layered);
+    assert_eq!(frame.anchor, Some((FIXED, R)));
+    assert_eq!(frame.title, "Français");
+    assert_eq!(frame.target(R.x, R.y), Some((5, "")));
+    assert_eq!(frame.items().count(), 4);
+    let plain = fixture();
+    slot.store(Frame::parse(&plain).unwrap()).unwrap();
+    let next = slot.frame().unwrap();
+    assert!(!next.layered);
+    assert!(next.anchor.is_none());
+    assert_eq!(next.target(R.x, R.y), Some((1, "https://example.org/")));
+    assert_eq!(slot.bytes(), plain);
+}
+
+#[test]
+fn a_failed_frame_growth_preserves_the_last_valid_frame() {
+    let list = Builder::new(700, 600, 0xffffffff, false, "First").unwrap();
+    let bytes = list.finish().unwrap();
+    let mut storage = alloc::vec![0; bytes.len()];
+    let mut slot = RetainedFrame::new(&mut storage);
+    slot.store(Frame::parse(&bytes).unwrap()).unwrap();
+    assert_eq!(slot.capacity(), bytes.len());
+    assert!(slot.store(Frame::parse(&fixture()).unwrap()).is_none());
+    assert_eq!(slot.frame().unwrap().title, "First");
+    assert_eq!(slot.release(), bytes);
 }
 
 #[test]

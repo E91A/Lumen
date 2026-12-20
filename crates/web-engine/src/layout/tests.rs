@@ -2,6 +2,34 @@ use super::*;
 use lumen_page_wire::Frame;
 
 #[test]
+fn outer_shadows_paint_back_to_front_and_do_not_expand_hit_targets() {
+    let frame = render(
+        br#"{
+        "width":640,"height":480,"nodes":[
+            {},
+            {"parent":0,"css":{"size":[140,56]},"node":9,"radius":8,"background":4294967295,
+                "shadows":[
+                    {"color":2147483648,"offset":[0,1],"blur":4,"spread":-1},
+                    {"color":1073741824,"offset":[0,4],"blur":12,"spread":2}
+                ]}
+        ]}"#,
+    )
+    .unwrap();
+    let page = Frame::parse(&frame).unwrap();
+    let mut items = page.items();
+    for blur in [12, 4] {
+        let Item::Shadow { shadow, .. } = items.next().unwrap() else {
+            panic!()
+        };
+        assert_eq!(shadow.blur, blur);
+        assert_eq!(shadow.radius, 8);
+    }
+    assert!(matches!(items.next(), Some(Item::Box { radius: 8, .. })));
+    assert_eq!(page.target(136, 52), Some((9, "")));
+    assert_eq!(page.target(142, 56), None);
+}
+
+#[test]
 fn adjacent_columns_obey_grid_tracks_and_gap() {
     let frame = render(
         br#"{
@@ -110,6 +138,30 @@ fn batched_scene_has_identical_display_and_cannot_mix_partial_frames() {
 }
 
 #[test]
+fn stream_reserves_the_scene_header_and_preserves_a_complete_prefix() {
+    let cache = Pictures::default();
+    let mut scene = Stream::default();
+    let too_large = alloc::vec![b' '; MAX_SCENE];
+    assert_eq!(scene.append(&too_large), None);
+    assert_eq!(scene.append(b"[{}]"), Some(true));
+    assert_eq!(scene.append(b"[]"), None);
+    assert_eq!(scene.append(&too_large), Some(false));
+    assert_eq!(scene.count, 1);
+    assert_eq!(scene.bytes, 4);
+    let mut remaining = alloc::vec![b' '; MAX_SCENE - SCENE_HEADER - scene.bytes];
+    remaining[..4].copy_from_slice(b"[{}]");
+    assert_eq!(scene.append(&remaining), Some(true));
+    assert_eq!(scene.append(b"[{}]"), Some(false));
+    let bytes = scene
+        .finish(br#"{"width":400,"height":120,"partial":true}"#, &cache)
+        .unwrap();
+    assert!(Frame::parse(&bytes).unwrap().partial);
+    assert_eq!(scene.count, 0);
+    assert_eq!(scene.bytes, 0);
+    assert_eq!(scene.append(b"[{}]"), Some(true));
+}
+
+#[test]
 fn retained_caret_matches_a_full_layout_after_each_change() {
     let cache = crate::pictures::Pictures::default();
     let mut stream = Stream::default();
@@ -171,6 +223,35 @@ fn link_focus_only_replaces_the_outline_and_cannot_create_links() {
 }
 
 #[test]
+fn same_sized_avatar_children_respect_the_rounded_overflow_clip() {
+    let mut images = crate::pictures::Pictures::default();
+    let data = br#"<svg viewBox="0 0 16 16"><rect width="16" height="16" fill="red"/></svg>"#;
+    images.vector(data, 1).unwrap();
+    let bytes = Stream::default()
+        .finish(
+            br#"{"width":400,"height":120,"nodes":[{},
+                {"radius":8,"css":{"size":[16,16],"overflow":[1,1]}},
+                {"parent":1,"css":{"size":[16,16]}},
+                {"parent":2,"picture":1,"css":{"size":[16,16]}},
+                {"parent":0,"picture":1,"css":{"size":[16,16]}},
+                {"radius":4,"css":{"size":[16,16]}},
+                {"parent":5,"picture":1,"css":{"size":[16,16]}}
+            ]}"#,
+            &images,
+        )
+        .unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    let radii: alloc::vec::Vec<_> = frame
+        .items()
+        .filter_map(|item| match item {
+            Item::Raster { radius, .. } => Some(radius),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(radii, [8, 0, 0]);
+}
+
+#[test]
 fn css_sprite_crops_exactly_the_visible_source_pixels() {
     let mut images = crate::pictures::Pictures::default();
     let data = br##"<svg viewBox="0 0 8 6"><rect width="8" height="6" fill="red"/>
@@ -190,6 +271,7 @@ fn css_sprite_crops_exactly_the_visible_source_pixels() {
         width,
         height,
         rgba,
+        ..
     }) = frame.items().next()
     else {
         panic!("missing crop")
@@ -221,6 +303,53 @@ fn element_geometry_stays_local_to_the_last_layout() {
         .finish(br#"{"width":640,"height":320,"nodes":[{}]}"#, &images)
         .unwrap();
     assert_eq!(scene.bounds(38), None);
+}
+
+#[test]
+fn concealed_boxes_reserve_space_without_painting_or_intercepting_input() {
+    let mut scene = Stream::default();
+    let data = br#"{"width":600,"height":420,"nodes":[{},
+        {"parent":0,"element":21,"node":5,"css":{"size":[140,38]},"concealed":true,
+         "background":4294967295,"shield":true,"runs":[
+             {"text":"Reserved","node":6,"concealed":true},{"text":"Here","node":7}
+         ]},
+        {"parent":0,"element":22,"node":8,"css":{"size":[140,24]}}
+    ]}"#;
+    let bytes = scene.finish(data, &Pictures::default()).unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    assert_eq!(scene.bounds(21).unwrap().h, 38);
+    assert_eq!(scene.bounds(22).unwrap().y, 38);
+    assert_eq!(frame.target(2, 4), None);
+    assert_eq!(frame.target(2, 40), Some((8, "")));
+    let mut labels = frame.items().filter_map(|item| match item {
+        Item::Text { area, label, .. } => Some((area, label)),
+        Item::Shield { .. } | Item::Box { .. } => panic!(),
+        _ => None,
+    });
+    let (area, label) = labels.next().unwrap();
+    assert_eq!(label, "Here");
+    assert!(area.x > 0);
+    assert_eq!(frame.target(area.x + 1, area.y + 1), Some((7, "")));
+    assert!(labels.next().is_none());
+}
+
+#[test]
+fn size_containment_keeps_virtual_list_space_out_of_a_flex_items_minimum() {
+    let mut scene = Stream::default();
+    let data = br#"{"width":600,"height":420,"nodes":[{},
+        {"parent":0,"element":21,"css":{"display":"flex","direction":"column","max":[null,320]}},
+        {"parent":1,"element":22,"css":{"size":[null,2320],"shrink":1}},
+        {"parent":2,"element":23,"css":{"size":["100%","100%"],"contain_size":true,"overflow":[2,2]}},
+        {"parent":3,"element":24,"css":{"position":"relative","size":["100%",2320]}},
+        {"parent":4,"element":25,"css":{"position":"absolute","inset":[0,0,null,0],"size":[null,40]}}
+    ]}"#;
+    scene.finish(data, &Pictures::default()).unwrap();
+    assert_eq!(scene.bounds(21).unwrap().h, 320);
+    assert_eq!(scene.bounds(22).unwrap().h, 320);
+    let [_, _, _, h, _, _, _, inner, _, scroll] = scene.metrics(23).unwrap();
+    assert_eq!((h, inner, scroll), (320, 320, 2320));
+    assert_eq!(scene.bounds(24).unwrap().h, 2320);
+    assert_eq!(scene.bounds(25).unwrap().h, 40);
 }
 
 #[test]
@@ -278,6 +407,47 @@ fn absolute_fields_use_the_nearest_positioned_ancestor() {
             h: 24
         })
     );
+}
+
+#[test]
+fn clipped_panels_keep_geometry_without_spending_the_paint_budget() {
+    let mut scene = String::from(
+        r#"{"width":720,"height":520,"nodes":[{},
+        {"css":{"position":"relative","overflow":[1,1],"size":[200,100]}},
+        {"parent":1,"element":22,"node":22,"css":{"position":"absolute","inset":[0,null,null,220],"size":[600,600]},"background":4294967295},
+        {"parent":2,"node":9,"css":{"position":"absolute","inset":[10,null,null,-218],"size":[20,20]}}"#,
+    );
+    for _ in 0..40 {
+        scene.push_str(r#",{"parent":1,"css":{"position":"absolute","inset":[0,null,null,400],"size":[600,600]},
+            "background":4294967295,"shadows":[{"color":4281541137,"offset":[0,1],"spread":0,"blur":8}]}"#);
+    }
+    scene.push_str(r#",{"css":{"size":[70,30]},"node":33}]}"#);
+    let mut stream = Stream::default();
+    let bytes = stream
+        .present(scene.as_bytes(), &Pictures::default(), |b| b.to_vec())
+        .unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    assert!(!frame.partial);
+    assert_eq!(stream.bounds(22).unwrap().x, 220);
+    assert_eq!(frame.target(8, 15), Some((9, "")));
+    assert_eq!(frame.target(25, 115), Some((33, "")));
+    assert!(!frame
+        .items()
+        .any(|item| matches!(item, Item::Shadow { .. } | Item::Hit { node: 22, .. })));
+}
+
+#[test]
+fn a_shadow_cast_into_a_clip_remains_visible() {
+    let bytes = render(
+        br#"{"width":720,"height":520,"nodes":[{},
+        {"css":{"position":"relative","overflow":[1,1],"size":[200,100]}},
+        {"parent":1,"node":9,"css":{"position":"absolute","inset":[0,null,null,201],"size":[30,30]},
+          "shadows":[{"color":4281541137,"offset":[-5,0],"spread":0,"blur":4}]}]}"#,
+    )
+    .unwrap();
+    let frame = Frame::parse(&bytes).unwrap();
+    assert!(frame.items().any(|i| matches!(i, Item::Shadow { .. })));
+    assert_eq!(frame.target(202, 15), None);
 }
 
 #[test]
@@ -433,6 +603,32 @@ fn repeated_one_pixel_tracks_have_a_hard_upper_bound() {
 }
 
 #[test]
+fn compact_layout_stream_rejects_excess_nodes_before_measuring() {
+    assert!(core::mem::size_of::<Node>() <= 480);
+    assert!(core::mem::size_of::<style::Css>() <= 272);
+    let mut scene = Stream::default();
+    let mut batch = String::from("[{}");
+    for _ in 1..32 {
+        batch.push_str(",{}");
+    }
+    batch.push(']');
+    for _ in 0..MAX_NODES / 32 {
+        scene.append(batch.as_bytes()).unwrap();
+    }
+    assert_eq!(scene.count, MAX_NODES);
+    assert!(scene.append(b"[{}]").is_none());
+    assert_eq!(scene.count, MAX_NODES);
+    let frame = scene
+        .present(
+            br#"{"width":960,"height":520}"#,
+            &Pictures::default(),
+            |b| b.to_vec(),
+        )
+        .unwrap();
+    assert!(Frame::parse(&frame).is_some());
+}
+
+#[test]
 fn dense_pages_stop_on_a_complete_element_without_losing_the_first_links() {
     for size in [4, 360] {
         let mut scene = String::from(r#"{"width":720,"height":480,"links":true,"nodes":[{}"#);
@@ -470,7 +666,67 @@ fn dense_pages_do_not_drop_a_pending_modal() {
             r#",{"background":4294967295,"runs":[{"node":2,"underline":true,"text":"a link"}]}"#,
         );
     }
-    scene.push_str(r#",{"shield":true,"css":{"position":"fixed","size":[160,80]}}]}"#);
+    scene.push_str(
+        r#",{"shield":true,"css":{"position":"fixed","size":[160,80],"inset":[0,null,null,0]}},
+        {"parent":601,"node":33,"element":33,"css":{"size":[80,36]},"runs":[{"text":"Close"}]}]}"#,
+    );
+    let mut stream = Stream::default();
+    let data = stream
+        .finish(scene.as_bytes(), &Pictures::default())
+        .unwrap();
+    let page = Frame::parse(&data).unwrap();
+    assert!(page.partial);
+    assert!(page.items().any(|op| matches!(op, Item::Shield { .. })));
+    assert_eq!(page.target(6, 8), Some((33, "")));
+    assert_eq!(page.target(105, 10), None);
+    assert!(stream.bounds(33).is_some());
+    assert!(page
+        .items()
+        .any(|op| matches!(op, Item::Hit { node: 2, .. })));
+}
+
+#[test]
+fn budget_recovery_keeps_the_focused_field_and_its_clip() {
+    let mut scene = String::from(
+        r#"{"width":720,"height":480,"editing":true,"retain":true,"focus":72,"nodes":[{}"#,
+    );
+    for id in 1..=610 {
+        scene.push_str(&std::format!(r#",{{"element":{id},"background":4294967295,"runs":[{{"node":1,"underline":true,"text":"link"}}]}}"#));
+    }
+    scene.push_str(r#",{"css":{"size":[170,36],"overflow":[1,1]}},
+        {"parent":611,"node":72,"element":660,"css":{"size":[180,32]},"field":{"caret":0,"anchor":0},"runs":[{"text":"one","font":4}]}]}"#);
+    let mut stream = Stream::default();
+    let data = stream
+        .finish(scene.as_bytes(), &Pictures::default())
+        .unwrap();
+    let page = Frame::parse(&data).unwrap();
+    assert!(page.partial && page.layered);
+    assert!(page.focused().is_some());
+    assert!(stream.bounds(660).is_some());
+    assert!(stream.bounds(609).is_none());
+    let edit =
+        br#"{"edit":{"node":72,"field":{"caret":3,"anchor":3},"runs":[{"text":"two","font":4}]}}"#;
+    let data = stream.finish(edit, &Pictures::default()).unwrap();
+    let page = Frame::parse(&data).unwrap();
+    assert!(page.items().any(|v| matches!(
+        v,
+        Item::Field {
+            node: 72,
+            label: "two",
+            ..
+        }
+    )));
+}
+
+#[test]
+fn over_budget_foreground_never_exposes_unshielded_controls() {
+    let mut scene = String::from(
+        r#"{"width":1920,"height":1080,"nodes":[{},{"node":9,"css":{"size":[80,80]}}"#,
+    );
+    for _ in 0..15 {
+        scene.push_str(r#",{"shield":true,"background":4294967295,"css":{"position":"fixed","inset":[0,0,0,0]}}"#);
+    }
+    scene.push_str("]}");
     assert!(render(scene.as_bytes()).is_none());
 }
 

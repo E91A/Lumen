@@ -1,4 +1,6 @@
 mod transient;
+#[cfg(test)]
+mod workload;
 
 use core::{
     alloc::Layout,

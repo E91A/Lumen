@@ -109,6 +109,11 @@
 
     function paintedArea(style) {
         if (!style.background || !(style.background >>> 24)) return false;
+        const base =
+            document.body?._computed?.background ||
+            document.documentElement?._computed?.background ||
+            0xffffffff;
+        if (style.background === base && base >>> 24 === 255) return false;
         const w = unit(style.raw.width, style.font, page.width);
         const h = unit(style.raw.height, style.font, page.height);
         return (w ?? page.width) > 0 && h > 0;
@@ -120,17 +125,21 @@
             (!page.scripts && !information.title && !information.links.length && !information.body)
         )
             return false;
-        if (!body?._computed || level > LIMIT.depth) return true;
+        if (!body?._computed || level > LIMIT.depth || Number(body._computed.raw.opacity) === 0)
+            return true;
+        const visible = !concealed(body._computed);
+        if (body.localName === 'canvas') return !visible || !canvasPicture(body);
         if (
-            interactive.has(body.localName) ||
-            (level > 0 && paintedArea(body._computed)) ||
-            pictureNodes.get(body)?.picture ||
-            body._computed.raw['background-image']?.includes('url(')
+            visible &&
+            (interactive.has(body.localName) ||
+                (level > 0 && paintedArea(body._computed)) ||
+                pictureNodes.get(body)?.picture ||
+                body._computed.raw['background-image']?.includes('url('))
         )
             return false;
         for (const n of flatChildren(body)) {
             if (
-                (n.nodeType === 3 && n.data.trim()) ||
+                (visible && n.nodeType === 3 && n.data.trim()) ||
                 (n.nodeType === 1 && n._computed && !needsSummary(n, level + 1))
             )
                 return false;

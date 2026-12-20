@@ -5,6 +5,7 @@ mod geometry;
 mod icons;
 mod program;
 mod raster;
+mod shadow;
 pub mod theme;
 mod type_metrics;
 pub mod wallpaper;

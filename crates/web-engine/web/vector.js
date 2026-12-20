@@ -25,6 +25,67 @@
             ' '
         );
 
+    const parsedVectors = new WeakSet();
+    const vectorStructure = new Set(
+        (
+            'title desc use symbol clippath mask marker pattern tspan textpath radialgradient ' +
+            'filter feblend fecolormatrix fecomponenttransfer fecomposite feconvolvematrix ' +
+            'fediffuselighting fedisplacementmap fedistantlight fedropshadow feflood ' +
+            'fefunca fefuncb fefuncg fefuncr fegaussianblur femerge femergenode ' +
+            'femorphology feoffset fepointlight fespecularlighting fespotlight fetile feturbulence'
+        ).split(' ')
+    );
+
+    function parseVectorTree(source, start, end, root, append, limit) {
+        const stack = [root];
+        let count = 0;
+        parsedVectors.add(root);
+        for (let i = start; i < end && count++ < 256 && lastId < idLimit(limit); ) {
+            const parent = stack.at(-1);
+            if (source[i] !== '<') {
+                const next = source.indexOf('<', i);
+                if (next < 0 || next >= end) break;
+                append(parent, new Text(unescapeHTML(source.slice(i, next))));
+                i = next;
+                continue;
+            }
+            if (source.startsWith('<!--', i)) {
+                const stop = source.indexOf('-->', i + 4);
+                if (stop < 0 || stop >= end) break;
+                if (stop - i <= 1028) append(parent, new Comment(source.slice(i + 4, stop)));
+                i = stop + 3;
+                continue;
+            }
+            const stop = tagEnd(source, i + 1);
+            if (stop < 0 || stop >= end) break;
+            const raw = source.slice(i + 1, stop).trim();
+            i = stop + 1;
+            const match = /^(\/?)([a-z][\w-]*)(?=[\s/]|$)/i.exec(raw);
+            if (!match) continue;
+            const name = match[2].toLowerCase();
+            if (match[1]) {
+                if (stack.length === 1 || parent.localName !== name) break;
+                stack.pop();
+                continue;
+            }
+            if (stack.length >= 16 || (!vectorTags.has(name) && !vectorStructure.has(name))) break;
+            const element = makeVector(name);
+            readAttributes(element, raw.slice(match[0].length));
+            append(parent, element);
+            if (!raw.endsWith('/')) stack.push(element);
+        }
+    }
+
+    function invalidateVector(node) {
+        let root = node;
+        while (root.parentElement?._ns === svgNamespace) root = root.parentElement;
+        if (root.localName === 'svg') {
+            parsedVectors.delete(root);
+            vectorSources.delete(root);
+            if (!root.firstElementChild) pictureNodes.delete(root);
+        }
+    }
+
     function vectorMarkup(root) {
         const parts = [];
         let remaining = 122880,

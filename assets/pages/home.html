@@ -191,13 +191,18 @@
             ];
             const filter = document.getElementById('filter');
             const list = document.getElementById('links');
+            const empty = document.getElementById('empty');
+            const search = document.getElementById('search');
+            const entries = [];
             let category = 'all';
+
             function label(text, name) {
                 const node = document.createElement('div');
                 node.className = name;
                 node.textContent = text;
                 return node;
             }
+
             for (const [title, info, href, mark, color] of favorites) {
                 const link = document.createElement('a');
                 link.className = 'entry';
@@ -209,25 +214,28 @@
                 details.append(label(title, 'title'), label(info, 'info'));
                 link.append(badge, details);
                 list.append(link);
+                entries.push({ link, kind: link.dataset.kind, text: link.textContent.toLowerCase() });
             }
+
             function refresh() {
-                const q = filter.value.trim().toLowerCase();
+                const query = filter.value.trim();
+                const q = query.toLowerCase();
                 let matches = 0;
-                for (const link of list.children) {
-                    const eligible = category === 'all' || link.dataset.kind === category;
-                    link.hidden = !eligible || !link.textContent.toLowerCase().includes(q);
-                    if (!link.hidden) matches++;
+                for (const { link, kind, text } of entries) {
+                    const show = (category === 'all' || kind === category) && text.includes(q);
+                    if (link.hidden === show) link.hidden = !show;
+                    if (show) matches++;
                 }
-                document.getElementById('empty').hidden = matches !== 0;
-                const search = document.getElementById('search');
-                search.hidden = !q;
+                if (empty.hidden !== (matches !== 0)) empty.hidden = matches !== 0;
+                if (search.hidden !== !q) search.hidden = !q;
                 if (q)
-                    search.textContent =
+                    search.firstChild.data =
                         'Search DuckDuckGo for “' +
-                        filter.value.trim().slice(0, 42) +
-                        (q.length > 42 ? '…' : '') +
+                        query.slice(0, 42) +
+                        (query.length > 42 ? '…' : '') +
                         '”';
             }
+
             filter.addEventListener('input', refresh);
             for (const button of document.querySelectorAll('nav button')) {
                 button.addEventListener('click', () => {

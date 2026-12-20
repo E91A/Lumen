@@ -10,6 +10,7 @@
         'font-family',
         'font-size',
         'font-weight',
+        'letter-spacing',
         'line-height',
         'text-align',
         'text-decoration',
@@ -21,13 +22,13 @@
     const inlineTags = new Set(
         (
             'a abbr b bdi bdo cite code data del em i img svg ins kbd label mark q s samp ' +
-            'small span strong sub sup time u var br button input textarea select output'
+            'small span strong sub sup time u var br button input textarea select output video canvas'
         ).split(' ')
     );
     const invisible = new Set(
         (
             'script style meta link title head base template source iframe frame ' +
-            'frameset audio video canvas object embed math area param'
+            'frameset audio object embed math area param'
         ).split(' ')
     );
     const interactive = new Set(['button', 'input', 'textarea', 'select', 'summary']);
@@ -96,7 +97,15 @@
         'list-style',
     ]);
 
-    function expand(key, value, rtl = false) {
+    function expand(property, value, rtl = false) {
+        let key = property;
+        if (key === 'container') {
+            const [name, type = 'normal'] = value.split('/').map(part => part.trim());
+            return [
+                ['container-name', name],
+                ['container-type', type],
+            ];
+        }
         if (key === 'grid-area' || key === 'grid-column' || key === 'grid-row')
             return areaValues(key, value);
         if (key.startsWith('-webkit-mask')) key = key.slice(8);
@@ -134,7 +143,7 @@
                 (_, p, k) => (p || '') + (k === 'block' ? 'height' : 'width')
             );
         }
-        if (!shorthand.has(key)) return [[key, value]];
+        if (!shorthand.has(key)) return key === property ? null : [[key, value]];
         const words = splitOutside(value, /\s/);
         if (['padding', 'margin', 'inset'].includes(key) && words.length > 0 && words.length <= 4) {
             const [a, b = a, c = a, d = b] = words;
@@ -183,7 +192,7 @@
         return [[key, value]];
     }
 
-    function parseDeclarations(source, result = []) {
+    function parseDeclarations(source, accept) {
         const limit = source.includes('--') ? 1536 : 128;
         for (const token of splitOutside(source, ';').slice(0, limit)) {
             const i = token.indexOf(':');
@@ -192,9 +201,8 @@
             const key = name.startsWith('--') ? name : name.toLowerCase();
             const value = token.slice(i + 1).trim();
             if (/^[-a-z][-\w]*$/.test(key) && (value || key.startsWith('--')) && value.length <= 2048)
-                result.push([key, value]);
+                accept(key, value);
         }
-        return result;
     }
 
     const styleIndex = new Map();
@@ -202,16 +210,21 @@
     const interactions = { hover: false, focus: false, checked: false };
     const changes = new Set();
 
-    function invalidateStyle() {
+    function invalidateStyle(target) {
+        if (lastStyles && (target === document.body || target === document.documentElement))
+            lastStyles = null;
         page.stylesDirty = true;
         dirty();
     }
 
     function restyle(...elements) {
-        if (!page.scripts)
-            for (let e of elements) {
-                for (let i = 0; e && i <= LIMIT.depth + 1; i++, e = e.parentNode) changes.add(e);
+        for (let e of elements) {
+            for (let i = 0; e && i <= LIMIT.depth * 2 + 2; i++) {
+                if (changes.has(e)) break;
+                changes.add(e);
+                e = shadowCount ? logicalParent(e) : e.parentNode;
             }
+        }
         page.statesDirty = true;
         dirty();
     }
@@ -242,87 +255,6 @@
         }
     }
 
-    function styleKeys(el, add) {
-        add(el.localName);
-        if (el.id) add('#' + el.id);
-        if (el.className) for (const name of classesOf(el)) add('.' + name);
-        for (const name in el._attributes) add('[' + name + ']');
-    }
-
-    let candidates;
-    const pendingAttributes = new Map();
-
-    function recordData(el, name) {
-        if (name.length > 64) return;
-        let values = candidates.data.get(name);
-        if (values === null) return;
-        if (!values) {
-            if (candidates.data.size >= 96) return;
-            candidates.data.set(name, (values = new Set()));
-        }
-        const value = el.getAttribute(name);
-        if (typeof value !== 'string' || value.length > 96 || values.size >= 8)
-            candidates.data.set(name, null);
-        else values.add(value);
-    }
-
-    function inactiveData(rule) {
-        if (!rule.parts) return false;
-        for (const part of rule.parts) {
-            if (!part.required) continue;
-            for (const [name, value] of part.required) {
-                const known = candidates.data.get(name);
-                if (known && !known.has(value)) {
-                    pendingAttributes.set(name, known);
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    function activateData(el, name) {
-        const previous = pendingAttributes.get(name);
-        if (previous && !previous.has(el.getAttribute(name))) {
-            styleKeysChanged();
-            invalidateSheets();
-        }
-    }
-
-    function indexCandidate(el, key) {
-        if (page.reduceStyles) {
-            if (key[0] === '[') {
-                if (key.startsWith('[data-')) recordData(el, key.slice(1, -1));
-                return;
-            }
-            if (candidates.map.size < 4096) candidates.map.set(key, null);
-            else candidates.capped = true;
-            return;
-        }
-        const found = candidates.map.get(key);
-        if (found === null) return;
-        if (found) {
-            if (found.length === 6) candidates.map.set(key, null);
-            else found.push(el);
-        } else if (candidates.map.size < 4096) candidates.map.set(key, [el]);
-        else candidates.capped = true;
-    }
-
-    function canMatch(rule) {
-        if (page.reduceStyles && candidates && inactiveData(rule)) return false;
-        if (
-            !candidates ||
-            rule.dynamic ||
-            rule.index === '*' ||
-            (page.reduceStyles && rule.index[0] === '[')
-        )
-            return true;
-        const list = candidates.map.get(rule.index);
-        if (list === undefined) return candidates.capped;
-        if (!list || !rule.parts) return true;
-        return list.some(el => matches(el, rule));
-    }
-
     function applicable(el) {
         const result = [];
         let lists = 0;
@@ -330,7 +262,7 @@
         function collect(list) {
             if (!list?.length) return;
             lists++;
-            for (const entry of list) result.push(entry);
+            for (let i = 0; i < list.length; i++) result.push(list[i]);
         }
 
         function add(key) {
@@ -348,68 +280,49 @@
     }
 
     function activeMedia(query) {
+        if (typeof query !== 'string') return true;
         if (mediaCache.has(query)) return mediaCache.get(query);
         const value = mediaMatches(query);
         mediaCache.set(query, value);
         return value;
     }
 
-    let staticNames;
-
-    function pageKeys() {
-        if (staticNames !== undefined) return staticNames;
-        const names = new Set();
-        const attributes =
-            page.scripts && !page.reduceStyles
-                ? null
-                : new Set(['@', '@open', '@checked', '@value', '@disabled', '@selected', '@style']);
-        if (attributes)
-            candidates = { map: new Map(), capped: false, data: page.reduceStyles ? new Map() : null };
-        walkTree(document, el => {
-            if (el.nodeType !== 1) return;
-            if (attributes) {
-                styleKeys(el, key => {
-                    indexCandidate(el, key);
-                    if (key[0] !== '[') names.add(key);
-                });
-            } else {
-                names.add(el.localName);
-                if (el.id) names.add('#' + el.id);
-                if (el.className) for (const name of classesOf(el)) names.add('.' + name);
-            }
-            if (attributes && attributes.size <= 512) {
-                for (const name in el._attributes) {
-                    if (name.length <= 96) attributes.add('@' + name);
-                    if (attributes.size > 512) break;
-                }
-            }
-        });
-        staticNames = [...names].join('\n');
-        if (attributes && attributes.size <= 512 && names.size + attributes.size < 4096) {
-            const extra = [...attributes].join('\n');
-            if (extra.length + staticNames.length < 45000) staticNames += '\n' + extra;
-        }
-        return staticNames;
-    }
-
-    function addStyle(text, outer = [], depth = 0, base = null, parts = new Map(), group = null) {
+    function addStyle(
+        text,
+        outer = [],
+        depth = 0,
+        base = null,
+        parts = new Map(),
+        group = null,
+        filtered = false
+    ) {
         if (depth > 8 || styles.length >= LIMIT.styles) {
             if (text) page.incomplete = true;
             return;
         }
-        let s = text
-            .replace(/\/\*[\s\S]*?\*\//g, '')
-            .replace(/@(charset|import|namespace)\b[^;{}]*;/gi, '')
-            .replace(/@layer\s+[-\w.\s,]+;/gi, '');
+        let s = text;
+        let lower;
+        if (depth === 0) {
+            if (s.includes('/*')) s = s.replace(/\/\*[\s\S]*?\*\//g, '');
+            lower = s.toLowerCase();
+            if (lower.includes('@charset') || lower.includes('@import') || lower.includes('@namespace'))
+                s = s.replace(/@(charset|import|namespace)\b[^;{}]*;/gi, '');
+            if (lower.includes('@layer')) s = s.replace(/@layer\s+[-\w.\s,]+;/gi, '');
+        }
         page.stylesDirty = true;
-        if (depth === 0 && !group?.scope && (!page.scripts || page.reduceStyles) && s.length > 4096) {
+        if (
+            depth === 0 &&
+            !filtered &&
+            !group?.scope &&
+            (!page.scripts || page.reduceStyles) &&
+            s.length > 4096
+        ) {
             const keys = pageKeys();
             if (keys) s = port.filterStyles(s, keys) ?? s;
         }
-        if (depth === 0) {
+        if (depth === 0)
             for (const k of Object.keys(interactions))
-                if (new RegExp(':' + k, 'i').test(s)) interactions[k] = true;
-        }
+                if (!interactions[k] && lower.includes(':' + k)) interactions[k] = true;
         if (!group && postponeMedia(s, outer, depth, base)) return;
         for (let i = 0; i < s.length; ) {
             const begin = s.indexOf('{', i);
@@ -425,8 +338,12 @@
             i = end + 1;
             if (selector.startsWith('@media')) {
                 addStyle(value, [...outer, selector.slice(6).trim()], depth + 1, base, parts, group);
+            } else if (/^@container\b/i.test(selector)) {
+                addStyle(value, [...outer, containerQuery(selector)], depth + 1, base, parts, group);
             } else if (selector.startsWith('@supports')) {
                 if (supported(selector.slice(9))) addStyle(value, outer, depth + 1, base, parts, group);
+            } else if (/^@property\s/i.test(selector)) {
+                if (!group?.scope && outer.every(activeMedia)) registerPropertyRule(selector, value);
             } else if (selector.startsWith('@layer'))
                 addStyle(value, outer, depth + 1, base, parts, group);
             else if (!selector.startsWith('@')) {
@@ -442,9 +359,7 @@
             page.incomplete = true;
             return;
         }
-        const declarations = [];
-        declarations.source = value;
-        if (base) declarations.base = base;
+        const declarations = declarationBlock(value, base);
         if (group?.scope) {
             scopedRules(group, selector, declarations, outer, parts);
             return;
@@ -458,7 +373,7 @@
             );
             return;
         }
-        for (const rule of selectors(selector, 0, parts)) {
+        for (const rule of stylesheetSelectors(selector, parts)) {
             if (styles.length >= LIMIT.styles) {
                 page.incomplete = true;
                 break;
@@ -476,14 +391,18 @@
     function compute(el, parent, cache = null) {
         const matched = [];
         let previous;
-        for (const entry of shadowCount ? componentStyles(el) : applicable(el)) {
+        const candidates = shadowCount ? componentStyles(el) : applicable(el);
+        for (let i = 0; i < candidates.length; i++) {
+            const entry = candidates[i];
             if (entry === previous) continue;
             previous = entry;
-            if (entry.rule.dynamic && !page.scripts)
-                el._sensitive = Math.max(el._sensitive || 0, entry.rule.dynamic);
+            if (entry.rule.dynamic) el._sensitive = Math.max(el._sensitive || 0, entry.rule.dynamic);
             if (
-                (!entry.media.length || entry.media.every(activeMedia)) &&
-                (!entry.rule.parts || matches(el, entry.rule))
+                (!entry.media.length ||
+                    entry.media.every(query =>
+                        typeof query === 'string' ? activeMedia(query) : containerMatches(el, query)
+                    )) &&
+                (!entry.rule.parts || matches(el, entry.rule, undefined, cache?.memo))
             )
                 matched.push(entry);
         }
@@ -493,21 +412,46 @@
         const popup = el.hasAttribute('popover');
         const dialog = el.localName === 'dialog';
         let table, key;
-        if (cache && parent && !el._inline && !popup && !dialog && !presentationColor) {
-            table = cache.get(parent);
-            if (!table) cache.set(parent, (table = new Map()));
-            key =
-                el.localName +
-                ':' +
-                (el.getAttribute('dir') || '') +
-                ':' +
-                (align || '') +
-                ':' +
-                (hints ? hints.join(';') : '') +
-                (el.localName === 'input' ? ':' + el.type.toLowerCase() : '') +
-                ' ' +
-                matched.map(entry => entry.order).join(' ');
-            if (table.has(key)) return table.get(key);
+        const effects = animations.get(el);
+        const host = shadowCount && shadowByHost.has(el) && customName(el.localName);
+        const slot = el.localName === 'slot' && slotContents.has(el);
+        if (
+            cache &&
+            !effects &&
+            !popup &&
+            !dialog &&
+            !presentationColor &&
+            (!el._inline || page.reduceStyles)
+        ) {
+            const ancestor = parent ?? normal;
+            const literal = el._inline ? stringify(el._inline) : '';
+            if (literal.length <= 384) {
+                table = cache.get(ancestor);
+                if (!table) cache.set(ancestor, (table = new Map()));
+                const dir = el.getAttribute('dir');
+                key =
+                    el.localName +
+                    (host ? ':host:' : slot ? ':slot:' : ':') +
+                    (dir === 'rtl' || dir === 'ltr' ? dir : '') +
+                    ':' +
+                    (align || '') +
+                    ':' +
+                    (hints ? hints.join(';') : '') +
+                    (el.localName === 'input' ? ':' + el.type.toLowerCase() : '') +
+                    ' ' +
+                    matched.map(entryKey).join(' ') +
+                    '|' +
+                    literal;
+                let found = table.get(key);
+                if (!found && cache.previous) {
+                    found = cache.previous.get(ancestor)?.get(key);
+                    if (found) table.set(key, found);
+                }
+                if (found) {
+                    if (!parent) page.rootFont = found.font;
+                    return found;
+                }
+            }
         }
         let imageBase, maskBase;
         let inheritsInk = true;
@@ -517,31 +461,38 @@
         for (const key of inherited) if (base[key] != null) raw[key] = base[key];
         const dir = el.getAttribute('dir');
         if (dir === 'rtl' || dir === 'ltr') raw.direction = dir;
-        raw.display =
-            inlineTags.has(el.localName) ||
-            (shadowCount && shadowByHost.has(el) && customName(el.localName))
-                ? 'inline'
-                : 'block';
-        if (el.localName === 'slot' && slotContents.has(el)) raw.display = 'contents';
+        raw.display = slot ? 'contents' : inlineTags.has(el.localName) || host ? 'inline' : 'block';
 
         const inline =
-            page.inlineStyle && !page.noStyle && el._inline ? Object.entries(el._inline) : null;
+            page.inlineStyle && !page.noStyle && el._inline ? inlineProperties(el._inline) : null;
 
         const vars = customScope(parent?.vars ?? null, matched, inline);
 
-        function apply(declarations, weight) {
-            for (const [key, value] of declarations) {
-                const v = propertyValue(value);
-                const score = weight + (v === value ? 0 : 5000000);
-                for (const [name, val] of expand(key, resolveVars(v, vars), raw.direction === 'rtl')) {
-                    if (val == null || (scores[name] ?? -3) > score) continue;
-                    if (name === 'color') inheritsInk = val === 'inherit' || val === 'unset';
-                    if (name === 'background-image') imageBase = declarations.base;
-                    if (name === 'mask-image') maskBase = declarations.base;
-                    raw[name] = val === 'inherit' ? base[name] : val;
-                    scores[name] = score;
-                }
-            }
+        function assign(name, value, score, url) {
+            if (value == null || (scores[name] ?? -3) > score) return;
+            if (name === 'color') inheritsInk = value === 'inherit' || value === 'unset';
+            if (name === 'background-image') imageBase = url;
+            if (name === 'mask-image') maskBase = url;
+            raw[name] = value === 'inherit' ? base[name] : value;
+            scores[name] = score;
+        }
+
+        function applyProperty(key, token, weight, url) {
+            const value = propertyValue(token);
+            const score = weight + (value === token ? 0 : 5000000);
+            const resolved = resolveVars(value, vars);
+            const properties = expand(key, resolved, raw.direction === 'rtl');
+            if (properties === null) assign(key, resolved, score, url);
+            else for (const [name, part] of properties) assign(name, part, score, url);
+        }
+
+        function applyBlock(block, weight) {
+            for (let i = 0; i < block.length; i += 2)
+                applyProperty(block[i], block[i + 1], weight, block.base);
+        }
+
+        function apply(pairs, weight) {
+            for (const [name, value] of pairs) applyProperty(name, value, weight);
         }
 
         if (defaults[el.localName]) for (const props of defaults[el.localName]) apply(props, -2);
@@ -576,13 +527,19 @@
             /^(?:p|div|h[1-6]|table|tr|th|td|caption|thead|tbody|tfoot)$/.test(el.localName)
         )
             raw['text-align'] = align;
-        for (const { rule, declarations } of matched) apply(declarations, rule.weight);
-        if (inline) apply(inline, 2000000);
+        for (const { rule, declarations } of matched) applyBlock(declarations, rule.weight);
+        if (inline) applyBlock(inline, 2000000);
+        if (effects && !page.noStyle)
+            for (const animation of effects) apply(animationProperties(animation.effect, raw), 3000000);
         if ((popup && hiddenPopover(el)) || (dialog && !el.open && !openPopovers.has(el)))
             raw.display = 'none';
+        if (el === document.documentElement) page.rootFont = 16;
         const font = clamp(px(raw['font-size'], parent?.font || 16) || parent?.font || 16, 10, 64);
-        raw['font-size'] = font + 'px';
         if (!parent) page.rootFont = font;
+        raw['font-size'] = font + 'px';
+        const tracking = raw['letter-spacing'];
+        if (tracking && tracking !== 'normal' && !tracking.endsWith('px'))
+            raw['letter-spacing'] = px(tracking, font) + 'px';
         const lh = raw['line-height'];
         const line = Math.round(
             clamp(
@@ -608,6 +565,7 @@
         const { raw: r, font } = style;
         const convert = k => layoutUnit(r[k], font);
         const result = { display: r.display };
+        if (r.contain && /(?:^|\s)(?:size|strict)(?:$|\s)/i.test(r.contain)) result.contain_size = true;
         if (r['box-sizing'] !== 'border-box') result.content_box = true;
         for (const key of ['', 'min-', 'max-']) {
             const w = convert(key + 'width'),
@@ -624,6 +582,7 @@
         }
         offsets(style, result);
         borderMetrics(style, result);
+        if (r['box-shadow']) style.shadows = boxShadows(r['box-shadow'], style);
         if (r['row-gap'] || r['column-gap'])
             result.gap = [convert('row-gap') || 0, convert('column-gap') || 0];
         for (const [field, key] of [

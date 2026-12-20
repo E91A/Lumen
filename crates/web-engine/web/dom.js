@@ -1,69 +1,45 @@
     function walk(node, visit) {
         const stack = [...node.childNodes].reverse();
-        let count = 0;
-        while (stack.length && count++ < LIMIT.nodes + textLeaves) {
+        let remaining = nodeLimit();
+        while (stack.length && remaining-- > 0) {
             const n = stack.pop();
-            if (visit(n) === false) return n;
+            const result = visit(n);
+            if (result === false) return n;
+            if (n.nodeType === 3 || n.nodeType === 8 || result === skipDescendants) continue;
             for (let i = n.childNodes.length - 1; i >= 0; --i) stack.push(n.childNodes[i]);
         }
         return null;
     }
 
-    function styleProxy(el) {
-        const values = el._inline ?? Object.create(null);
-        const api = {
-            setProperty(name, value, priority) {
-                name = propertyName(name);
-                values[name] = String(value) + (priority === 'important' ? ' !important' : '');
-                if (el.isConnected) invalidateStyle();
-            },
-            removeProperty(name) {
-                const previous = values[name] || '';
-                delete values[name];
-                if (el.isConnected) invalidateStyle();
-                return previous;
-            },
-            getPropertyValue(name) {
-                return values[name] || '';
-            },
-            get cssText() {
-                return Object.entries(values)
-                    .map(([k, v]) => k + ': ' + v)
-                    .join('; ');
-            },
-            set cssText(s) {
-                for (const k in values) delete values[k];
-                for (const [k, v] of parseDeclarations(String(s))) values[k] = v;
-                if (el.isConnected) invalidateStyle();
-            },
-        };
-        el._inline = values;
-        return new Proxy(api, {
-            get(t, k) {
-                if (typeof k !== 'string' || k in t) return t[k];
-                return values[propertyName(k)] || '';
-            },
-            set(t, k, v) {
-                if (k === 'cssText') t.cssText = v;
-                else if (v == null || v === '') t.removeProperty(propertyName(k));
-                else t.setProperty(k, v);
-                return true;
-            },
-        });
-    }
-
     const noChildren = Object.freeze([]);
     class Node extends EventTarget {
-        constructor(kind, name) {
+        constructor(kind, name, length = Infinity) {
             super();
-            const leaf = (kind === 3 || kind === 8) && (!page.scripts || (!page.local && !page.parsed));
-            if (leaf && textLeaves < LIMIT.textLeaves) ++textLeaves;
-            if (++lastId > LIMIT.nodes + textLeaves) throw new RangeError('Document node limit');
-            this._id = lastId;
-            this.nodeType = kind;
-            this.nodeName = name;
+            const leaf = kind === 3 || kind === 8;
+            if (leaf && (!page.scripts || (!page.local && !page.parsed))) {
+                if (kind === 8 && length <= 16 && markerLeaves < LIMIT.markers) ++markerLeaves;
+                else if (textLeaves < LIMIT.textLeaves) ++textLeaves;
+            } else if (leaf && !page.local && length <= 128 && scriptLeaves < LIMIT.scriptLeaves) {
+                ++scriptLeaves;
+            } else if (
+                NativeWeakRef &&
+                page.parsed &&
+                page.scripts &&
+                !page.local &&
+                activated &&
+                transientNodes.length < 2048 &&
+                lastId < idLimit()
+            ) {
+                transientNodes[transientNodes.length] = new NativeWeakRef(this);
+            }
+            if (lastId >= idLimit()) throw new RangeError('Document node limit');
+            this._id = ++lastId;
             this.parentNode = null;
-            this.childNodes = leaf && !page.scripts ? noChildren : [];
+            if (!leaf || new.target === Node) {
+                if (kind !== 1 || new.target === Node) this.nodeType = kind;
+                this.nodeName = name;
+                this.childNodes = [];
+            }
         }
 
         get ownerDocument() {
@@ -101,7 +77,7 @@
         }
 
         get children() {
-            return this.childNodes.filter(n => n.nodeType === 1);
+            return elementChildren(this);
         }
 
         get childElementCount() {
@@ -137,7 +113,24 @@
             return null;
         }
 
+        get nodeValue() {
+            return this.nodeType === 3 || this.nodeType === 8 ? this.data : null;
+        }
+
+        set nodeValue(value) {
+            if (this.nodeType === 3 || this.nodeType === 8) this.data = value;
+        }
+
+        normalize() {
+            if (this.nodeType === 3 || this.nodeType === 8) return;
+            normalizeTextChildren(this);
+            walk(this, node => {
+                if (node.nodeType === 1) normalizeTextChildren(node);
+            });
+        }
+
         get textContent() {
+            if (this.nodeType === 9) return null;
             if (this.nodeType === 3 || this.nodeType === 8) return this.data;
             let s = '';
             walk(this, n => {
@@ -147,12 +140,12 @@
         }
 
         set textContent(value) {
+            if (this.nodeType === 9) return;
             if (this.nodeType === 3 || this.nodeType === 8) this.data = value;
             else {
                 this.replaceChildren();
                 if (value != null && value !== '') this.appendChild(new Text(value));
             }
-            dirty();
         }
 
         isSameNode(other) {
@@ -164,7 +157,7 @@
             if (!(other instanceof Node)) throw new TypeError('Expected node');
             if (other === this) return true;
             const pending = [this, other];
-            let budget = LIMIT.nodes + textLeaves;
+            let budget = nodeLimit();
             while (pending.length) {
                 const b = pending.pop(),
                     a = pending.pop();
@@ -234,7 +227,9 @@
                 this.nodeType === 8 ||
                 !(item instanceof Node) ||
                 item.nodeType === 9 ||
-                (shadowCount ? shadowByRoot.has(item) || includesHost(item, this) : item.contains(this))
+                (shadowCount
+                    ? shadowByRoot.has(item) || includesHost(item, this)
+                    : item === this || (item.childNodes.length && item.contains(this)))
             )
                 throw new TypeError('Invalid node');
             if (item === ref) return item;
@@ -246,9 +241,11 @@
             item.remove();
             if (document) adoptTree(item, nodeDocument(this));
             const index = ref == null ? this.childNodes.length : this.childNodes.indexOf(ref);
-            this.childNodes.splice(index, 0, item);
+            const before = index ? this.childNodes[index - 1] : null;
+            if (ref == null) this.childNodes.push(item);
+            else this.childNodes.splice(index, 0, item);
             item.parentNode = this;
-            mutation(this, 'childList', null, null, [item], [], item.previousSibling, item.nextSibling);
+            mutation(this, 'childList', null, null, [item], noChildren, before, ref ?? null);
             return item;
         }
 
@@ -259,11 +256,12 @@
         removeChild(child) {
             const i = this.childNodes.indexOf(child);
             if (i < 0) throw new TypeError('Unknown child');
-            const before = child.previousSibling,
-                after = child.nextSibling;
+            const before = i ? this.childNodes[i - 1] : null,
+                after = this.childNodes[i + 1] || null;
+            if (liveIterators.size) removingSubtree(child);
             this.childNodes.splice(i, 1);
             child.parentNode = null;
-            mutation(this, 'childList', null, null, [], [child], before, after);
+            mutation(this, 'childList', null, null, noChildren, [child], before, after);
             return child;
         }
 
@@ -286,12 +284,13 @@
         }
 
         replaceChildren(...items) {
+            if (this.nodeType === 3 || this.nodeType === 8) throw new TypeError('Invalid node');
             const oldChildren = this.childNodes;
+            if (liveIterators.size) removingChildren(this);
             this.childNodes = [];
             for (const old of oldChildren) old.parentNode = null;
             if (oldChildren.length) mutation(this, 'childList', null, null, [], oldChildren);
             this.append(...items);
-            dirty();
         }
 
         before(...items) {
@@ -321,15 +320,21 @@
         querySelectorAll(selector) {
             const list = new NodeList();
             const compiled = selectors(selector);
-            walk(this, n => {
-                if (n.nodeType === 1 && matchesAny(n, compiled)) list.push(n);
+            const scope = this.nodeType === 9 ? this.documentElement : this;
+            queryTree(this, compiled, n => {
+                if (n.nodeType === 1 && matchesAny(n, compiled, scope)) list.push(n);
             });
             return list;
         }
 
         querySelector(selector) {
             const compiled = selectors(selector);
-            return walk(this, n => !(n.nodeType === 1 && matchesAny(n, compiled)));
+            const scope = this.nodeType === 9 ? this.documentElement : this;
+            return queryTree(
+                this,
+                compiled,
+                n => !(n.nodeType === 1 && matchesAny(n, compiled, scope))
+            );
         }
 
         getElementsByTagName(tag) {
@@ -393,11 +398,12 @@
         }
 
         get names() {
+            if (this.attribute === 'class') return classesOf(this.element);
             const text = this.value;
             if (this.previous !== text) {
                 this.previous = text;
                 this.list = Object.freeze(
-                    Array.from(new Set(text.split(/[\t\r\n\f ]+/).filter(Boolean)))
+                    arrayFrom(new Set(text.split(/[\t\r\n\f ]+/).filter(Boolean)))
                 );
             }
             return this.list;
@@ -434,7 +440,7 @@
         add(...names) {
             const set = new Set(this.names);
             for (const name of names) set.add(validToken(name));
-            this.value = Array.from(set).join(' ');
+            this.value = arrayFrom(set).join(' ');
         }
 
         remove(...names) {
@@ -458,7 +464,7 @@
             const a = validToken(before),
                 b = validToken(after);
             if (!this.contains(a)) return false;
-            this.value = Array.from(new Set(this.names.map(name => (name === a ? b : name)))).join(' ');
+            this.value = arrayFrom(new Set(this.names.map(name => (name === a ? b : name)))).join(' ');
             return true;
         }
 
@@ -490,6 +496,23 @@
     define('DOMTokenList', DOMTokenList);
 
     const resolvedLinks = new WeakMap();
+    const emptyAttributes = Object.freeze(Object.create(null));
+    const elementNames = new Map();
+
+    function storeAttribute(el, key, value) {
+        if (el._attributes === emptyAttributes) el._attributes = Object.create(null);
+        el._attributes[key] = value;
+    }
+
+    function htmlName(name) {
+        let pair = elementNames.get(name);
+        if (!pair) {
+            pair = [name.toLowerCase(), name.toUpperCase()];
+            if (name.length <= 64 && elementNames.size < 256) elementNames.set(name, pair);
+        }
+        return pair;
+    }
+
     class Element extends Node {
         constructor(name) {
             const def = new.target !== Element && definitionTypes.get(new.target);
@@ -501,11 +524,19 @@
                 }
                 name = def.name;
             }
-            super(1, String(name).toUpperCase());
+            const names = htmlName(String(name));
+            super(1, names[1]);
             if (def) definedNodes.set(this, def);
-            this.localName = String(name).toLowerCase();
-            this.tagName = this.nodeName;
-            this._attributes = Object.create(null);
+            this.localName = names[0];
+            this._attributes = emptyAttributes;
+        }
+
+        get nodeType() {
+            return 1;
+        }
+
+        get tagName() {
+            return this.nodeName;
         }
 
         get style() {
@@ -666,7 +697,6 @@
 
         getAttribute(k) {
             k = String(k).toLowerCase();
-            if (k === 'style' && this._style) return this.style.cssText;
             return this._attributes[k] ?? null;
         }
 
@@ -676,35 +706,28 @@
 
         setAttribute(k, v) {
             k = String(k).toLowerCase();
-            const previous = this.getAttribute(k);
-            this._attributes[k] = String(v);
-            if (k === 'class' && this._classNames) this._classNames = undefined;
+            v = String(v);
+            const previous = this._attributes[k] ?? null;
+            if (previous !== v) {
+                storeAttribute(this, k, v);
+                if (k === 'class' && this._classNames) this._classNames = undefined;
+                if (k === 'style') this._inline = parseInline(v);
+            }
             if (k === 'nonce') {
                 nonceValues.set(this, this._attributes[k]);
                 if (this.isConnected) concealNonce(this);
-            }
-            if (k === 'style') {
-                if (this._style) this._style.cssText = v;
-                else {
-                    this._inline = Object.create(null);
-                    for (const [name, value] of parseDeclarations(String(v)))
-                        this._inline[name] = value;
-                }
             }
             mutation(this, 'attributes', k, previous);
         }
 
         removeAttribute(k) {
             k = String(k).toLowerCase();
-            if (!this.hasAttribute(k)) return;
-            const previous = this.getAttribute(k);
+            const previous = this._attributes[k];
+            if (previous === undefined) return;
             delete this._attributes[k];
             if (k === 'class' && this._classNames) this._classNames = undefined;
             if (k === 'nonce') nonceValues.delete(this);
-            if (k === 'style') {
-                delete this._inline;
-                delete this._style;
-            }
+            if (k === 'style') delete this._inline;
             mutation(this, 'attributes', k, previous);
         }
 
@@ -716,7 +739,7 @@
         }
 
         matches(selector) {
-            return matchesAny(this, selectors(selector));
+            return matchesAny(this, selectors(selector), this);
         }
 
         closest(selector) {
@@ -727,7 +750,7 @@
                 return null;
             }
             const compiled = selectors(selector);
-            for (let e = this; e; e = e.parentElement) if (matchesAny(e, compiled)) return e;
+            for (let e = this; e; e = e.parentElement) if (matchesAny(e, compiled, this)) return e;
             return null;
         }
 
@@ -799,16 +822,22 @@
             },
         });
     }
+    class HTMLElement extends Element {}
+
     class Document extends Node {
         constructor() {
             super(9, '#document');
-            this.documentElement = this.appendChild(new Element('html'));
-            this.head = this.documentElement.appendChild(new Element('head'));
-            this.body = this.documentElement.appendChild(new Element('body'));
+            this.documentElement = this.appendChild(new HTMLElement('html'));
+            this.head = this.documentElement.appendChild(new HTMLElement('head'));
+            this.body = this.documentElement.appendChild(new HTMLElement('body'));
             this.readyState = 'loading';
             if (!document) focusTarget = this.body;
             this.defaultView = document ? null : globalThis;
             this.doctype = null;
+        }
+
+        get currentScript() {
+            return this === document ? currentClassic : null;
         }
 
         get activeElement() {
@@ -891,7 +920,7 @@
 
         set title(text) {
             const title =
-                this.head.querySelector('title') || this.head.appendChild(new Element('title'));
+                this.head.querySelector('title') || this.head.appendChild(new HTMLElement('title'));
             title.textContent = text;
         }
 
@@ -903,7 +932,7 @@
         createElementNS(ns, tag) {
             if (String(ns) === svgNamespace) return adoptTree(makeVector(tag), this);
             if (String(ns) === htmlNamespace) return this.createElement(tag);
-            const el = adoptTree(makeElement(tag), this);
+            const el = adoptTree(new Element(tag), this);
             el._ns = String(ns);
             return el;
         }
@@ -934,11 +963,12 @@
         }
 
         getElementById(id) {
-            return walk(this, n => !(n.nodeType === 1 && n.id === String(id)));
+            id = String(id);
+            return id ? walk(this, n => !(n.nodeType === 1 && n.id === id)) : null;
         }
     }
-    for (const cls of [Document, Node, Element]) define(cls.name, cls);
-    define('HTMLDocument', Document);
-    define('HTMLElement', Element);
+    class HTMLDocument extends Document {}
+
+    for (const cls of [Document, HTMLDocument, Node, Element, HTMLElement]) defineInterface(cls);
     define('window', globalThis);
     define('self', globalThis);

@@ -32,6 +32,13 @@ impl Keyboard {
         if self.repeat.is_some_and(|(key, _)| !keys.contains(&key)) {
             self.repeat = None;
         }
+        for &key in &self.previous[2..] {
+            if key != 0 && !keys.contains(&key) {
+                if let Some(code) = scan(key) {
+                    feed(&mut self.decoder, code, true);
+                }
+            }
+        }
         for (index, &key) in keys.iter().enumerate() {
             if key == 0 || self.previous[2..].contains(&key) || keys[..index].contains(&key) {
                 continue;
@@ -159,7 +166,11 @@ mod tests {
         assert_eq!(events[1].key, Key::Char('Q'));
         assert_eq!(events[2].key, Key::Char('q'));
         assert!(keys.repeat(460, true).is_none());
-        assert_eq!(keys.repeat(500, true), Some(events[2]));
+        assert_eq!(events[1].press.scan, 30);
+        assert!(!events[2].press.repeat);
+        let mut held = events[2];
+        held.press.repeat = true;
+        assert_eq!(keys.repeat(500, true), Some(held));
         keys.report(&[1; 8], true, 550, |_| panic!());
         assert!(keys.repeat(700, true).is_none());
     }

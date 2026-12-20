@@ -91,5 +91,3 @@
             for (const [key, value] of this) fn.call(thisArg, value, key, this);
         }
     }
-
-    define('Headers', Headers);

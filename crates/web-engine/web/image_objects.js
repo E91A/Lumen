@@ -33,10 +33,11 @@
     }
 
     function binaryBody(bytes, type, request, until, age) {
-        const direct = request.kind === 'IMAGE' || request.kind === 'XIMAGE';
+        const direct = ['IMAGE', 'XIMAGE', 'ICON', 'XTHUMB'].includes(request.kind);
         const raster = type === 'image/png' || type === 'image/jpeg' || type === 'image/webp';
         if (
             !imageType(type) ||
+            (request.kind === 'XTHUMB' && (!raster || bytes.byteLength > 32 * 1024)) ||
             !(bytes instanceof ArrayBuffer) ||
             bytes.byteLength > (direct && raster ? 384 : 120) * 1024 ||
             !bytes.byteLength ||
@@ -59,13 +60,13 @@
             request.cache !== 'no-store' &&
             !request.integrity;
         const timing = allowed ? { url: request.url, until, received, age } : null;
-        return responseBlob({ bytes: new Uint8Array(bytes), type }, timing);
+        return responseBlob({ content: new Uint8Array(bytes), type }, timing);
     }
 
     function objectImage(url) {
         if (page.protected || !page.images) return;
         const record = objectURLs.get(url);
-        if (!record || !imageType(record.type) || record.bytes.byteLength > 120 * 1024) return;
+        if (!record || !imageType(record.type) || record.content.length > 120 * 1024) return;
         return record;
     }
 
@@ -75,18 +76,17 @@
             ++record.refs;
             return record;
         }
-        const size = data.bytes.byteLength;
+        const size = data.content.length;
         const loan =
             page.imageBatch >= 8 && imageType(data.type) && size <= 120 * 1024
                 ? port.imageRoom(page.imageBatch)
                 : 0;
-        if (size > 512 * 1024 + loan - objectBytes)
+        if (size > LIMIT.objectBytes + loan - objectBytes)
             throw new DOMException('Object URL limit reached', 'QuotaExceededError');
-        const bytes =
-            data.bytes.byteOffset === 0 && size === data.bytes.buffer.byteLength
-                ? data.bytes
-                : data.bytes.slice();
-        record = { bytes, type: data.type, refs: 1, timing };
+        let content = data.content;
+        if (typeof content !== 'string' && (content.byteOffset || size !== content.buffer.byteLength))
+            content = content.slice();
+        record = { content, type: data.type, refs: 1, timing };
         if (timing && timing.until > port.now()) {
             record.data = data;
             cachedImages.set(timing.url, record);
@@ -120,7 +120,7 @@
         if (!record) return;
         objectURLs.delete(url);
         if (--record.refs) return;
-        objectBytes -= record.bytes.byteLength;
+        objectBytes -= record.content.length;
         if (!objectBytes && page.imageBatch >= 8) port.imageRoom(0);
         if (record.data && cachedImages.get(record.timing.url) === record)
             cachedImages.delete(record.timing.url);

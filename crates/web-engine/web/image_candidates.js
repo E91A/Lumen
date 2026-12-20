@@ -74,6 +74,8 @@
     }
 
     function imageChoice(element) {
+        if (element.localName === 'video')
+            return { src: (element.getAttribute('poster') || '').trim(), density: 1 };
         const parent = element.parentElement;
         if (parent?.localName === 'picture') {
             let inspected = 0;

@@ -51,7 +51,9 @@
 
         async blob() {
             const body = useBody(this);
-            return blobData.has(body) ? body : new Blob([body], { type: 'text/plain;charset=utf-8' });
+            return blobData.has(body)
+                ? body
+                : new Blob([body], { type: this.headers.get('content-type') || '' });
         }
 
         async arrayBuffer() {
@@ -67,8 +69,7 @@
         }
     }
 
-    define('Response', Response);
-    define('fetch', async function fetch(input, options) {
+    const fetchResource = async function fetch(input, options) {
         if (!arguments.length) throw new TypeError('Missing request URL');
         const request = requestRecords.get(new Request(input, options));
         const { url, integrity, signal, headers, cache } = request;
@@ -80,16 +81,28 @@
             const record = objectURLs.get(url);
             if (!record || page.protected || !page.scripts || integrity)
                 throw new TypeError('Unknown object URL');
-            body = new Blob([record.bytes], { type: record.type });
+            body = responseBlob({ content: record.content, type: record.type });
         } else {
-            body = await resource('FETCH', url, undefined, integrity, signal, cache);
+            body = await resource(
+                'FETCH',
+                url,
+                undefined,
+                integrity,
+                signal,
+                cache,
+                request.mode === 'cors',
+                request
+            );
             signal.throwIfAborted();
         }
+        const catalog = url.startsWith('https:') && new URL(url).origin !== page.location.origin;
         const response = new Response(body);
+        if (catalog || request.json) response.headers.set('content-type', 'application/json');
+        if (catalog) response.type = 'cors';
         const timing = freshResponses.get(body);
         if (timing)
-            response.headers.set('age', timing.age + Math.floor((port.now() - timing.received) / 1000));
+            response.headers.set('age', timing.age + Math.floor((now() - timing.received) / 1000));
         headerLists.get(response.headers).locked = true;
         response.url = url.split('#')[0];
         return response;
-    });
+    };

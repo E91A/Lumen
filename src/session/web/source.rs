@@ -84,7 +84,7 @@ impl Source {
 
         self.header = text!(
             640,
-            "LOAD\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "LOAD\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             view.width,
             view.height,
             u8::from(view.dark),
@@ -99,7 +99,8 @@ impl Source {
                 self.assets
                     .as_ref()
                     .is_some_and(AssetPolicy::external_images)
-            )
+            ),
+            u8::from(view.web_french)
         );
         if !self.header.as_str().ends_with('\n') {
             return Err(Failure::Protocol);

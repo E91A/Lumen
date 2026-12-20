@@ -112,7 +112,7 @@ pub(super) fn draw(
                 }
             }
         }
-        Coverage::Primary => unreachable!(),
+        Coverage::Primary | Coverage::Packed => unreachable!(),
     }
 }
 

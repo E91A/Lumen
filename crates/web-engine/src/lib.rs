@@ -45,12 +45,23 @@ unsafe extern "C" fn web_start(pool: *mut u8, len: usize, seed: usize, epoch_ms:
 
 #[cfg(not(test))]
 #[no_mangle]
+unsafe extern "C" fn web_valid_utf8(data: *const u8, len: usize) -> i32 {
+    let bytes = unsafe { core::slice::from_raw_parts(data, len) };
+    i32::from(core::str::from_utf8(bytes).is_ok())
+}
+
+#[cfg(not(test))]
+#[no_mangle]
 unsafe extern "C" fn web_render(state: *mut State, text: *const u8, len: usize, batch: i32) -> i32 {
     let bytes = unsafe { core::slice::from_raw_parts(text, len) };
 
     let state = unsafe { &mut *state };
     if batch != 0 {
-        return i32::from(state.scene.append(bytes).is_some());
+        return match state.scene.append(bytes) {
+            Some(true) => 1,
+            Some(false) => -1,
+            None => 0,
+        };
     }
     i32::from(
         state
@@ -85,18 +96,37 @@ unsafe extern "C" fn web_image_room(state: *mut State, batch: u32) -> u32 {
 
 #[cfg(not(test))]
 #[no_mangle]
+unsafe extern "C" fn web_canvas(
+    state: *mut State,
+    slot: u32,
+    width: u32,
+    height: u32,
+    data: *const u8,
+    len: usize,
+) -> u32 {
+    let cache = unsafe { &mut (*state).images };
+    let rgba = unsafe { core::slice::from_raw_parts(data, len) };
+    cache
+        .canvas(slot, width as usize, height as usize, rgba)
+        .unwrap_or(0)
+}
+
+#[cfg(not(test))]
+#[no_mangle]
 unsafe extern "C" fn web_decode(
     state: *mut State,
     text: *const u8,
     len: usize,
     encoding: i32,
     count: u32,
+    edge: u32,
 ) -> u32 {
     let cache = unsafe { &mut (*state).images };
     let encoded = unsafe { core::slice::from_raw_parts(text, len) };
     match encoding {
         0 => cache.insert(encoded, count as usize),
         1 => cache.vector(encoded, count as usize),
+        2 if edge != 0 => cache.thumbnail(encoded, edge as usize),
         2 => cache.binary(encoded, count as usize),
         _ => None,
     }
@@ -144,12 +174,29 @@ fn stylesheet_body(bytes: &[u8]) -> Option<&[u8]> {
 
 #[cfg(not(test))]
 #[no_mangle]
+unsafe extern "C" fn web_module_digests(
+    input: *const u8,
+    size: usize,
+    output: *mut u8,
+    cap: usize,
+) -> i32 {
+    if input.is_null() || output.is_null() || cap != integrity::DIGEST_BYTES || size > 512 * 1024 {
+        return 0;
+    }
+    let data = unsafe { core::slice::from_raw_parts(input, size) };
+    let result = integrity::module_digests(data);
+    unsafe { core::ptr::copy_nonoverlapping(result.as_ptr(), output, result.len()) };
+    1
+}
+
+#[cfg(not(test))]
+#[no_mangle]
 unsafe extern "C" fn web_integrity(
     input: *const u8,
     size: usize,
     metadata: *const u8,
     len: usize,
-    packed: i32,
+    format: i32,
 ) -> i32 {
     if input.is_null() || metadata.is_null() || len > 4096 || size > packed::SCRIPT_LIMIT {
         return 0;
@@ -159,15 +206,13 @@ unsafe extern "C" fn web_integrity(
     let Ok(meta) = core::str::from_utf8(meta) else {
         return 0;
     };
-    let data = if packed != 0 {
-        let Some(body) = stylesheet_body(bytes) else {
-            return 0;
-        };
-        body
-    } else {
-        bytes
+    let verified = match format {
+        0 => integrity::verify(bytes, false, meta),
+        1 => stylesheet_body(bytes).is_some_and(|body| integrity::verify(body, true, meta)),
+        2 => integrity::verify_module(bytes, meta),
+        _ => false,
     };
-    i32::from(integrity::verify(data, packed != 0, meta))
+    i32::from(verified)
 }
 
 #[cfg(not(test))]

@@ -43,8 +43,7 @@
         }
     }
 
-    function mediaFeature(expr) {
-        const sizes = mediaSizes();
+    function mediaFeature(expr, sizes = mediaSizes()) {
         if (expr.includes(':')) {
             const i = expr.indexOf(':');
             const name = expr.slice(0, i).trim(),
@@ -55,6 +54,7 @@
                 const op = mode === 'min-' ? '>=' : mode === 'max-' ? '<=' : '=';
                 return compareMedia(sizes[feature], op, mediaLength(value, feature));
             }
+            if (sizes.resolution === undefined) return false;
             const values = {
                 'prefers-color-scheme': page.dark ? 'dark' : 'light',
                 'prefers-reduced-motion': 'reduce',
@@ -68,7 +68,11 @@
             };
             return Object.hasOwn(values, name) && values[name] === value;
         }
-        if (['hover', 'any-hover', 'pointer', 'any-pointer', 'color'].includes(expr)) return true;
+        if (
+            sizes.resolution !== undefined &&
+            ['hover', 'any-hover', 'pointer', 'any-pointer', 'color'].includes(expr)
+        )
+            return true;
         if (expr === 'scripting') return page.scripts;
         const parts = expr.split(/\s*(<=|>=|=|<|>)\s*/);
         if (parts.length === 1) return Object.hasOwn(sizes, expr) && sizes[expr] > 0;

@@ -5,9 +5,13 @@ extern crate alloc;
 #[cfg(any(feature = "encode", test))]
 mod encode;
 #[cfg(any(feature = "encode", test))]
-pub use encode::{Builder, Mark};
+pub use encode::{Builder, Mark, RasterId};
 
 mod budget;
+pub mod photo;
+mod retained;
+pub use photo::Photo;
+pub use retained::RetainedFrame;
 
 pub const MAX_COMMAND_BYTES: usize = 96 * 1024;
 
@@ -21,11 +25,13 @@ pub const MAX_REGIONS: usize = 16;
 pub const DOCUMENT: u8 = 0;
 pub const FIXED: u8 = 1;
 pub const FIRST_REGION: u8 = 2;
-pub const FONTS: usize = 17;
+pub const FONTS: usize = 21;
 pub const MAX_HEIGHT: u32 = 120_000;
 pub const MAX_TITLE: usize = 128;
 pub const MAX_URL: usize = 480;
-const MAGIC: &[u8; 4] = b"PG04";
+const MAGIC: &[u8; 4] = b"PG05";
+const RASTER_SLOTS: usize = 32;
+const ROUNDED: u8 = 0x80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bounds {
@@ -33,6 +39,56 @@ pub struct Bounds {
     pub y: i32,
     pub w: i32,
     pub h: i32,
+}
+
+#[derive(Clone, Copy)]
+pub struct ImageArea {
+    pub bounds: Bounds,
+    pub radius: u8,
+}
+
+impl From<Bounds> for ImageArea {
+    fn from(bounds: Bounds) -> Self {
+        Self { bounds, radius: 0 }
+    }
+}
+
+impl Bounds {
+    pub fn rounded(self, radius: u8) -> ImageArea {
+        ImageArea {
+            bounds: self,
+            radius,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shadow {
+    pub color: u32,
+    pub radius: u8,
+    pub offset: [i8; 2],
+    pub blur: u8,
+    pub spread: i8,
+}
+
+impl Shadow {
+    fn valid(self) -> bool {
+        self.radius <= 64 && self.blur <= 48 && self.spread.unsigned_abs() <= 32
+    }
+
+    pub fn padding(self) -> i32 {
+        (i32::from(self.blur) * 3 + 1) / 2 + i32::from(self.spread)
+    }
+
+    pub fn extent(self, area: Bounds) -> Bounds {
+        let pad = self.padding();
+        Bounds {
+            x: area.x + i32::from(self.offset[0]) - pad,
+            y: area.y + i32::from(self.offset[1]) - pad,
+            w: (area.w + pad * 2).max(0),
+            h: (area.h + pad * 2).max(0),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +109,10 @@ pub enum Item<'a> {
     Anchor {
         area: Bounds,
     },
+    Shadow {
+        area: Bounds,
+        shadow: Shadow,
+    },
     Outline {
         area: Bounds,
         color: u32,
@@ -68,6 +128,7 @@ pub enum Item<'a> {
         area: Bounds,
         color: u32,
         font: u8,
+        spacing: i8,
         label: &'a str,
     },
 
@@ -86,9 +147,15 @@ pub enum Item<'a> {
     },
     Raster {
         area: Bounds,
+        radius: u8,
         width: u16,
         height: u16,
         rgba: &'a [u8],
+    },
+    Photo {
+        area: Bounds,
+        radius: u8,
+        image: Photo<'a>,
     },
 }
 
@@ -104,14 +171,22 @@ pub struct Frame<'a> {
     pub focus: u16,
     pub anchor: Option<(u8, Bounds)>,
     pub title: &'a str,
-    data: &'a [u8],
+    packet: &'a [u8],
+    start: u16,
     count: u16,
 }
 
 #[derive(Clone, Copy)]
-struct Reader<'a>(&'a [u8]);
+struct Reader<'a, const VALIDATE: bool>(&'a [u8]);
 
-impl<'a> Reader<'a> {
+#[derive(Default)]
+struct Rasters<'a> {
+    slots: [Option<(u8, &'a [u8])>; RASTER_SLOTS],
+    count: usize,
+    bytes: usize,
+}
+
+impl<'a, const VALIDATE: bool> Reader<'a, VALIDATE> {
     fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         let (part, rest) = self.0.split_at_checked(n)?;
         self.0 = rest;
@@ -136,12 +211,39 @@ impl<'a> Reader<'a> {
             return None;
         }
         let s = core::str::from_utf8(self.take(len)?).ok()?;
-        (!s.chars()
-            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')))
+        (!VALIDATE
+            || !s.chars().any(|c| {
+                c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+            }))
         .then_some(s)
     }
 
-    fn item(&mut self) -> Option<Item<'a>> {
+    fn raster(&mut self, area: Bounds, kind: u8, radius: u8) -> Option<Item<'a>> {
+        let width = self.u16()?;
+        let height = self.u16()?;
+        if kind == 14 {
+            let size = [width, height];
+            let crop = [self.u16()?, self.u16()?, self.u16()?, self.u16()?];
+            let invert = self.u8()?;
+            let blocks = self.take(photo::encoded_size(size)?)?;
+            let image = Photo::new(size, crop, invert, blocks)?;
+            return Some(Item::Photo {
+                area,
+                radius,
+                image,
+            });
+        }
+        let size = raster_bytes(width, height)?;
+        Some(Item::Raster {
+            area,
+            radius,
+            width,
+            height,
+            rgba: self.take(size)?,
+        })
+    }
+
+    fn item(&mut self, rasters: &mut Rasters<'a>) -> Option<Item<'a>> {
         let kind = self.u8()?;
         if kind == 7 {
             return Some(Item::View {
@@ -162,6 +264,16 @@ impl<'a> Reader<'a> {
         {
             return None;
         }
+        let (kind, radius) = if kind & ROUNDED != 0 {
+            let code = kind & !ROUNDED;
+            let radius = self.u8()?;
+            if !matches!(code, 4 | 12 | 14) || !(1..=64).contains(&radius) {
+                return None;
+            }
+            (code, radius)
+        } else {
+            (kind, 0)
+        };
         match kind {
             1 => {
                 let color = self.u32()?;
@@ -172,42 +284,63 @@ impl<'a> Reader<'a> {
                     radius,
                 })
             }
-            2 => {
+            15 => {
+                let shadow = Shadow {
+                    color: self.u32()?,
+                    radius: self.u8()?,
+                    offset: [self.u8()? as i8, self.u8()? as i8],
+                    blur: self.u8()?,
+                    spread: self.u8()? as i8,
+                };
+                shadow.valid().then_some(Item::Shadow { area, shadow })
+            }
+            2 | 13 => {
                 let color = self.u32()?;
                 let font = self.u8()?;
-                if font as usize >= FONTS || area.h > 512 {
+                let spacing = if kind == 13 { self.u8()? as i8 } else { 0 };
+                if font as usize >= FONTS || area.h > 512 || !(-16..=64).contains(&spacing) {
                     return None;
                 }
                 Some(Item::Text {
                     area,
                     color,
                     font,
+                    spacing,
                     label: self.text(4096)?,
                 })
             }
             3 => {
                 let node = self.u16()?;
                 let url = self.text(MAX_URL)?;
-                if node == 0
-                    || !url.is_ascii()
-                    || !url.is_empty()
-                        && (!url.bytes().all(|b| b.is_ascii_graphic())
-                            || !(url.starts_with("https://") || url.starts_with("lumen://")))
+                if VALIDATE
+                    && (node == 0
+                        || !url.is_empty()
+                            && (!url.bytes().all(|b| b.is_ascii_graphic())
+                                || !(url.starts_with("https://") || url.starts_with("lumen://"))))
                 {
                     return None;
                 }
                 Some(Item::Hit { area, node, url })
             }
-            4 => {
-                let width = self.u16()?;
-                let height = self.u16()?;
-                let size = raster_bytes(width, height)?;
-                Some(Item::Raster {
-                    area,
-                    width,
-                    height,
-                    rgba: self.take(size)?,
-                })
+            4 | 14 => {
+                let source = self.0;
+                let image = self.raster(area, kind, radius)?;
+                let encoded = source.len() - self.0.len();
+                let header = if kind == 14 { 13 } else { 4 };
+                rasters.bytes = rasters.bytes.checked_add(encoded - header)?;
+                if rasters.bytes > MAX_RASTER_BYTES {
+                    return None;
+                }
+                if let Some(slot) = rasters.slots.get_mut(rasters.count) {
+                    *slot = Some((kind, &source[..encoded]));
+                    rasters.count += 1;
+                }
+                Some(image)
+            }
+            12 => {
+                let index = usize::from(self.u8()?);
+                let (kind, data) = rasters.slots.get(index).copied().flatten()?;
+                Reader::<VALIDATE>(data).raster(area, kind, radius)
             }
             5 => {
                 let node = self.u16()?;
@@ -218,7 +351,7 @@ impl<'a> Reader<'a> {
                     return None;
                 }
                 let label = self.text(4096)?;
-                if label.encode_utf16().count() + usize::from(start) > 4096 {
+                if VALIDATE && label.encode_utf16().count() + usize::from(start) > 4096 {
                     return None;
                 }
                 Some(Item::Field {
@@ -279,11 +412,11 @@ fn raster_bytes(width: u16, height: u16) -> Option<usize> {
 }
 
 impl<'a> Frame<'a> {
-    pub fn parse(data: &'a [u8]) -> Option<Self> {
+    fn header(data: &'a [u8]) -> Option<Self> {
         if data.len() > MAX_FRAME {
             return None;
         }
-        let mut r = Reader(data);
+        let mut r = Reader::<true>(data);
         if r.take(4)? != MAGIC {
             return None;
         }
@@ -306,18 +439,46 @@ impl<'a> Frame<'a> {
             return None;
         }
         let title = r.text(MAX_TITLE)?;
-        let data = r.0;
-        let mut pixels = 24_000_000u64;
-        let mut glyphs = 49_152usize;
-        let mut raster = 0usize;
+        Some(Self {
+            width,
+            height,
+            background,
+            layered: false,
+            editing,
+            password,
+            partial,
+            focus,
+            anchor: None,
+            title,
+            packet: data,
+            start: (data.len() - r.0.len()).try_into().ok()?,
+            count,
+        })
+    }
+
+    fn commands(self) -> &'a [u8] {
+        &self.packet[usize::from(self.start)..]
+    }
+
+    pub fn parse(data: &'a [u8]) -> Option<Self> {
+        let mut frame = Self::header(data)?;
+        let data = frame.commands();
+        let mut r = Reader::<true>(data);
+        let mut cost = budget::PaintCost::default();
+        let mut rasters = Rasters::default();
         let mut scaled = budget::RasterBudget::new();
         let mut layered = false;
         let mut current = DOCUMENT;
         let mut anchor = None;
         let mut regions = [0; MAX_REGIONS];
         let mut declared = 0;
-        for _ in 0..count {
-            match r.item()? {
+        for _ in 0..frame.count {
+            let item = r.item(&mut rasters)?;
+            cost.add(frame.width, &item);
+            if !cost.fits() {
+                return None;
+            }
+            match item {
                 Item::View { layer, .. } => {
                     if layer >= FIRST_REGION + declared as u8 {
                         return None;
@@ -339,48 +500,31 @@ impl<'a> Frame<'a> {
                     layered = true;
                 }
                 Item::Shield { .. } => layered = true,
-                Item::Outline { area, radius, .. } | Item::Box { area, radius, .. } => {
-                    let w = area.w.min(i32::from(width)) as u64;
-                    let h = area.h.min(1080) as u64;
-                    pixels = pixels.checked_sub(w * h + 4 * u64::from(radius).pow(2))?;
-                }
-                Item::Text { label, .. } | Item::Field { label, .. } => {
-                    glyphs = glyphs.checked_sub(label.len())?
-                }
-                Item::Hit { .. } => (),
-                Item::Raster { area, rgba, .. } => {
-                    raster = raster.checked_add(rgba.len())?;
-                    if raster > MAX_RASTER_BYTES {
-                        return None;
-                    }
+                Item::Shadow { .. }
+                | Item::Outline { .. }
+                | Item::Box { .. }
+                | Item::Text { .. }
+                | Item::Field { .. }
+                | Item::Hit { .. } => (),
+                Item::Raster { area, .. } | Item::Photo { area, .. } => {
                     if !scaled.charge(current, area) {
                         return None;
                     }
                 }
             }
         }
-        if !r.0.is_empty() || data.len() > MAX_COMMAND_BYTES + raster {
+        if !r.0.is_empty() || data.len() > MAX_COMMAND_BYTES + rasters.bytes {
             return None;
         }
-        Some(Self {
-            width,
-            height,
-            background,
-            layered,
-            editing,
-            password,
-            partial,
-            focus,
-            anchor,
-            title,
-            data,
-            count,
-        })
+        frame.layered = layered;
+        frame.anchor = anchor;
+        Some(frame)
     }
 
     pub fn items(self) -> impl Iterator<Item = Item<'a>> {
-        let mut decoder = Reader(self.data);
-        (0..self.count).map_while(move |_| decoder.item())
+        let mut decoder = Reader::<false>(self.commands());
+        let mut rasters = Rasters::default();
+        (0..self.count).map_while(move |_| decoder.item(&mut rasters))
     }
 
     pub fn focused(self) -> Option<(Bounds, &'a str)> {

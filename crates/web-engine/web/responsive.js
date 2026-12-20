@@ -6,6 +6,7 @@
     function offscreenMedia(query) {
         return (
             !page.scripts &&
+            typeof query === 'string' &&
             !!query &&
             query
                 .split(',')

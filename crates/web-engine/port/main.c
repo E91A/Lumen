@@ -4,6 +4,13 @@
 #include "quickjs.h"
 #include "modules.h"
 #include "characters.h"
+
+typedef struct {
+    const char *name;
+    const unsigned char *data;
+    size_t size;
+} PageFeature;
+
 #include "bootstrap.h"
 
 #define MAX_INPUT (3584u * 1024u + 640u)
@@ -13,6 +20,8 @@
 #define PHASE_MS 3500u
 #define EVENT_LIMIT_MS 6500u
 #define PHASE_POLLS 640u
+#define JOB_BATCH 256u
+#define MAX_JOBS (4u * JOB_BATCH)
 
 static uint8_t input[512];
 
@@ -24,6 +33,7 @@ static struct {
 
 static int expired;
 static uint32_t stage;
+static size_t pressure_limit;
 
 static struct {
     JSValue script;
@@ -35,9 +45,32 @@ static struct {
 typedef int (*ScriptReader)(const uint8_t *, size_t, size_t, uint8_t *, size_t);
 extern int web_script_slice(const uint8_t *, size_t, size_t, uint8_t *, size_t);
 extern JSValue eval_packed(JSContext *, const char *, size_t, const uint8_t *, size_t, ScriptReader,
-                           const char *);
+                           const char *, int);
 
 extern void web_block_compilation(JSContext *);
+extern size_t web_script_usage(const JSRuntime *);
+
+static JSValue page_feature(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    if (argc != 1 || !JS_IsString(argv[0]))
+        return JS_ThrowTypeError(ctx, "Expected feature name");
+    size_t length;
+    const char *name = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (!name)
+        return JS_EXCEPTION;
+    for (size_t i = 0; i < sizeof(features) / sizeof(*features); ++i) {
+        const PageFeature *feature = &features[i];
+        if (length != strlen(feature->name) || memcmp(name, feature->name, length))
+            continue;
+        JS_FreeCString(ctx, name);
+        JSValue unit = JS_ReadObject(ctx, feature->data, feature->size, JS_READ_OBJ_BYTECODE);
+        if (JS_IsException(unit))
+            return unit;
+        return JS_EvalFunction(ctx, unit);
+    }
+    JS_FreeCString(ctx, name);
+    return JS_ThrowTypeError(ctx, "Unknown feature");
+}
 
 static JSValue page_block_compilation(JSContext *ctx, JSValueConst self, int argc,
                                       JSValueConst *argv) {
@@ -60,8 +93,16 @@ static JSValue page_collect(JSContext *ctx, JSValueConst self, int argc, JSValue
     (void)self;
     (void)argc;
     (void)argv;
-    JS_RunGC(JS_GetRuntime(ctx));
-    return JS_UNDEFINED;
+    static size_t retained;
+    JSRuntime *runtime = JS_GetRuntime(ctx);
+    const size_t usage = web_script_usage(runtime);
+    if (usage < retained) {
+        retained = usage;
+    } else if (usage - retained >= 512u * 1024u) {
+        JS_RunGC(runtime);
+        retained = web_script_usage(runtime);
+    }
+    return JS_NewBool(ctx, retained >= pressure_limit);
 }
 
 extern size_t web_css(const char *text, size_t length, const char *names, size_t name_length,
@@ -69,12 +110,15 @@ extern size_t web_css(const char *text, size_t length, const char *names, size_t
 extern size_t web_packed_css(const uint8_t *data, size_t length, const char *names,
                              size_t name_length, char *out, size_t capacity, uint8_t *limited);
 extern int web_integrity(const uint8_t *, size_t, const char *, size_t, int);
+extern int web_module_digests(const uint8_t *, size_t, uint8_t *, size_t);
 extern size_t web_packed_script(const uint8_t *input, size_t length, uint8_t *out, size_t capacity);
 extern uint32_t web_bounds(const void *state, uint32_t element, int32_t *rect, uint32_t capacity);
 extern int web_render(void *state, const char *text, size_t length, int batch);
 extern uint32_t web_image_room(void *images, uint32_t batch);
+extern uint32_t web_canvas(void *state, uint32_t slot, uint32_t width, uint32_t height,
+                           const uint8_t *pixels, size_t length);
 extern uint32_t web_decode(void *images, const char *encoded, size_t length, int encoding,
-                           uint32_t count);
+                           uint32_t count, uint32_t edge);
 
 static void begin_phase(uint64_t now) {
     budget.soft = now + PHASE_MS;
@@ -131,10 +175,25 @@ static JSValue page_draw(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
     if (!text)
         return JS_EXCEPTION;
-    int success = length <= MAX_TREE && web_render(JS_GetContextOpaque(ctx), text, length,
-                                                   argc == 2 && JS_ToBool(ctx, argv[1]));
+    int result = length <= MAX_TREE ? web_render(JS_GetContextOpaque(ctx), text, length,
+                                                 argc == 2 && JS_ToBool(ctx, argv[1]))
+                                    : 0;
     JS_FreeCString(ctx, text);
-    return JS_NewBool(ctx, success);
+    return result < 0 ? JS_NULL : JS_NewBool(ctx, result != 0);
+}
+
+static JSValue page_canvas(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    uint32_t slot, width, height;
+    if (argc != 4 || !JS_IsArrayBuffer(argv[3]) || JS_ToUint32(ctx, &slot, argv[0]) ||
+        JS_ToUint32(ctx, &width, argv[1]) || JS_ToUint32(ctx, &height, argv[2]))
+        return JS_ThrowTypeError(ctx, "Invalid canvas frame");
+    size_t length;
+    const uint8_t *pixels = JS_GetArrayBuffer(ctx, &length, argv[3]);
+    if (!pixels)
+        return JS_EXCEPTION;
+    return JS_NewUint32(ctx,
+                        web_canvas(JS_GetContextOpaque(ctx), slot, width, height, pixels, length));
 }
 
 static JSValue page_filter_css(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
@@ -163,28 +222,41 @@ static JSValue page_filter_css(JSContext *ctx, JSValueConst self, int argc, JSVa
     return result;
 }
 
-static JSValue page_integrity(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
-    (void)self;
-    if ((argc != 2 && argc != 3) || !JS_IsString(argv[1]) ||
-        !(JS_IsString(argv[0]) || JS_IsArrayBuffer(argv[0])))
-        return JS_FALSE;
+enum integrity_format { INTEGRITY_RAW, INTEGRITY_STYLESHEET, INTEGRITY_MODULE };
+
+static JSValue check_integrity(JSContext *ctx, JSValueConst *argv, enum integrity_format format) {
     size_t meta_len = 0, len = 0;
     const char *meta = JS_ToCStringLen(ctx, &meta_len, argv[1]);
     if (!meta)
         return JS_EXCEPTION;
     int array = JS_IsArrayBuffer(argv[0]);
-    int packed = array && !(argc == 3 && JS_ToBool(ctx, argv[2]));
     const uint8_t *payload = array ? JS_GetArrayBuffer(ctx, &len, argv[0])
                                    : (const uint8_t *)JS_ToCStringLen(ctx, &len, argv[0]);
     if (!payload) {
         JS_FreeCString(ctx, meta);
         return JS_EXCEPTION;
     }
-    int matched = web_integrity(payload, len, meta, meta_len, packed);
+    int matched = web_integrity(payload, len, meta, meta_len, format);
     if (!array)
         JS_FreeCString(ctx, (const char *)payload);
     JS_FreeCString(ctx, meta);
     return JS_NewBool(ctx, matched);
+}
+
+static JSValue page_integrity(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    if ((argc != 2 && argc != 3) || !JS_IsString(argv[1]) ||
+        !(JS_IsString(argv[0]) || JS_IsArrayBuffer(argv[0])) || (argc == 3 && !JS_IsBool(argv[2])))
+        return JS_FALSE;
+    int packed = JS_IsArrayBuffer(argv[0]) && !(argc == 3 && JS_ToBool(ctx, argv[2]));
+    return check_integrity(ctx, argv, packed ? INTEGRITY_STYLESHEET : INTEGRITY_RAW);
+}
+
+static JSValue page_verify_module(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    (void)self;
+    if (argc != 2 || !JS_IsArrayBuffer(argv[0]) || !JS_IsString(argv[1]))
+        return JS_FALSE;
+    return check_integrity(ctx, argv, INTEGRITY_MODULE);
 }
 
 static JSValue page_unpack_css(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
@@ -238,10 +310,10 @@ static JSValue page_image_room(JSContext *ctx, JSValueConst self, int argc, JSVa
 
 static JSValue page_image(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     (void)self;
-    uint32_t count = 0;
-    if (argc != 3 || !(JS_IsString(argv[0]) || JS_IsArrayBuffer(argv[0])))
+    uint32_t count = 0, edge = 0;
+    if (argc != 4 || !(JS_IsString(argv[0]) || JS_IsArrayBuffer(argv[0])))
         return JS_NewUint32(ctx, 0);
-    if (JS_ToUint32(ctx, &count, argv[2]))
+    if (JS_ToUint32(ctx, &count, argv[2]) || JS_ToUint32(ctx, &edge, argv[3]))
         return JS_EXCEPTION;
     size_t length;
     if (JS_IsArrayBuffer(argv[0])) {
@@ -249,13 +321,13 @@ static JSValue page_image(JSContext *ctx, JSValueConst self, int argc, JSValueCo
         if (!data)
             return JS_EXCEPTION;
         return JS_NewUint32(
-            ctx, web_decode(JS_GetContextOpaque(ctx), (const char *)data, length, 2, count));
+            ctx, web_decode(JS_GetContextOpaque(ctx), (const char *)data, length, 2, count, edge));
     }
     const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
     if (!text)
         return JS_EXCEPTION;
     uint32_t id =
-        web_decode(JS_GetContextOpaque(ctx), text, length, JS_ToBool(ctx, argv[1]), count);
+        web_decode(JS_GetContextOpaque(ctx), text, length, JS_ToBool(ctx, argv[1]), count, 0);
     JS_FreeCString(ctx, text);
     return JS_NewUint32(ctx, id);
 }
@@ -275,34 +347,60 @@ static JSValue page_request(JSContext *ctx, JSValueConst self, int argc, JSValue
     return JS_NewBool(ctx, accepted);
 }
 
+static int archived(JSValueConst source) {
+    return archive.body && JS_VALUE_GET_PTR(archive.script) == JS_VALUE_GET_PTR(source);
+}
+
+static JSValue page_module_digests(JSContext *ctx, JSValueConst self, int argc,
+                                   JSValueConst *argv) {
+    (void)self;
+    if (argc != 1 || !JS_IsString(argv[0]))
+        return JS_UNDEFINED;
+    size_t size;
+    const char *text = JS_ToCStringLen(ctx, &size, argv[0]);
+    if (!text)
+        return JS_EXCEPTION;
+    uint8_t record[32 + 48 + 64];
+    int success = web_module_digests((const uint8_t *)text, size, record, sizeof(record));
+    JS_FreeCString(ctx, text);
+    if (!success)
+        return JS_UNDEFINED;
+    JSValue copy = JS_NewArrayBufferCopy(ctx, record, sizeof(record));
+    if (!JS_IsException(copy))
+        return copy;
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    return JS_UNDEFINED;
+}
+
+JSValue page_eval(JSContext *ctx, JSValueConst source, const char *name, size_t limit, int flags) {
+    size_t length;
+    const char *text = JS_ToCStringLen(ctx, &length, source);
+    if (!text)
+        return JS_EXCEPTION;
+    JSValue result;
+    if (length > limit)
+        result = JS_ThrowRangeError(ctx, "Script exceeds the page limit");
+    else if (archived(source) && archive.size == length)
+        result = eval_packed(ctx, text, length, archive.body, archive.length, web_script_slice,
+                             name, flags);
+    else
+        result = JS_Eval(ctx, text, length, name, flags);
+    JS_FreeCString(ctx, text);
+    return result;
+}
+
 static JSValue page_execute(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     (void)self;
     if (argc != 2 || !JS_IsString(argv[0]) || !JS_IsString(argv[1]))
         return JS_UNDEFINED;
-    size_t length, size;
+    size_t size;
     const char *name = JS_ToCStringLen(ctx, &size, argv[1]);
     if (!name)
         return JS_EXCEPTION;
-    if (!size || size > 32 || strlen(name) != size) {
-        JS_FreeCString(ctx, name);
-        return JS_ThrowTypeError(ctx, "Invalid script name");
-    }
-    const char *text = JS_ToCStringLen(ctx, &length, argv[0]);
-    if (!text) {
-        JS_FreeCString(ctx, name);
-        return JS_EXCEPTION;
-    }
-    JSValue result;
-    if (length > MAX_SCRIPT)
-        result = JS_ThrowRangeError(ctx, "Script exceeds the page limit");
-    else if (archive.body && archive.size == length &&
-             JS_VALUE_GET_PTR(archive.script) == JS_VALUE_GET_PTR(argv[0]))
-        result =
-            eval_packed(ctx, text, length, archive.body, archive.length, web_script_slice, name);
-    else
-        result = JS_Eval(ctx, text, length, name, JS_EVAL_TYPE_GLOBAL);
+    JSValue result = !size || size > 32 || strlen(name) != size
+                         ? JS_ThrowTypeError(ctx, "Invalid script name")
+                         : page_eval(ctx, argv[0], name, MAX_SCRIPT, JS_EVAL_TYPE_GLOBAL);
     JS_FreeCString(ctx, name);
-    JS_FreeCString(ctx, text);
     return result;
 }
 
@@ -360,7 +458,7 @@ static JSValue read_message(JSContext *ctx, uint8_t *message, size_t used, JSVal
     int sheet = used >= 8 && !memcmp(message, "SHEET\t", 6);
     int packed = used >= 9 && !memcmp(message, "SCRIPT\t", 7);
     int resource = used >= 12 && !memcmp(message, "RESOURCE\t", 9);
-    if (used > 128u * 1024u || packed)
+    if (used > 128u * 1024u || (packed && used > 32u * 1024u))
         JS_RunGC(JS_GetRuntime(ctx));
     if (used > 5 && !memcmp(message, "LOAD\t", 5)) {
         size_t end = 5;
@@ -406,6 +504,26 @@ static JSValue read_message(JSContext *ctx, uint8_t *message, size_t used, JSVal
     return text;
 }
 
+static void drain_jobs(JSRuntime *runtime) {
+    JSContext *job = NULL;
+    for (unsigned count = 1; count <= MAX_JOBS; ++count) {
+        int ran = JS_ExecutePendingJob(runtime, &job);
+        if (expired)
+            web_stop(64 + stage);
+        if (!ran)
+            return;
+        if (ran < 0 && job)
+            JS_FreeValue(job, JS_GetException(job));
+        if (count % JOB_BATCH == 0) {
+            if (!JS_IsJobPending(runtime))
+                return;
+            const uint64_t now = web_milliseconds();
+            if (count == MAX_JOBS || now >= budget.soft || now >= budget.hard)
+                web_stop(95);
+        }
+    }
+}
+
 static void dispatch(JSContext *ctx, JSValue handler, JSValue value, JSValue payload, int flush) {
     JSValue argv[] = {value, payload};
     JSValue result = JS_Call(ctx, handler, JS_UNDEFINED,
@@ -437,6 +555,7 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     else if (heap > 5u * mib)
         limit = (heap - 1536u * 1024u) * 4u / 5u;
     JS_SetMemoryLimit(runtime, limit);
+    pressure_limit = limit - limit / 8u;
     JS_SetMaxStackSize(runtime, 1536u * 1024u);
     JS_SetInterruptHandler(runtime, check_time, NULL);
     JSContext *ctx = JS_NewContext(runtime);
@@ -445,20 +564,26 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     JS_SetContextOpaque(ctx, images);
     JSValue port = JS_NewObject(ctx);
     JSValue global = JS_GetGlobalObject(ctx);
+    bind(ctx, port, "feature", page_feature, 1);
     bind(ctx, port, "blockCompilation", page_block_compilation, 0);
     bind(ctx, port, "character", page_character, 1);
+    bind(ctx, port, "encodeUTF8", page_encode_utf8, 1);
+    bind(ctx, port, "decodeUTF8", page_decode_utf8, 1);
     bind(ctx, port, "stage", page_stage, 1);
     bind(ctx, port, "collect", page_collect, 0);
     bind(ctx, port, "draw", page_draw, 2);
     bind(ctx, port, "bounds", page_bounds, 1);
-    bind(ctx, port, "image", page_image, 3);
+    bind(ctx, port, "image", page_image, 4);
     bind(ctx, port, "imageRoom", page_image_room, 1);
+    bind(ctx, port, "canvas", page_canvas, 4);
     bind(ctx, port, "filterStyles", page_filter_css, 2);
     bind(ctx, port, "integrity", page_integrity, 2);
     bind(ctx, port, "unpackStyles", page_unpack_css, 3);
     bind(ctx, port, "execute", page_execute, 2);
-    bind(ctx, port, "dependencies", page_dependencies, 1);
-    bind(ctx, port, "module", page_module, 4);
+    bind(ctx, port, "prepare", page_prepare, 3);
+    bind(ctx, port, "moduleDigests", page_module_digests, 1);
+    bind(ctx, port, "verifyModule", page_verify_module, 2);
+    bind(ctx, port, "module", page_module, 2);
     bind(ctx, port, "namespace", page_namespace, 1);
     bind(ctx, port, "request", page_request, 2);
     bind(ctx, port, "schedule", page_timer, 1);
@@ -498,16 +623,7 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
             web_stop(1);
         dispatch(ctx, handler, text, payload, 0);
 
-        JSContext *job = NULL;
-        for (int i = 0; i < 256; ++i) {
-            int ran = JS_ExecutePendingJob(runtime, &job);
-            if (expired || i == 255)
-                web_stop(64 + stage);
-            if (!ran)
-                break;
-            if (ran < 0 && job)
-                JS_FreeValue(job, JS_GetException(job));
-        }
+        drain_jobs(runtime);
 
         if (archive.body) {
             JS_FreeValue(ctx, archive.script);

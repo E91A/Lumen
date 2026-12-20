@@ -24,7 +24,7 @@ pub(super) struct Regions {
     cover: Option<usize>,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Space {
     pub clip: Rect,
     origin: Point,

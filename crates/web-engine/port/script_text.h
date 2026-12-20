@@ -20,11 +20,11 @@ struct ScriptInput {
 static struct ScriptInput script_input;
 
 JSValue eval_packed(JSContext *ctx, const char *raw, size_t size, const uint8_t *body, size_t len,
-                    ScriptReader read, const char *name) {
+                    ScriptReader read, const char *name, int flags) {
     const struct ScriptInput previous = script_input;
     const struct ScriptInput current = {raw, size, body, len, read};
     script_input = current;
-    JSValue result = JS_Eval(ctx, raw, size, name, JS_EVAL_TYPE_GLOBAL);
+    JSValue result = JS_Eval(ctx, raw, size, name, flags);
     script_input = previous;
     return result;
 }

@@ -27,6 +27,10 @@ STYLES = [
     (13, 500),
     (16, 440),
     (18, 445),
+    (24, 420),
+    (32, 490),
+    (48, 500),
+    (60, 500),
     (108, 185),
     (19, 355),
     (14, 380),
@@ -48,7 +52,8 @@ def fonts():
         mono = i in (13, 14)
         path = FONTS / ("JetBrainsMono.ttf" if mono else "Inter.ttf")
         font = ImageFont.truetype(path, size)
-        font.set_variation_by_axes([weight] if mono else [max(14, min(32, size)), weight])
+        optical = 19 if i in (19, 20) else max(14, min(32, size))
+        font.set_variation_by_axes([weight] if mono else [optical, weight])
         faces.append(font)
     (DEST / "type.bin").write_bytes(font_atlas.encode(faces, ALPHABET))
     characters.extended(faces[5], DEST)

@@ -142,14 +142,23 @@
             let url = String(value).trim();
             if (base != null && !/^[a-z][\w+.-]*:/i.test(url)) {
                 const b = new URL(String(base));
-                if (url.startsWith('//')) url = b.protocol + url;
-                else if (url.startsWith('/')) url = b.origin + url;
-                else if (url.startsWith('?')) url = b.origin + b.pathname + url;
-                else if (url.startsWith('#')) url = b.origin + b.pathname + b.search + url;
-                else if (!url) url = b.href;
-                else url = b.origin + b.pathname.slice(0, b.pathname.lastIndexOf('/') + 1) + url;
+                if (b._opaque) {
+                    if (!url.startsWith('#')) throw new TypeError('Invalid URL');
+                    url = b.href.split('#')[0] + url;
+                } else {
+                    const root = b.origin === 'null' ? b.protocol + '//' + b.host : b.origin;
+                    if (url.startsWith('//')) url = b.protocol + url;
+                    else if (url.startsWith('/')) url = root + url;
+                    else if (url.startsWith('?')) url = root + b.pathname + url;
+                    else if (url.startsWith('#')) url = root + b.pathname + b.search + url;
+                    else if (!url) url = b.href;
+                    else
+                        url =
+                            root + (b.pathname.slice(0, b.pathname.lastIndexOf('/') + 1) || '/') + url;
+                }
             }
 
+            this._opaque = false;
             if (url.startsWith('blob:') && objectURLs.has(url)) {
                 this.protocol = 'blob:';
                 this.origin = page.location.origin;
@@ -166,15 +175,24 @@
 
                 return;
             }
-            if (/^data:/i.test(url) && url.length <= LIMIT.inline) {
+            const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(url)?.[0].toLowerCase();
+            if (
+                (scheme === 'data:' && url.length <= LIMIT.inline) ||
+                (scheme &&
+                    !/^(?:https?|lumen|file|blob|data|javascript|ftp|wss?):$/.test(scheme) &&
+                    !url.slice(scheme.length).startsWith('//') &&
+                    !/[\x00-\x20\\\x7f]/.test(url) &&
+                    url.length <= LIMIT.sheetURL)
+            ) {
                 const end = url.indexOf('#'),
                     raw = end < 0 ? url : url.slice(0, end);
                 const query = raw.indexOf('?');
-                this.protocol = 'data:';
+                this.protocol = scheme;
+                this._opaque = true;
                 this._skipPath = false;
                 this.origin = 'null';
                 this.host = this.hostname = this.port = this.username = this.password = '';
-                this.pathname = raw.slice(5, query < 0 ? undefined : query);
+                this.pathname = raw.slice(scheme.length, query < 0 ? undefined : query);
                 this._search = query < 0 ? '' : raw.slice(query);
                 this.hash = end < 0 ? '' : url.slice(end);
 
@@ -183,19 +201,24 @@
             url = url
                 .replace(/^(https:\/\/[a-z0-9.-]+):443(?=\/|\?|#|$)/i, '$1')
                 .replace(/^(http:\/\/[a-z0-9.-]+):80(?=\/|\?|#|$)/i, '$1');
-            const m = /^(https?|lumen):\/\/([A-Za-z0-9.-]+)(\/[^?#]*)?(\?[^#]*)?(#.*)?$/i.exec(url);
+            const m = /^([a-z][a-z0-9+.-]*):\/\/([A-Za-z0-9.-]*)(\/[^?#]*)?(\?[^#]*)?(#.*)?$/i.exec(
+                url
+            );
             if (!m || url.length > LIMIT.sheetURL || /[^\x21-\x7e]|\\/.test(url))
                 throw new TypeError('Invalid URL');
             this.protocol = m[1].toLowerCase() + ':';
-            this.host = this.hostname = m[2].toLowerCase();
+            const network = /^(?:https?|lumen):$/.test(this.protocol);
+            if ((network && !m[2]) || /^(?:file|blob|data|javascript|ftp|wss?):$/.test(this.protocol))
+                throw new TypeError('Invalid URL');
+            this.host = this.hostname = network ? m[2].toLowerCase() : m[2];
             this.port = this.username = this.password = '';
-            this.origin = this.protocol + '//' + this.host;
+            this.origin = network ? this.protocol + '//' + this.host : 'null';
             const parts = [];
             for (const part of (m[3] || '/').split('/').slice(1)) {
                 if (part === '..') parts.pop();
                 else if (part !== '.') parts.push(part);
             }
-            this.pathname = '/' + parts.join('/');
+            this.pathname = !network && !m[3] ? '' : '/' + parts.join('/');
             this.hash = m[5] || '';
             this._search = m[4] || '';
             this._skipPath = this.protocol === 'lumen:' && !m[3];
@@ -225,7 +248,11 @@
 
         get href() {
             const prefix =
-                this.protocol === 'blob:' || this.protocol === 'data:' ? this.protocol : this.origin;
+                this.protocol === 'blob:' || this._opaque
+                    ? this.protocol
+                    : this.origin === 'null'
+                      ? this.protocol + '//' + this.host
+                      : this.origin;
             return prefix + (this._skipPath ? '' : this.pathname) + this._search + this.hash;
         }
 

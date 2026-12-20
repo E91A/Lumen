@@ -3,7 +3,7 @@ mod stops;
 #[cfg(test)]
 mod tests;
 
-use super::{style::Length, Bounds, Builder, Item};
+use super::{length::Length, Bounds, Builder, Item};
 use alloc::{boxed::Box, vec::Vec};
 use geometry::{Projection, Radial};
 use serde::Deserialize;
@@ -45,16 +45,14 @@ fn composite(brushes: &[Brush], x: f32, y: f32) -> Color {
     ink
 }
 
-fn sampling(brushes: &[Brush], area: Bounds, radius: u8) -> [usize; 2] {
+fn sampling(brushes: &[Brush], area: Bounds) -> [usize; 2] {
     let w = area.w as usize;
     let h = area.h as usize;
-    if radius == 0 {
-        if brushes.iter().all(|b| b.geometry.constant(0)) {
-            return [1, h.min(STRIP)];
-        }
-        if brushes.iter().all(|b| b.geometry.constant(1)) {
-            return [w.min(STRIP), 1];
-        }
+    if brushes.iter().all(|b| b.geometry.constant(0)) {
+        return [1, h.min(STRIP)];
+    }
+    if brushes.iter().all(|b| b.geometry.constant(1)) {
+        return [w.min(STRIP), 1];
     }
     [w.min(GRID), h.min(GRID)]
 }
@@ -80,7 +78,7 @@ pub(super) fn paint(layers: &[Layer], area: Bounds, radius: u8, out: &mut Builde
     if brushes.is_empty() {
         return Some(());
     }
-    let [nx, ny] = sampling(&brushes, area, radius);
+    let [nx, ny] = sampling(&brushes, area);
     let bytes = nx * ny * 4;
     if !out.raster_fits(area, bytes) {
         let [red, green, blue, a] = composite(&brushes, w * 0.5, h * 0.5).bytes();
@@ -91,19 +89,12 @@ pub(super) fn paint(layers: &[Layer], area: Bounds, radius: u8, out: &mut Builde
             color: u32::from_be_bytes([a, red, green, blue]),
         });
     }
-    let rgba = out.raster_mut(area, nx as u16, ny as u16)?;
-    let corner = f32::from(radius).min(w.min(h) * 0.5);
+    let rgba = out.raster_mut(area.rounded(radius), nx as u16, ny as u16)?;
     for row in 0..ny {
         let y = (row as f32 + 0.5) * h / ny as f32;
-        let dy = (corner - y.min(h - y)).max(0.);
         for col in 0..nx {
             let x = (col as f32 + 0.5) * w / nx as f32;
-            let dx = (corner - x.min(w - x)).max(0.);
-            let pixel = if dx * dx + dy * dy > corner * corner {
-                [0; 4]
-            } else {
-                composite(&brushes, x, y).bytes()
-            };
+            let pixel = composite(&brushes, x, y).bytes();
             let index = (row * nx + col) * 4;
             rgba[index..index + 4].copy_from_slice(&pixel);
         }

@@ -80,5 +80,3 @@
             return new Request(this);
         }
     }
-
-    define('Request', Request);

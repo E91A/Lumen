@@ -51,7 +51,7 @@ impl MediaView<'_> {
 }
 
 pub struct Context<'a> {
-    pub web_frame: &'a [u8],
+    pub web_frame: Option<lumen_page_wire::Frame<'a>>,
     pub apps: &'a [App],
     pub media: MediaView<'a>,
     pub details: &'a [crate::compat::pe::Inspection],

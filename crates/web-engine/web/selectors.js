@@ -53,22 +53,35 @@
         return end === 1 ? null : [text.slice(0, end), text[0], key];
     }
 
+    const scanTokens = Function.call.bind(RegExp.prototype.exec);
+
     function splitOutside(s, separator, combinators = false) {
         const literal = typeof separator === 'string';
-        if (!/[\\"'()[\]]/.test(s))
+        if (!/[\\"'()[\]]/.test(s)) {
+            if (literal && !s.includes(separator)) {
+                const value = s.trim();
+                return value ? [value] : [];
+            }
             return s
                 .split(combinators ? /([>+~])|\s/ : separator)
                 .filter(Boolean)
                 .map(p => p.trim())
                 .filter(Boolean);
+        }
+        const tokens = literal
+            ? /[\\"'()[\],;/]/g
+            : combinators
+              ? /[\\"'()[\]\s>+~]/g
+              : /[\\"'()[\]\s]/g;
         const parts = [];
         let depth = 0,
             quote = '',
             start = 0;
-        for (let i = 0; i < s.length; i++) {
-            const c = s[i];
+        for (let match; (match = scanTokens(tokens, s)); ) {
+            const i = match.index;
+            const c = match[0];
             if (c === '\\') {
-                i = escapeEnd(s, i) - 1;
+                tokens.lastIndex = escapeEnd(s, i);
                 continue;
             }
             if (quote) {
@@ -97,21 +110,48 @@
     }
 
     const sharedClasses = new Map();
+    const emptyClasses = Object.freeze([]);
 
     function classesOf(element) {
-        if (page.scripts) return element.classList.names;
         if (element._classNames) return element._classNames;
         const value = element.className;
+        if (!value) return emptyClasses;
         const cached = sharedClasses.get(value);
         if (cached) return (element._classNames = cached);
         const names = /[\t\n\f\r ]/.test(value)
-            ? Array.from(new Set(value.split(/[\t\n\f\r ]+/).filter(Boolean)))
-            : value
-              ? [value]
-              : [];
+            ? arrayFrom(new Set(value.split(/[\t\n\f\r ]+/).filter(Boolean)))
+            : [value];
+        Object.freeze(names);
         if (sharedClasses.size < 768 && value.length <= 128) sharedClasses.set(value, names);
         element._classNames = names;
         return names;
+    }
+
+    const universalSelector = () => true;
+
+    function compoundTest(tests) {
+        if (!tests.length) return universalSelector;
+        if (tests.length === 1) return tests[0];
+        if (tests.length === 2) {
+            const first = tests[0],
+                second = tests[1];
+            return (e, scope, memo) => first(e, scope, memo) && second(e, scope, memo);
+        }
+        return (e, scope, memo) => {
+            for (let i = 0; i < tests.length; i++) if (!tests[i](e, scope, memo)) return false;
+            return true;
+        };
+    }
+
+    function alternativesTest(options) {
+        if (!options.every(option => option.parts.length === 1))
+            return (e, scope, memo) => matchesAny(e, options, scope, memo);
+        if (options.length === 1) return options[0].parts[0].ok;
+        const tests = options.map(option => option.parts[0].ok);
+        return (e, scope, memo) => {
+            for (let i = 0; i < tests.length; i++) if (tests[i](e, scope, memo)) return true;
+            return false;
+        };
     }
 
     function compound(source, depth) {
@@ -141,7 +181,7 @@
                 /^\[\s*([\w:-]+)\s*(?:([~^$*|]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\s\]]+))\s*)?\]/.exec(
                     source
                 );
-            const pseudo = /^:([a-z-]+)(?:\(([^()]*)\))?/i.exec(source);
+            const pseudo = pseudoToken(source);
             if (ident) {
                 const [, type, key] = ident;
                 if (type === '#' || index[0] !== '#') index = type + key;
@@ -179,8 +219,16 @@
             } else if (pseudo) {
                 const key = pseudo[1].toLowerCase(),
                     arg = pseudo[2];
+                if (
+                    arg !== undefined &&
+                    !/^(?:not|is|has|where|nth-(?:last-)?(?:child|of-type))$/.test(key)
+                )
+                    return null;
                 let score = 100;
                 switch (key) {
+                    case 'scope':
+                        tests.push((e, scope) => e === (scope ?? nodeDocument(e).documentElement));
+                        break;
                     case 'defined':
                         tests.push(isDefined);
                         break;
@@ -207,13 +255,12 @@
                         tests.push(e => e.parentNode?.childElementCount === 1);
                         break;
                     case 'empty':
-                        tests.push(
-                            e =>
-                                !e.childNodes.some(
-                                    child =>
-                                        child.nodeType === 1 || (child.nodeType === 3 && child.length)
-                                )
-                        );
+                        tests.push(e => {
+                            if (e === document.head) page.headSensitive = true;
+                            return !e.childNodes.some(
+                                child => child.nodeType === 1 || (child.nodeType === 3 && child.length)
+                            );
+                        });
                         break;
                     case 'enabled':
                         tests.push(e => canDisable(e) && !controlDisabled(e));
@@ -240,20 +287,30 @@
                         tests.push(e => includesHost(e, focusTarget));
                         break;
                     case 'nth-child':
+                    case 'nth-last-child':
+                    case 'first-of-type':
+                    case 'last-of-type':
+                    case 'only-of-type':
+                    case 'nth-of-type':
+                    case 'nth-last-of-type': {
+                        const position = positionTest(key, arg, depth);
+                        if (!position) return null;
+                        score = position.score;
+                        tests.push(position.ok);
+                        break;
+                    }
+                    case 'has': {
+                        if (depth > 2 || !arg || /:has\(/i.test(arg)) return null;
+                        const options = selectors(arg, depth + 1, null, true);
+                        if (!options.length) return null;
+                        score = Math.max(...options.map(option => option.weight));
                         tests.push(e => {
-                            if (!e.parentNode) return false;
-                            let n = 1;
-                            for (const child of e.parentNode.childNodes) {
-                                if (child === e) break;
-                                if (child.nodeType === 1) n++;
-                            }
-                            return arg === 'even'
-                                ? n % 2 === 0
-                                : arg === 'odd'
-                                  ? n % 2 === 1
-                                  : n === Number(arg);
+                            if (e === document.documentElement || e === document.head)
+                                page.headSensitive = true;
+                            return matchesRelative(e, options);
                         });
                         break;
+                    }
                     case 'not':
                     case 'is':
                     case 'where': {
@@ -269,10 +326,11 @@
                                     keys.size <= 12 &&
                                     (!alternatives || keys.size < alternatives.length)
                                 )
-                                    alternatives = Array.from(keys);
+                                    alternatives = arrayFrom(keys);
                             }
                         }
-                        tests.push(e => matchesAny(e, options) !== (key === 'not'));
+                        const test = alternativesTest(options);
+                        tests.push(key === 'not' ? (e, scope, memo) => !test(e, scope, memo) : test);
                         break;
                     }
                     default:
@@ -283,17 +341,11 @@
             } else return null;
         }
         if (source.length || (!tag && !tests.length)) return null;
-        const ok =
-            tests.length === 1
-                ? tests[0]
-                : e => {
-                      for (const test of tests) if (!test(e)) return false;
-                      return true;
-                  };
+        const ok = compoundTest(tests);
         return { weight, index, alternatives: index === '*' ? alternatives : undefined, required, ok };
     }
 
-    function selectors(input, depth = 0, cache = null) {
+    function selectors(input, depth = 0, cache = null, relative = false) {
         const result = [];
         for (const raw of splitOutside(String(input), ',').slice(0, 32)) {
             if (raw.length > 384) continue;
@@ -307,6 +359,10 @@
             const tokens = splitOutside(raw, /\s/, true);
             for (const token of tokens) {
                 if (['>', '+', '~'].includes(token)) {
+                    if (relation !== ' ' || (!relative && !parts.length)) {
+                        valid = false;
+                        break;
+                    }
                     relation = token;
                     continue;
                 }
@@ -317,7 +373,7 @@
                         token
                     )
                 )
-                    dynamic = 1;
+                    dynamic = /:(?:has|nth-(?:last-)?child)\(/i.test(token) ? 2 : 1;
                 let simple = cache?.get(token);
                 if (simple === undefined) {
                     simple = compound(token, depth);
@@ -335,26 +391,70 @@
                 relation = ' ';
                 weight += simple.weight;
             }
-            if (valid && parts.length) result.push({ weight, parts, index, dynamic, alternatives });
+            if (valid && parts.length && relation === ' ')
+                result.push({ weight, parts, index, dynamic, alternatives });
         }
         return result;
     }
 
-    function matches(element, selector) {
-        const parts = selector.parts;
-        let e = element;
-        if (!e || !parts[parts.length - 1].ok(e)) return false;
-        for (let i = parts.length - 2; i >= 0; i--) {
-            const kind = parts[i + 1].relation;
-            const sibling = kind === '+' || kind === '~';
-            const test = parts[i].ok;
-            e = sibling ? e.previousElementSibling : e.parentElement;
-            if (kind === ' ' || kind === '~') {
-                while (e && !test(e)) e = sibling ? e.previousElementSibling : e.parentElement;
-                if (!e) return false;
-            } else if (!e || !test(e)) return false;
+    function ancestorMatch(element, test, memo) {
+        const first = element.parentElement;
+        if (!first) return false;
+        let results = memo.tables.get(test);
+        if (!results && memo.tables.size < 96) {
+            results = new Uint8Array((Math.min(lastId, LIMIT.nodes) >>> 2) + 1);
+            memo.tables.set(test, results);
         }
-        return true;
+        let index = 0;
+        let matched = false;
+        let depth = 0;
+        for (let p = first; p && depth++ <= LIMIT.depth; p = p.parentElement) {
+            if (results) {
+                const id = memo.ids.get(p);
+                if (id) {
+                    const previous = (results[id >>> 2] >>> ((id & 3) * 2)) & 3;
+                    if (previous) {
+                        if (p === first) return previous === 2;
+                        matched = previous === 2;
+                        break;
+                    }
+                    if (p === first) index = id;
+                } else if (p === first && memo.count < LIMIT.nodes) {
+                    index = ++memo.count;
+                    memo.ids.set(first, index);
+                }
+            }
+            if (test(p, undefined, memo)) {
+                matched = true;
+                break;
+            }
+        }
+        if (index) results[index >>> 2] |= (matched ? 2 : 1) << ((index & 3) * 2);
+        return matched;
     }
 
-    const matchesAny = (e, list) => list.some(s => matches(e, s));
+    function matches(element, selector, scope, memo) {
+        const parts = selector.parts;
+        if (!element || !parts[parts.length - 1].ok(element, scope, memo)) return false;
+        if (parts.length === 1) return true;
+        if (parts.length === 2) {
+            const relation = parts[1].relation;
+            if (relation === '>') {
+                const parent = element.parentElement;
+                return !!parent && parts[0].ok(parent, scope, memo);
+            }
+            if (relation === ' ') {
+                if (memo && !scope) return ancestorMatch(element, parts[0].ok, memo);
+                let depth = 0;
+                for (let p = element.parentElement; p && depth++ <= LIMIT.depth; p = p.parentElement)
+                    if (parts[0].ok(p, scope)) return true;
+                return false;
+            }
+        }
+        return matchesChain(element, parts, scope);
+    }
+
+    function matchesAny(e, list, scope, memo) {
+        for (let i = 0; i < list.length; i++) if (matches(e, list[i], scope, memo)) return true;
+        return false;
+    }

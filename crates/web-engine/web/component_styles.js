@@ -26,11 +26,15 @@
         return { bucket: scope.rules, source: tokens.slice(start).join(' '), guard, direct };
     }
 
-    function constrainToHost(rule, host, guard, direct) {
+    function constrainToHost(rule, guard, direct) {
         const first = rule.parts[0];
         const test = first.ok;
-        const root = shadowByHost.get(host);
-        first.ok = el => (!direct || el.parentNode === root) && test(el) && guard.ok(host);
+        first.ok = (el, scope, memo) => {
+            if (!test(el, scope, memo)) return false;
+            const root = direct ? el.parentNode : treeRoot(el);
+            const owner = shadowByRoot.get(root);
+            return !!owner && guard.ok(owner.host);
+        };
         rule.weight += 100 + guard.weight;
         rule.dynamic = 2;
     }
@@ -46,7 +50,7 @@
                     page.incomplete = true;
                     return;
                 }
-                if (guard) constrainToHost(rule, scope.host, guard, direct);
+                if (guard) constrainToHost(rule, guard, direct);
                 const entry = { rule, declarations, media, order: styleOrder++ };
                 styles.push(entry);
                 bucket.push(entry);
@@ -56,6 +60,9 @@
     }
 
     function refreshComponents() {
+        const compiled = new Map();
+        const parts = new Map();
+        let retained = 0;
         walkTree(document, node => {
             const scope = shadowByRoot.get(node);
             if (!scope) return;
@@ -63,7 +70,6 @@
             scope.hostRules = [];
             scope.slotRules = [];
             const group = { scope, count: 0 };
-            const parts = new Map();
 
             function add(sheet, media) {
                 if (!sheet || sheet.disabled || group.count >= 192 || styles.length >= LIMIT.styles)
@@ -73,7 +79,41 @@
                     page.incomplete = true;
                     return;
                 }
+                const share = !media && !sheet.href;
+                const cached = share && compiled.get(text);
+                if (
+                    cached &&
+                    group.count + cached.entries.length <= 192 &&
+                    styles.length + cached.entries.length <= LIMIT.styles
+                ) {
+                    styles.push(...cached.entries);
+                    scope.rules.push(...cached.rules);
+                    scope.hostRules.push(...cached.hostRules);
+                    scope.slotRules.push(...cached.slotRules);
+                    group.count += cached.entries.length;
+                    return;
+                }
+                const start = styles.length;
+                const local = scope.rules.length;
+                const host = scope.hostRules.length;
+                const slotted = scope.slotRules.length;
                 addStyle(text, media ? [media] : [], 0, sheet.href, parts, group);
+                if (
+                    share &&
+                    !cached &&
+                    group.count < 192 &&
+                    styles.length < LIMIT.styles &&
+                    compiled.size < 32 &&
+                    retained + text.length <= 128 * 1024
+                ) {
+                    compiled.set(text, {
+                        entries: styles.slice(start),
+                        rules: scope.rules.slice(local),
+                        hostRules: scope.hostRules.slice(host),
+                        slotRules: scope.slotRules.slice(slotted),
+                    });
+                    retained += text.length;
+                }
             }
 
             for (const el of node.querySelectorAll('style,link')) {

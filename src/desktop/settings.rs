@@ -24,7 +24,7 @@ pub fn draw(v: &mut View<'_, '_>, area: Rect, p: Preferences, ctx: &Context<'_>)
         false,
     );
     let step = (r.w + 14) / 3;
-    let height = (r.h - 225).clamp(98, 143);
+    let height = (r.h - 276).clamp(88, 143);
     for (i, name) in wallpaper::NAMES.iter().enumerate() {
         let tile = r.at(i as i32 * step, 38, step - 14, height);
         let hot = v.bind(tile, Action::Wallpaper(i as u8));
@@ -63,6 +63,13 @@ pub fn draw(v: &mut View<'_, '_>, area: Rect, p: Preferences, ctx: &Context<'_>)
         ("Window theme", "Light", "Dark", p.dark, Action::Theme),
         ("Keyboard", "US", "FR", p.french, Action::Keyboard),
         (
+            "Web language",
+            "English",
+            "Français",
+            p.web_french,
+            Action::WebLanguage,
+        ),
+        (
             "File spacing",
             "Standard",
             "Compact",
@@ -73,10 +80,10 @@ pub fn draw(v: &mut View<'_, '_>, area: Rect, p: Preferences, ctx: &Context<'_>)
     .into_iter()
     .enumerate()
     {
-        let row = r.at(0, top + i as i32 * 53, r.w, 53);
+        let row = r.at(0, top + i as i32 * 44, r.w, 44);
         v.c.fill(row.at(0, 0, row.w, 1), t.line);
-        v.c.text(row.x, row.y + 16, label, Font::Strong, t.ink);
-        let controls = row.at(row.w - 180, 8, 180, 36);
+        v.c.text(row.x, row.y + 12, label, Font::Strong, t.ink);
+        let controls = row.at(row.w - 180, 4, 180, 36);
         v.c.round(controls, 9, t.control);
         v.option(
             controls.at(3, 3, 86, 30),
@@ -96,7 +103,7 @@ pub fn draw(v: &mut View<'_, '_>, area: Rect, p: Preferences, ctx: &Context<'_>)
     } else {
         "Profile disk offline. Changes last for this session."
     };
-    if top + 188 < r.h + 12 {
+    if top + 198 <= r.h {
         v.c.text(r.x, r.bottom() - 11, status, Font::Small, t.muted);
     }
 }

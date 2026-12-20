@@ -53,7 +53,7 @@ impl Desktop {
             return;
         }
         let target = regions.hit(self.pointer);
-        if !ctx.web_frame.is_empty() {
+        if ctx.web_frame.is_some() {
             let area = super::chrome::content(self.windows.window(super::App::Browser).bounds);
             let here = target.is_some_and(|t| t.action == Action::Web(super::browser::Web::Page));
             if self

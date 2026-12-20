@@ -78,7 +78,7 @@ impl Flow {
                         continue;
                     }
                     if c == ' ' && !node.preserve {
-                        gap = font::advance(s.font, ' ');
+                        gap = font::spaced(s.font, ' ', s.spacing);
                         continue;
                     }
                     if c == '\0' {
@@ -88,7 +88,7 @@ impl Flow {
                 if word.width == 0 {
                     word.begin = index;
                 }
-                let advance = font::advance(s.font, c);
+                let advance = font::spaced(s.font, c, s.spacing);
                 word.width += advance;
                 if c == ' ' && node.preserve && !node.nowrap {
                     word.hanging += advance;
@@ -224,13 +224,7 @@ impl Flow {
         self.lines(node, area.w, |words, width, top, height| {
             let y = area.y + centered + top;
             let spare = area.w - (width + 32) / 64;
-            let mut x = area.x
-                + match node.align.as_str() {
-                    "center" => spare / 2,
-                    "right" | "end" => spare,
-                    _ => 0,
-                }
-                .max(0);
+            let mut x = area.x + node.align.offset(spare);
             let mut i = 0;
             while i < words.len() {
                 let first = words[i];
@@ -257,7 +251,11 @@ impl Flow {
                 let span_width = ((advance + 32) / 64).max(1);
                 let label = s.text.get(first.begin..end)?;
                 let clip = span_width.min(area.x + area.w - x);
-                if clip > 0 && (-8192..=8192).contains(&x) && (-8192..=119800).contains(&y) {
+                if !s.concealed
+                    && clip > 0
+                    && (-8192..=8192).contains(&x)
+                    && (-8192..=119800).contains(&y)
+                {
                     let bounds = Bounds {
                         x,
                         y,
@@ -273,15 +271,18 @@ impl Flow {
                     }
                     let left = i32::from(first.left);
                     let right = i32::from(words[i - 1].right);
+                    let overhang = (3 - i32::from(s.spacing)).max(0) / 4;
+                    let room = (area.x + area.w - x - bounds.w).clamp(0, 8192 - bounds.w);
                     let ink = Bounds {
                         x: x + left,
-                        w: (bounds.w - left).min(span_width - left - right),
+                        w: (bounds.w - left).min(span_width - left - right) + overhang.min(room),
                         ..bounds
                     };
                     if ink.w > 0 && ink.x <= 8192 {
                         out.push(Item::Text {
                             area: ink,
                             font: s.font.min(font::LAST),
+                            spacing: s.spacing,
                             color: s.color,
                             label,
                         })?;

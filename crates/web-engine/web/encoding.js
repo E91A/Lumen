@@ -1,3 +1,5 @@
+    const scalarString = Function.call.bind(String.prototype.toWellFormed);
+
     class TextEncoder {
         get encoding() {
             return 'utf-8';
@@ -26,6 +28,8 @@
 
         encode(input = '') {
             const s = String(input);
+            if (s.length >= 256 && s.length <= 1024 * 1024 && port.encodeUTF8)
+                return port.encodeUTF8(scalarString(s));
             const out = new Uint8Array(/^[\x00-\x7f]*$/.test(s) ? s.length : s.length * 3);
             const { written } = this.encodeInto(s, out);
             return written === out.length ? out : out.slice(0, written);
@@ -70,6 +74,16 @@
                   ? new Uint8Array(input)
                   : null;
             if (!view) throw new TypeError('Expected an array buffer');
+            const stream = !!options?.stream;
+            if (!this._needed && view.length >= 256 && view.length <= 1024 * 1024 && port.decodeUTF8) {
+                const text = port.decodeUTF8(view);
+                if (text !== undefined) {
+                    const skip = this._first && !this._ignore && text.charCodeAt(0) === 0xfeff;
+                    this._first = false;
+                    if (!stream) this._reset();
+                    return skip ? text.slice(1) : text;
+                }
+            }
             let out = '';
             const emit = cp => {
                 if (cp !== 0xfeff || !this._first || this._ignore) out += String.fromCodePoint(cp);
@@ -107,7 +121,7 @@
                     if (b === 0xf4) this._max = 0x8f;
                 }
             }
-            if (!options.stream) {
+            if (!stream) {
                 if (this._needed) error();
                 this._reset();
             }

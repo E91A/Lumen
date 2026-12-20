@@ -4,81 +4,61 @@
         }
     }
 
+    const datasetOwners = new WeakMap();
+
+    function dataAttribute(key) {
+        return 'data-' + hyphen(key);
+    }
+
+    const datasetHandler = {
+        get(target, key) {
+            if (typeof key !== 'string') return target[key];
+            return datasetOwners.get(target).getAttribute(dataAttribute(key)) ?? target[key];
+        },
+        set(target, key, value) {
+            if (typeof key !== 'string') return Reflect.set(target, key, value);
+            if (/-[a-z]/.test(key)) throw new SyntaxError('Invalid dataset key');
+            datasetOwners.get(target).setAttribute(dataAttribute(key), value);
+            return true;
+        },
+        has(target, key) {
+            return (
+                key in target ||
+                (typeof key === 'string' && datasetOwners.get(target).hasAttribute(dataAttribute(key)))
+            );
+        },
+        ownKeys(target) {
+            return [
+                ...Reflect.ownKeys(target),
+                ...Object.keys(datasetOwners.get(target)._attributes)
+                    .filter(k => k.startsWith('data-'))
+                    .map(k => camel(k.slice(5))),
+            ];
+        },
+        deleteProperty(target, key) {
+            const owner = datasetOwners.get(target);
+            if (typeof key !== 'string' || !owner.hasAttribute(dataAttribute(key)))
+                return Reflect.deleteProperty(target, key);
+            owner.removeAttribute(dataAttribute(key));
+            return true;
+        },
+        getOwnPropertyDescriptor(target, key) {
+            if (typeof key === 'string') {
+                const value = datasetOwners.get(target).getAttribute(dataAttribute(key));
+                if (value !== null)
+                    return { configurable: true, enumerable: true, writable: true, value };
+            }
+            return Reflect.getOwnPropertyDescriptor(target, key);
+        },
+    };
+
     function datasetFor(el) {
-        const name = k => 'data-' + hyphen(k);
-        const present = k => typeof k === 'string' && el.hasAttribute(name(k));
-        return new Proxy(new DOMStringMap(), {
-            get(target, k) {
-                return present(k) ? el.getAttribute(name(k)) : target[k];
-            },
-            set(target, k, v) {
-                if (typeof k !== 'string') return Reflect.set(target, k, v);
-                if (/-[a-z]/.test(k)) throw new SyntaxError('Invalid dataset key');
-                el.setAttribute(name(k), v);
-                return true;
-            },
-            has(target, k) {
-                return present(k) || k in target;
-            },
-            ownKeys(target) {
-                return [
-                    ...Reflect.ownKeys(target),
-                    ...Object.keys(el._attributes)
-                        .filter(k => k.startsWith('data-'))
-                        .map(k => camel(k.slice(5))),
-                ];
-            },
-            deleteProperty(target, k) {
-                if (!present(k)) return Reflect.deleteProperty(target, k);
-                el.removeAttribute(name(k));
-                return true;
-            },
-            getOwnPropertyDescriptor(target, k) {
-                if (!present(k)) return Reflect.getOwnPropertyDescriptor(target, k);
-                return {
-                    configurable: true,
-                    enumerable: true,
-                    writable: true,
-                    value: el.getAttribute(name(k)),
-                };
-            },
-        });
+        const target = new DOMStringMap();
+        datasetOwners.set(target, el);
+        return new Proxy(target, datasetHandler);
     }
 
-    class NodeList extends Array {
-        item(index) {
-            return this[Number(index)] || null;
-        }
-    }
-    class HTMLCollection extends NodeList {
-        namedItem(name) {
-            return this.find(el => el.id === String(name) || el.name === String(name)) || null;
-        }
-    }
-
-    function liveCollection(read, cache = new HTMLCollection()) {
-        let version = -1;
-        return new Proxy(cache, {
-            get(target, key) {
-                if (version !== page.version) {
-                    const all = read();
-                    cache.length = 0;
-                    for (const item of all) cache.push(item);
-                    version = page.version;
-                }
-                if (
-                    target instanceof HTMLCollection &&
-                    typeof key === 'string' &&
-                    !(key in target) &&
-                    !/^\d+$/.test(key)
-                )
-                    return target.namedItem(key) || undefined;
-                return target[key];
-            },
-        });
-    }
-
-    class HTMLScriptElement extends Element {
+    class HTMLScriptElement extends HTMLElement {
         get text() {
             return this.textContent;
         }
@@ -91,10 +71,10 @@
             return ['classic', 'module', 'importmap'].includes(type);
         }
     }
-    class HTMLStyleElement extends Element {}
-    class HTMLLinkElement extends Element {}
-    class HTMLFormElement extends Element {}
-    class HTMLIFrameElement extends Element {
+    class HTMLStyleElement extends HTMLElement {}
+    class HTMLLinkElement extends HTMLElement {}
+    class HTMLFormElement extends HTMLElement {}
+    class HTMLIFrameElement extends HTMLElement {
         get contentWindow() {
             return null;
         }
@@ -103,17 +83,74 @@
             return null;
         }
     }
-    class HTMLDivElement extends Element {}
-    class HTMLSpanElement extends Element {}
-    class HTMLTextAreaElement extends Element {}
-    class HTMLImageElement extends Element {}
-    class HTMLCanvasElement extends Element {}
-    class HTMLLabelElement extends Element {
+    class HTMLDivElement extends HTMLElement {}
+    class HTMLSpanElement extends HTMLElement {}
+    class HTMLTextAreaElement extends HTMLElement {}
+    class HTMLImageElement extends HTMLElement {}
+    class HTMLMediaElement extends HTMLElement {
+        get paused() {
+            return true;
+        }
+
+        get readyState() {
+            return 0;
+        }
+
+        get currentSrc() {
+            return '';
+        }
+
+        canPlayType() {
+            return '';
+        }
+
+        play() {
+            return Promise.reject(new DOMException('Playback unavailable', 'NotSupportedError'));
+        }
+
+        pause() {}
+    }
+
+    class HTMLAudioElement extends HTMLMediaElement {}
+    class HTMLVideoElement extends HTMLMediaElement {
+        get poster() {
+            const value = this.getAttribute('poster');
+            return value ? URL.parse(value, this.baseURI)?.href || value : '';
+        }
+
+        set poster(value) {
+            this.setAttribute('poster', value);
+        }
+    }
+
+    class HTMLCanvasElement extends HTMLElement {
+        get width() {
+            return canvasSize(this, 'width', 300);
+        }
+
+        set width(n) {
+            this.setAttribute('width', Number(n) >>> 0);
+        }
+
+        get height() {
+            return canvasSize(this, 'height', 150);
+        }
+
+        set height(n) {
+            this.setAttribute('height', Number(n) >>> 0);
+        }
+
+        getContext(type, options) {
+            return context2D(this, type, options);
+        }
+    }
+
+    class HTMLLabelElement extends HTMLElement {
         get control() {
             return labeledControl(this);
         }
     }
-    class HTMLInputElement extends Element {
+    class HTMLInputElement extends HTMLElement {
         get indeterminate() {
             return !!this._indeterminate;
         }
@@ -127,7 +164,7 @@
         constructor(name) {
             super(name);
             this._ns = svgNamespace;
-            this.nodeName = this.tagName = String(name);
+            this.nodeName = String(name);
         }
 
         get ownerSVGElement() {
@@ -135,13 +172,20 @@
         }
     }
     class SVGSVGElement extends SVGElement {}
+    class SVGAElement extends SVGElement {
+        get href() {
+            const value = this.getAttribute('href') || this.getAttribute('xlink:href') || '';
+            return { baseVal: value, animVal: value };
+        }
+    }
 
     function makeVector(name) {
+        if (String(name) === 'a') return new SVGAElement(name);
         return String(name) === 'svg' ? new SVGSVGElement(name) : new SVGElement(name);
     }
 
-    class HTMLButtonElement extends Element {}
-    class HTMLAnchorElement extends Element {
+    class HTMLButtonElement extends HTMLElement {}
+    class HTMLAnchorElement extends HTMLElement {
         get text() {
             return this.textContent;
         }
@@ -150,7 +194,20 @@
             this.textContent = value;
         }
     }
-    class HTMLAreaElement extends Element {}
+    class HTMLAreaElement extends HTMLElement {}
+
+    for (const element of [HTMLAnchorElement, HTMLLinkElement]) {
+        Object.defineProperty(element.prototype, 'hreflang', {
+            configurable: true,
+            enumerable: true,
+            get() {
+                return this.getAttribute('hreflang') || '';
+            },
+            set(value) {
+                this.setAttribute('hreflang', value);
+            },
+        });
+    }
 
     for (const element of [HTMLAnchorElement, HTMLAreaElement, HTMLLinkElement]) {
         Object.defineProperty(element.prototype, 'relList', {
@@ -171,7 +228,7 @@
             return walk(this, n => !(n.nodeType === 1 && n.id === String(id)));
         }
     }
-    class HTMLTemplateElement extends Element {
+    class HTMLTemplateElement extends HTMLElement {
         constructor() {
             super('template');
             this.content = new DocumentFragment();
@@ -211,6 +268,8 @@
         select: HTMLSelectElement,
         option: HTMLOptionElement,
         img: HTMLImageElement,
+        audio: HTMLAudioElement,
+        video: HTMLVideoElement,
         canvas: HTMLCanvasElement,
         svg: SVGSVGElement,
         a: HTMLAnchorElement,
@@ -220,19 +279,21 @@
 
     function makeElement(tag) {
         const name = String(tag).toLowerCase(),
-            type = constructors[name] || Element;
+            type = constructors[name] || HTMLElement;
         return new type(name);
     }
 
     for (const cls of [
         DOMStringMap,
+        HTMLMediaElement,
         SVGElement,
+        SVGAElement,
         NodeList,
         HTMLCollection,
         DocumentFragment,
         ...Object.values(constructors),
     ])
-        define(cls.name, cls);
+        defineInterface(cls);
 
     const attributeName = (ns, key) =>
         ns === 'http://www.w3.org/1999/xlink' ? 'xlink:' + String(key).split(':').pop() : String(key);
@@ -245,6 +306,25 @@
             'input',
             'change',
             'click',
+            'mousedown',
+            'mouseup',
+            'mousemove',
+            'mouseover',
+            'mouseout',
+            'mouseenter',
+            'mouseleave',
+            'pointerdown',
+            'pointerup',
+            'pointermove',
+            'pointerover',
+            'pointerout',
+            'pointerenter',
+            'pointerleave',
+            'pointercancel',
+            'gotpointercapture',
+            'lostpointercapture',
+            'focusin',
+            'focusout',
             'blur',
             'focus',
             'submit',
@@ -338,7 +418,7 @@
                 return el.getAttribute(name);
             },
             set nodeValue(v) {
-                el.setAttribute(name, v);
+                el.setAttribute(name, v ?? '');
             },
         };
     }

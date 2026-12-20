@@ -1,19 +1,18 @@
     function cssBlockEnd(text, start) {
         const first = text.indexOf('}', start + 1);
         if (first < 0 || !/[\\{"']/.test(text.slice(start + 1, first))) return first;
+        const tokens = /[\\{}'"]/g;
+        tokens.lastIndex = start + 1;
         let braces = 1,
             quote = '';
-        for (let i = start + 1; i < text.length; i++) {
-            const c = text[i];
-            if (c === '\\') {
-                i++;
-                continue;
-            }
-            if (quote) {
+        for (let match; (match = scanTokens(tokens, text)); ) {
+            const c = match[0];
+            if (c === '\\') tokens.lastIndex++;
+            else if (quote) {
                 if (c === quote) quote = '';
             } else if (c === '"' || c === "'") quote = c;
             else if (c === '{') braces++;
-            else if (c === '}' && !--braces) return i;
+            else if (!--braces) return match.index;
         }
         return -1;
     }
@@ -86,6 +85,7 @@
                 let child = selector,
                     media = outer;
                 if (/^@media\b/i.test(name)) media = [...outer, name.slice(6).trim()];
+                else if (/^@container\b/i.test(name)) media = [...outer, containerQuery(name)];
                 else if (/^@supports\b/i.test(name)) {
                     if (!supported(name.slice(9))) continue;
                 } else if (!/^@layer\b/i.test(name)) {

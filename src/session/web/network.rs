@@ -1,4 +1,4 @@
-use super::{log, text, Arena, BrowserService, Desktop, Failure, KernelMap, Network};
+use super::{log, text, Arena, BrowserService, Desktop, Failure, KernelMap, Network, RequestClass};
 
 impl BrowserService {
     pub fn network(
@@ -16,8 +16,7 @@ impl BrowserService {
         };
         let revision = desktop.web_viewport().map(|v| v.revision);
         if self.view.is_some_and(|v| Some(v.revision) != revision) {
-            self.ticket = None;
-
+            self.tickets.fill(None);
             net.cancel();
         }
         if self.navigating && !desktop.web_loading() {
@@ -29,13 +28,16 @@ impl BrowserService {
             if op != "HELLO" {
                 self.navigating = op.starts_with("GET ");
             }
-            if !net.request(op, arena) {
+            if !net.request(op, arena, desktop.profile.preferences.web_french) {
                 self.navigating = false;
                 desktop.web_result("ERROR\tWeb access is unavailable.");
             }
         }
         net.release_idle(arena);
         let native = net.heap_kib() != 0;
+        if self.inbox.bytes().is_some() && self.tickets.iter().any(Option::is_some) {
+            return;
+        }
         if let Some(response) = net.poll() {
             if let Err(failure) = self.response(desktop, response, arena, kernel, native) {
                 net.cancel();
@@ -69,7 +71,47 @@ impl BrowserService {
             desktop.web_result(packet);
             return Ok(());
         }
-        if let Some(ticket) = self.ticket.take() {
+        let slot = self
+            .tickets
+            .get_mut(delivery.slot)
+            .ok_or(Failure::Protocol)?;
+        if let Some((ticket, class)) = slot.take() {
+            let allowed = match class {
+                RequestClass::Ordinary | RequestClass::Stylesheet => true,
+                RequestClass::Module => {
+                    native && self.budget.receive_module(kind, body, delivery.payload)
+                }
+                RequestClass::Library => {
+                    native && self.budget.receive_library(kind, body, delivery.payload)
+                }
+                RequestClass::Catalog => {
+                    native && self.budget.receive_catalog(kind, body, delivery.payload)
+                }
+                RequestClass::ComponentStyle => {
+                    native && self.budget.receive_style(kind, body, delivery.payload)
+                }
+                RequestClass::Icon => {
+                    native
+                        && self
+                            .budget
+                            .receive_icon(kind, field, delivery.payload.len())
+                }
+                RequestClass::Thumbnail => {
+                    native
+                        && self
+                            .budget
+                            .receive_thumbnail(kind, field, delivery.payload.len())
+                }
+            };
+            if !allowed && (kind == "BINARY" || field == "1") {
+                if cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
+                    log!("WEB request failure=budget class={:?}", class);
+                }
+                let header = text!(64, "RESOURCE\t{}\t0\n", ticket);
+                self.inbox.put(arena, header.as_str(), &[])?;
+                log!("WEB subresource=false");
+                return Ok(());
+            }
             if native
                 && kind == "BINARY"
                 && matches!(
@@ -102,8 +144,16 @@ impl BrowserService {
                 }
                 return Ok(());
             }
-            let ok = kind == "RESOURCE" && field == "1";
-            let header = text!(64, "RESOURCE\t{}\t{}\n", ticket, u8::from(ok));
+            let json = native
+                && kind == "RESOURCE"
+                && field == "1\tapplication/json"
+                && class == RequestClass::Ordinary;
+            let ok = json || kind == "RESOURCE" && field == "1";
+            let header = if json {
+                text!(64, "RESOURCE\t{}\t1\tapplication/json\n", ticket)
+            } else {
+                text!(64, "RESOURCE\t{}\t{}\n", ticket, u8::from(ok))
+            };
             self.inbox.put(
                 arena,
                 header.as_str(),
@@ -208,7 +258,7 @@ impl BrowserService {
 
 pub(super) fn diagnostic(message: &str) {
     let mut fields = message.split_ascii_whitespace().skip(1);
-    let mut counts = [0u16; 10];
+    let mut counts = [0u16; 13];
     for count in &mut counts {
         let Some(value) = fields.next().and_then(|s| s.parse::<u16>().ok()) else {
             return;
@@ -216,9 +266,10 @@ pub(super) fn diagnostic(message: &str) {
         *count = value;
     }
     if fields.next().is_none() {
-        let [ok, missing, reference, kind, other, css, blocked, links, index, reason] = counts;
+        let [ok, missing, reference, kind, other, css, blocked, links, index, reason, modules, rejected, stage] =
+            counts;
         log!(
-            "WEB assets js={} missing={} ref={} type={} other={} css={} unavailable={} links={} first={} class={}",
+            "WEB assets js={} missing={} ref={} type={} other={} css={} unavailable={} links={} first={} class={} modules={} rejected={} stage={}",
             ok,
             missing,
             reference,
@@ -228,7 +279,10 @@ pub(super) fn diagnostic(message: &str) {
             blocked,
             links,
             index,
-            reason
+            reason,
+            modules,
+            rejected,
+            stage
         );
     }
 }

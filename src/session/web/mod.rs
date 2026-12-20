@@ -4,6 +4,7 @@ mod inbox;
 mod metrics;
 mod network;
 mod source;
+mod surface;
 mod worker;
 
 use crate::{
@@ -17,6 +18,7 @@ use lumen::{
     desktop::{Desktop, PageInput, PageSource, Viewport},
     text,
 };
+use lumen_internet::{RequestClass, ResourceBudget, TRANSFERS};
 use lumen_page_wire::Frame;
 use worker::{Trap, Worker};
 
@@ -63,12 +65,9 @@ pub(super) struct BrowserService {
     inbox: Inbox,
     source: source::Source,
     timer: Option<u64>,
-    backing: Option<&'static mut [u8]>,
-    length: usize,
-    frames: u64,
-    ticket: Option<u32>,
-    requests: u8,
-    attempts: u8,
+    surface: surface::Surface,
+    tickets: [Option<(u32, RequestClass)>; TRANSFERS],
+    budget: ResourceBudget,
     navigating: bool,
     activation: bool,
 }
@@ -81,19 +80,16 @@ impl BrowserService {
             inbox: Inbox::default(),
             source: source::Source::default(),
             timer: None,
-            backing: None,
-            length: 0,
-            frames: 0,
-            ticket: None,
-            requests: 0,
-            attempts: 0,
+            surface: surface::Surface::default(),
+            tickets: [None; TRANSFERS],
+            budget: ResourceBudget::default(),
             navigating: false,
             activation: false,
         }
     }
 
     pub fn backing_kib(&self) -> usize {
-        let frame = self.backing.as_deref().map_or(0, <[u8]>::len);
+        let frame = self.surface.capacity();
         (self.worker.backing_bytes() + frame + self.inbox.capacity() + self.source.capacity())
             / 1024
     }
@@ -102,8 +98,8 @@ impl BrowserService {
         self.worker.ready()
     }
 
-    pub fn display(&self) -> &[u8] {
-        self.backing.as_deref().map_or(&[], |b| &b[..self.length])
+    pub fn display(&self) -> Option<Frame<'_>> {
+        self.surface.frame()
     }
 
     pub fn close(&mut self, arena: &mut Arena) {
@@ -111,15 +107,10 @@ impl BrowserService {
         self.worker.stop(arena);
         self.inbox.clear(arena);
         self.source.clear(arena);
-        if let Some(backing) = self.backing.take() {
-            arena.release(backing);
-        }
-        self.length = 0;
-        self.frames = 0;
+        self.surface.clear(arena);
         self.timer = None;
-        self.ticket = None;
-        self.requests = 0;
-        self.attempts = 0;
+        self.tickets.fill(None);
+        self.budget = ResourceBudget::default();
         self.activation = false;
         if existed {
             log!("WEB closed pool_kib={}", arena.allocated() / 1024);
@@ -194,7 +185,7 @@ impl BrowserService {
     ) -> Result<(), Failure> {
         if self.source.pending() {
             self.source.deliver(view, &mut self.worker, arena)?;
-        } else if let Some(message) = self.inbox.bytes() {
+        } else if let Some(message) = self.inbox.next(view.visible && desktop.web_input_pending()) {
             if self.worker.deliver(message)? {
                 self.inbox.clear(arena);
             }
@@ -223,6 +214,20 @@ impl BrowserService {
                 );
             self.worker
                 .deliver(inbox::encode(event).as_str().as_bytes())?;
+            let search = view.visible
+                && matches!(
+                    event,
+                    PageInput::Key(lumen::input::Stroke {
+                        key: lumen::input::Key::Char('/'),
+                        ctrl: false,
+                        alt: false,
+                        ..
+                    })
+                )
+                && self.display().is_some_and(|frame| !frame.editing);
+            if self.activation || search {
+                self.budget.activate();
+            }
         } else if view.visible && self.timer.is_some_and(|tick| timer::ticks() >= tick) {
             self.timer = None;
             self.worker.deliver(b"TIMER")?;
@@ -256,39 +261,8 @@ impl BrowserService {
                     self.activation = false;
                     self.worker
                         .with_frame(address, length, arena, |bytes, arena| {
-                            let frame = Frame::parse(bytes).ok_or(Failure::Protocol)?;
-                            if self.backing.as_ref().is_none_or(|old| old.len() < length) {
-                                let size = length.next_multiple_of(crate::hal::arena::PAGE);
-                                let fresh = arena.scratch(size).ok_or(Failure::Memory)?;
-                                if let Some(old) = self.backing.replace(fresh) {
-                                    let new = self.backing.as_deref_mut().ok_or(Failure::Memory)?;
-                                    new[..self.length].copy_from_slice(&old[..self.length]);
-                                    arena.release(old);
-                                }
-                            }
-                            let dst = self.backing.as_deref_mut().ok_or(Failure::Memory)?;
-                            if self.length != length || dst[..length] != *bytes {
-                                desktop.web_frame(frame, Frame::parse(&dst[..self.length]));
-                                dst[..length].copy_from_slice(bytes);
-                                self.length = length;
-                                self.frames += 1;
-                                #[cfg(any(feature = "trace-apps", feature = "diagnostics"))]
-                                metrics::surface(frame);
-                                if self.frames == 1
-                                    || cfg!(any(feature = "diagnostics", feature = "trace-apps"))
-                                {
-                                    log!(
-                                        "WEB frame={} bytes={} size={}x{} editing={} worker_kib={}",
-                                        self.frames,
-                                        length,
-                                        frame.width,
-                                        frame.height,
-                                        frame.editing,
-                                        self.worker.backing_bytes() / 1024
-                                    );
-                                }
-                            }
-                            Ok(())
+                            self.surface
+                                .present(bytes, arena, desktop, self.worker.backing_bytes())
                         })?;
                     self.worker.reply(1);
                 }
@@ -339,10 +313,20 @@ impl BrowserService {
                     ) = (link.as_mut(), view.source)
                     {
                         let scripts = matches!(view.source, PageSource::Remote { scripts: true });
-                        self.attempts = self.attempts.saturating_add(1);
+                        let Some(class) = self.budget.attempt(message, scripts) else {
+                            self.worker.reply(0);
+                            continue;
+                        };
                         let permitted = match message.split_once(' ').map(|p| p.0) {
                             Some("XCSS" | "XIMAGE") => view.external,
-                            Some("XSCRIPT") => {
+                            Some("XCATALOG") => {
+                                view.external
+                                    && self
+                                        .source
+                                        .policy
+                                        .is_some_and(|policy| policy.permits(message, scripts))
+                            }
+                            Some("XSCRIPT" | "XMODULE" | "XTHUMB") => {
                                 view.external && scripts && self.source.policy.is_some()
                             }
                             _ => self
@@ -350,24 +334,29 @@ impl BrowserService {
                                 .policy
                                 .is_none_or(|policy| policy.permits(message, scripts)),
                         };
-                        permitted
-                            && self.ticket.is_none()
-                            && self.requests < 24
-                            && self.attempts <= 48
-                            && ticket != 0
-                            && self.inbox.bytes().is_none()
-                            && net.resource(
-                                self.source.page(scripts, view.external),
-                                message,
-                                arena,
-                            )
+                        let parallel = class.parallel();
+                        let available = ticket != 0
+                            && self.tickets.iter().flatten().all(|&(other, active)| {
+                                ticket != other && parallel && class == active
+                            });
+                        let slot = (permitted
+                            && available
+                            && (parallel || self.inbox.bytes().is_none()))
+                        .then(|| {
+                            net.resource(self.source.page(scripts, view.external), message, arena)
+                        })
+                        .flatten();
+                        if let Some(slot) = slot {
+                            let pending = self.tickets.get_mut(slot).ok_or(Failure::Protocol)?;
+                            if pending.replace((ticket, class)).is_some() {
+                                return Err(Failure::Protocol);
+                            }
+                            self.budget.sent(class);
+                        }
+                        slot.is_some()
                     } else {
                         false
                     };
-                    if accepted {
-                        self.ticket = Some(ticket);
-                        self.requests += 1;
-                    }
                     self.worker.reply(u64::from(accepted));
                 }
             }
@@ -404,9 +393,9 @@ impl BrowserService {
             failure,
             self.worker.backing_bytes() / 1024
         );
-        let budget = (self.requests, self.attempts);
+        let budget = self.budget;
         self.start(retry, desktop.web_address(), None, arena, kernel)?;
-        (self.requests, self.attempts) = budget;
+        self.budget = budget;
         Ok(())
     }
 

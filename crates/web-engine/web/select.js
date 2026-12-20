@@ -1,6 +1,7 @@
     const selectedByControl = new WeakMap();
     const optionOverrides = new WeakMap();
     const optionLists = new WeakMap();
+    const selectionLists = new WeakMap();
 
     function inactiveOption(option) {
         return (
@@ -10,7 +11,7 @@
     }
 
     function selectedChoices(select) {
-        const options = select.options;
+        const options = collectionItems(select.options);
         const chosen = selectedByControl.get(select);
         if (chosen) {
             if (!chosen.size) return [];
@@ -29,11 +30,12 @@
 
     function setChoices(select, items) {
         selectedByControl.set(select, new Set(items));
+        ++collectionVersion;
         if (interactions.checked) restyle(select);
         else dirty();
     }
 
-    class HTMLSelectElement extends Element {
+    class HTMLSelectElement extends HTMLElement {
         get options() {
             let list = optionLists.get(this);
             if (!list) {
@@ -62,7 +64,7 @@
         }
 
         get selectedIndex() {
-            return this.options.indexOf(selectedChoices(this)[0]);
+            return collectionItems(this.options).indexOf(selectedChoices(this)[0]);
         }
 
         set selectedIndex(value) {
@@ -77,14 +79,17 @@
 
         set value(input) {
             const value = String(input);
-            const first = this.options.find(o => o.value === value);
+            const first = collectionItems(this.options).find(o => o.value === value);
             setChoices(this, first ? [first] : []);
         }
 
         get selectedOptions() {
-            const selected = new HTMLCollection();
-            for (const item of selectedChoices(this)) selected.push(item);
-            return selected;
+            let list = selectionLists.get(this);
+            if (!list) {
+                list = liveCollection(() => selectedChoices(this));
+                selectionLists.set(this, list);
+            }
+            return list;
         }
 
         item(index) {
@@ -109,7 +114,7 @@
         }
     }
 
-    class HTMLOptionElement extends Element {
+    class HTMLOptionElement extends HTMLElement {
         get text() {
             return this.textContent.replace(/[\t\n\r\f ]+/g, ' ').trim();
         }
@@ -135,7 +140,8 @@
         }
 
         get index() {
-            return this.closest('select')?.options.indexOf(this) ?? 0;
+            const owner = this.closest('select');
+            return owner ? collectionItems(owner.options).indexOf(this) : 0;
         }
 
         get defaultSelected() {

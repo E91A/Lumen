@@ -100,6 +100,7 @@
             const value = unescapeHTML(match[2] ?? match[3] ?? match[4] ?? '', true);
             const limit =
                 (['img', 'script'].includes(el.localName) && key === 'src') ||
+                (el.localName === 'video' && key === 'poster') ||
                 (el.localName === 'link' && key === 'href')
                     ? 163900
                     : 8192;
@@ -109,7 +110,7 @@
                 continue;
             }
             if (key === 'style' && page.inlineStyle) el.setAttribute(key, value);
-            else el._attributes[key] = value;
+            else storeAttribute(el, key, value);
         }
         if (count > 64) invalidAssets.add(el);
         readNonce(el, invalid || count > 64 || raw.includes('<'));
@@ -187,12 +188,17 @@
         }
 
         const maxNodes = fragment || inactive ? LIMIT.nodes - 8 : LIMIT.markup;
-        while (i < source.length && lastId < maxNodes + textLeaves) {
+        while (i < source.length && lastId < idLimit(maxNodes)) {
             if (source[i] !== '<') {
                 const j = source.indexOf('<', i);
                 text(source.slice(i, j < 0 ? undefined : j));
                 if (j < 0) break;
                 i = j;
+                continue;
+            }
+            if (source.startsWith('<!>', i)) {
+                if (page.scripts) append(here, new Comment(''));
+                i += 3;
                 continue;
             }
             if (source.startsWith('<!--', i)) {
@@ -259,14 +265,19 @@
                 stack.pop();
                 here = stack.at(-1);
             }
-            here = tableParent(stack, tag, append, maxNodes + textLeaves);
+            here = tableParent(stack, tag, append, idLimit(maxNodes));
             const e = makeElement(tag);
             if (inactive) adoptTree(e, owner);
             if (tag === 'script' && (fragment || inactive || templates)) handledScripts.add(e);
             readAttributes(e, raw.slice(start[0].length));
             append(here, e);
             if (tag === 'svg') {
-                if (!raw.trimEnd().endsWith('/')) i = vectorEnd(source, i);
+                if (!raw.trimEnd().endsWith('/')) {
+                    const start = i;
+                    i = vectorEnd(source, i);
+                    if (page.scripts && !inactive && i - open <= 16384)
+                        parseVectorTree(source, start, i, e, append, maxNodes);
+                }
                 if (i - open <= 122880) vectorSources.set(e, source.slice(open, i));
                 continue;
             }
@@ -305,7 +316,7 @@
             }
         }
 
-        if (!inactive && lastId >= maxNodes + textLeaves && i < source.length) page.incomplete = true;
+        if (!inactive && lastId >= idLimit(maxNodes) && i < source.length) page.incomplete = true;
         let declarative;
         for (const el of tags)
             if (el.localName === 'template') {

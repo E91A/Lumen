@@ -7,7 +7,10 @@ import subprocess
 import unittest
 from xml.etree import ElementTree
 
-from web_engine import ENGINE, SCRIPTS
+from script_modules import defer_module_links, reserve_module_flag
+from web_engine import SCRIPTS
+from web_features import FEATURES, source
+from web.fixtures import ENCODING
 
 NODE = shutil.which("node")
 DRIVER = r"""
@@ -16,14 +19,14 @@ const {createHash} = require('node:crypto');
 const vm = require('node:vm');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 async function test(page) {
-    const requests = [], vectors=[];
-    let frame, report, clock = 10, pending = [], draws = 0, alarm = 0;
+    const requests = [], vectors=[], canvases=[], features=[];
+    let frame, report, clock = 10, pending = [], draws = 0, edits = 0, alarm = 0;
     const timeline = [];
-    let compilationBlocked=false;
+    let compilationBlocked=false, filters=0;
     const context = vm.createContext({Intl:undefined},{codeGeneration:{strings:!page.restricted,wasm:false}});
     const evaluate = source => vm.runInContext(source, context, {timeout: 2000});
     if (page.timing) context.elapse = ms => { clock += ms; };
-    const dynamicResults = [], moduleNames=[];
+    const dynamicResults = [], moduleNames=[], prepared=new Map();
     function invokeImports(parent) {
         for(const target of page.dynamic||[]){
             const index=dynamicResults.push('pending')-1;
@@ -34,6 +37,11 @@ async function test(page) {
         }
     }
     context.__lumen = {
+        feature(name) {
+            if (!Object.hasOwn(input.features, name)) throw new TypeError('Unknown feature');
+            features.push(name);
+            return evaluate(input.features[name]);
+        },
         execute(source,name){
             const result=evaluate(source);
             invokeImports(page.fakeParent || name);
@@ -50,37 +58,64 @@ async function test(page) {
             const match=/^(sha256|sha384|sha512)-([\w+/_-]+=*)$/.exec(token);
             return !!match && typeof text==='string' && createHash(match[1]).update(text,'utf8').digest('base64')===match[2].replace(/-/g,'+').replace(/_/g,'/');
         },
-        dependencies(text){
-            if(text!==page.expectedModule)throw new Error('Unverified dependency list');
-            return page.imports||[];
+        moduleDigests(text) {
+            return Object.fromEntries(['sha256','sha384','sha512'].map(
+                name=>[name,createHash(name).update(text,'utf8').digest('base64')]
+            ));
         },
-        module(name,url,sources,links){
-            if(page.expectedImport && (!Object.hasOwn(sources,page.expectedImport)||!Object.values(links[name]).includes(page.expectedImport)))throw new Error('Dependency missing');
-            if(!page.expectedModule || sources[name]!==page.expectedModule)throw new Error('Unverified module');
+        verifyModule(record, token) {
+            const match=/^(sha256|sha384|sha512)-([\w+/_-]+=*)$/.exec(token);
+            return !!match && record[match[1]]===match[2];
+        },
+        prepare(text,name,url){
+            if(text!==page.expectedModule && text!==(page.expectedDependencies?.[name]??'void 0'))
+                throw new Error('Unverified dependency list');
+            prepared.set(name,text);
+            return text===page.expectedModule ? page.imports||[] : [];
+        },
+        module(name,links){
+            if(page.expectedImport && (!prepared.has(page.expectedImport)||!Object.values(links[name]).includes(page.expectedImport)))throw new Error('Dependency missing');
+            const entry = name === page.libraryEntry && prepared.get(name) === 'void 0';
+            if(!entry && (!page.expectedModule || prepared.get(name)!==page.expectedModule))
+                throw new Error('Unverified module');
             moduleNames.push(name);
-            return evaluate(sources[name]);
+            return evaluate(prepared.get(name));
         },
         blockCompilation(){compilationBlocked=true;},
-        filterStyles: value=>value,
+        filterStyles(value) { filters++; return value; },
         stage(id) {
             if (id === 20 && page.styleCost) {
                 clock += page.styleCost;
                 page.styleCost = 0;
             }
         },
-        collect() {},
+        collect() { return !!page.pressure; },
         now: () => clock,
         imageRoom: () => 0,
+        canvas(slot, width, height, pixels) {
+            if (pixels.byteLength !== width * height * 4) throw new RangeError('Bad canvas frame');
+            canvases.push([slot, width, height, [...new Uint8Array(pixels, 0, Math.min(24, pixels.byteLength))]]);
+            return slot;
+        },
         image(data,vector) {
-            if(page.image&&vector)vectors.push(data);
-            return page.image ? (1<<22)|(15<<11)|15:0;
+            if((page.image&&vector) || page.traceImages)vectors.push(data);
+            return page.image ? (1<<24)|(15<<12)|15:0;
         },
         bounds: id => page.rects?.[id] || page.rect || null,
         schedule(ms) { alarm = ms; },
         draw(text, batch) {
             const data = JSON.parse(text);
             if (batch) {
+                if (page.batchCap && pending.length + data.length > page.batchCap) return null;
                 pending.push(...data);
+                return true;
+            }
+            if (data.edit) {
+                const target = frame?.nodes.find(n=>n.field && n.node===data.edit.node);
+                if (page.rejectEdit || !frame?.retain || !target || pending.length) return false;
+                Object.assign(target,data.edit);
+                edits++;
+                draws++;
                 return true;
             }
             frame = data;
@@ -97,7 +132,7 @@ async function test(page) {
         },
     };
     const handler = evaluate(input.engine);
-    const header = ['LOAD', 800, 450, 0, page.mode, 'https://example.org/', page.unprotected?0:1, page.mask, page.nonce, page.allowExternal?1:0, page.external?1:0, page.externalImages?1:0];
+    const header = ['LOAD', 800, 450, 0, page.mode, 'https://example.org/', page.unprotected?0:1, page.mask, page.nonce, page.allowExternal?1:0, page.external?1:0, page.externalImages?1:0, page.french?1:0];
     handler(header.join('\t') + '\n' + page.html);
     await new Promise(resolve => setImmediate(resolve));
     handler();
@@ -110,10 +145,11 @@ async function test(page) {
     }
     const before = (frame?.nodes||[]).flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
     for (const key of page.keys||[]) {
-        if (typeof key==='object' && key.click) {
-            let node=frame.nodes.flatMap(b=>b.runs||[]).find(r=>r.node&&r.text===key.click);
+        if (typeof key==='object' && (key.click || key.hover)) {
+            const label=key.click || key.hover;
+            let node=frame.nodes.flatMap(b=>b.runs||[]).find(r=>r.node&&r.text===label);
             if(!node) {
-                let box=frame.nodes.find(b=>b.runs?.some(r=>r.text===key.click));
+                let box=frame.nodes.find(b=>b.runs?.some(r=>r.text===label));
                 for(let depth=0;box&&depth<frame.nodes.length;depth++){
                     if(box.node){node=box;break;}
                     const parent=frame.nodes[box.parent];
@@ -121,14 +157,17 @@ async function test(page) {
                     box=parent;
                 }
             }
-            if(!node)throw new Error('Missing click target '+key.click);
-            handler('CLICK\t'+node.node);
+            if(!node)throw new Error('Missing pointer target '+label);
+            const position=key.point?(key.hover?'\t':'\t\t')+key.point.join('\t'):'';
+            handler((key.hover?'HOVER\t':'CLICK\t')+node.node+position);
         } else handler('KEY\t0\n'+key);
         await new Promise(resolve=>setImmediate(resolve));
         handler();
     }
     for (const step of page.steps||[]) {
+        if(step.collect)global.gc();
         if(step.rect)page.rect=step.rect;
+        if(step.styleCost)page.styleCost=step.styleCost;
         if(step.advance)clock+=step.advance;
         handler(step.event||'TIMER');
         await new Promise(resolve=>setImmediate(resolve));
@@ -136,17 +175,29 @@ async function test(page) {
         if (page.timing) timeline.push([draws, alarm]);
     }
     const first=frame?.title;
-    const frames=[];
+    const frames=[], windowSizes=[];
     if(page.serve){
-        for(let ticket=1;ticket<=requests.length && ticket<=48;ticket++){
+        for(let index=1;index<=requests.length && index<=120;index++){
+            const ticket=page.requestOrder?.[index-1]??index;
+            if(ticket>requests.length)throw new Error('Request not started');
+            windowSizes.push(requests.length-index+1);
             if (page.advance)clock+=page.advance;
+            if(page.updateProgress)evaluate('document.getElementById("progress").textContent='+ticket);
             const item=requests[ticket-1];
             if (page.denied?.includes(item))continue;
             const response=page.serve[item]??(item.startsWith("SCRIPT ")?"void 0":"body{margin:0}");
-            handler('RESOURCE\t'+ticket+'\t1\n'+response);
+            if(page.assetImage===item)
+                handler('BINARY\t'+ticket+'\timage/png',evaluate('new ArrayBuffer(16)'));
+            else handler('RESOURCE\t'+ticket+'\t1\n'+response);
             await new Promise(resolve=>setImmediate(resolve));
             handler();
             frames.push(draws);
+            if(ticket===page.importAfter) {
+                if(page.activate)handler('KEY\t0\nEnter');
+                invokeImports(page.importParent);
+                await new Promise(resolve=>setImmediate(resolve));
+                handler();
+            }
             if(ticket===page.tickAfter){
                 clock+=400;handler("TIMER");handler();
             }
@@ -164,12 +215,13 @@ async function test(page) {
         handler();
     }
     if(page.stub && requests.length===1){
-        handler('RESOURCE\t1\t1\n'+page.stub);
+        handler('RESOURCE\t1\t1'+(page.jsonReply?'\tapplication/json':'')+'\n'+page.stub);
         await new Promise(resolve=>setImmediate(resolve));
         handler();
     }
     const text = frame.nodes.flatMap(n => (n.runs || []).map(r => r.text)).join(' ');
     const boxes = frame.nodes.filter(n=> n.css?.size).map(n=>n.css.size);
+    const pictureLimits=frame.nodes.filter(n=>n.picture).map(n=>n.css?.max||null);
     const implicit = frame.nodes.filter(n=>n.css?.implicit).map(n=>n.css.implicit);
     const grids = frame.nodes.filter(n => n.css?.columns).map(n => n.css.columns);
     const rows = frame.nodes.filter(n => n.runs?.length).map(n => [n.align,n.runs.map(r=>r.text).join(''),n.runs.map(r=>r.url||'')]);
@@ -180,12 +232,18 @@ async function test(page) {
     const groups=frame.nodes.filter(n=>n.css?.display==='flex').map(n=>[n.css.direction,n.css.wrap,n.css.gap]);
     const decorated=frame.nodes.flatMap(n=>n.runs||[]).filter(s=>s.background||s.left||s.right).map(s=>[s.text,s.left,s.right,s.background,s.radius]);
     const tints=frame.nodes.filter(n=>n.picture).map(n=>n.tint??null);
+    const objects=frame.nodes.filter(n=>n.object).map(n=>n.object);
     const paints=frame.nodes.filter(n=>n.runs?.length).map(n=>[n.runs[0].color,n.background??0]);
+    const type=frame.nodes.flatMap(n=>n.runs||[]).filter(r=>r.spacing||r.font>=17).map(r=>[r.text,r.font,r.spacing]);
     const gradients=frame.nodes.filter(n=>n.gradients).map(n=>n.gradients);
+    const shadows=frame.nodes.filter(n=>n.shadows).map(n=>n.shadows);
     const placements=frame.nodes.filter(n=>n.placement).map(n=>n.placement);
     const ranks=frame.nodes.filter(n=>n.stack!==undefined).map(n=>n.stack);
     const rings=frame.nodes.filter(n=>n.ring).length;
-    return {dynamicResults, moduleNames, rings, compilationBlocked, text, groups, rows, decorated, cells, masks, textures, vectors, tints, paints, gradients, placements, ranks, anchored, waiting, draws, frames, timeline, partial: !!frame.partial, before, first, report, requests, boxes, grids, implicit, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
+    const fields=frame.nodes.filter(n=>n.field&&n.node).map(n=>n.runs[0]?.text);
+    const concealed=frame.nodes.flatMap(n=>n.runs||[]).filter(r=>r.concealed).map(r=>r.text);
+    const containment=frame.nodes.filter(n=>n.css?.contain_size).map(n=>n.css.size);
+    return {features, filters, windowSizes, containment, concealed, pictureLimits, fields, dynamicResults, moduleNames, rings, compilationBlocked, text, type, groups, rows, decorated, cells, masks, textures, vectors, canvases, tints, objects, paints, gradients, shadows, placements, ranks, anchored, waiting, draws, edits, frames, timeline, partial: !!frame.partial, before, first, report, requests, boxes, grids, implicit, title: frame.title, password:!!frame.password, nodes:frame.nodes.length};
 }
 Promise.all(input.pages.map(test)).then(data => process.stdout.write(JSON.stringify(data)));
 """
@@ -235,18 +293,30 @@ window.addEventListener('load',()=>{
 """
 
 def evaluate(pages):
-    engine = "\n".join(
-        (ENGINE / "web" / f"{name}.js").read_text(encoding="utf-8") for name in SCRIPTS
-    )
+    engine = source(SCRIPTS)
+    features = {key: item.source() for key, item in FEATURES.items()}
     response = subprocess.run(
-        [NODE, "-e", DRIVER],
-        input=json.dumps({"engine": engine, "pages": pages, "references": html5}).encode(),
+        [NODE, "--expose-gc", "-e", DRIVER],
+        input=json.dumps(
+            {"engine": engine, "features": features, "pages": pages, "references": html5}
+        ).encode(),
         capture_output=True,
         timeout=15,
     )
     if response.returncode:
         raise AssertionError(response.stderr.decode(errors="replace")[-1200:])
     return json.loads(response.stdout)
+
+class ModuleCompiler(unittest.TestCase):
+    def test_patch_rejects_conflicting_flags_and_unexpected_linkage(self):
+        flag = b"#define JS_EVAL_FLAG_UNUSED   (1 << 4)\n"
+        for source in (b"", flag + flag, flag + b"#define JS_EVAL_FLAG_DEFER_LINK 1\n"):
+            with self.assertRaises(ValueError):
+                reserve_module_flag(source)
+        reserved = reserve_module_flag(flag)
+        self.assertIn(b"JS_EVAL_FLAG_DEFER_LINK", reserved)
+        with self.assertRaises(ValueError):
+            defer_module_links(reserved + b"m->func_obj = fun_obj;\n")
 
 @unittest.skipUnless(NODE, "Node is required for JavaScript policy tests")
 class DocumentPolicy(unittest.TestCase):
@@ -256,6 +326,53 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(result["requests"], [])
         self.assertEqual(result["report"][:5], [1, 0, 0, 0, 0])
         self.assertEqual(result["title"], "Passed", result)
+
+    def test_optional_features_are_deferred_and_loaded_once_per_document(self):
+        pages = [
+            dict(mode="READ", html="<p>News</p>"),
+            dict(
+                mode="ACTIVE",
+                mask=66,
+                nonce="",
+                html="""
+                <p>Waiting</p><canvas width=32 height=16></canvas>
+                <script>
+                const canvas = document.querySelector('canvas');
+                canvas.width = 64;
+                if (typeof __lumen === 'undefined' && !canvas.getContext('webgl'))
+                    document.title = 'Deferred';
+                </script>
+                """,
+            ),
+            dict(
+                mode="ACTIVE",
+                mask=66,
+                nonce="",
+                html="""
+                <p>Using features</p><canvas width=48 height=16></canvas>
+                <script>
+                const canvas = document.querySelector('canvas');
+                const context = canvas.getContext('2d');
+                const classes = [Headers, Request, Response, XMLHttpRequest, ProgressEvent];
+                const locale = new Intl.NumberFormat('fr');
+                const matrix = new DOMMatrix();
+                if (context === canvas.getContext('2d') && context instanceof CanvasRenderingContext2D &&
+                    matrix instanceof DOMMatrixReadOnly && matrix.isIdentity &&
+                    new Response('ok').headers instanceof Headers &&
+                    locale.format(42) === (42).toLocaleString('fr') &&
+                    classes.every(c => c === globalThis[c.name]))
+                    document.title = 'Ready';
+                </script>
+                """,
+            ),
+        ]
+        passive, idle, active = evaluate(pages)
+        self.assertEqual(passive["features"], [])
+        self.assertEqual(idle["features"], [])
+        self.assertEqual(idle["title"], "Deferred")
+        self.assertEqual(active["title"], "Ready")
+        self.assertCountEqual(active["features"], ["drawing", "network", "intl", "matrices"])
+        self.assertEqual(active["requests"], [])
 
     def test_character_references_decode_by_context_and_preserve_unknown_names(self):
         self.check_script(
@@ -282,6 +399,320 @@ class DocumentPolicy(unittest.TestCase):
             </script>
             """
         )
+
+    def test_platform_and_window_metadata_are_consistent_and_private(self):
+        self.check_script("""
+        <p>Example</p><script>
+        const visible = window.name === '' && window.length === 0 && window.frames === window &&
+            window.origin === 'https://example.org' && window.isSecureContext &&
+            navigator instanceof Navigator && navigator.platform === 'Lumen' &&
+            navigator.userAgent === 'Lumen/0.1' && navigator.appVersion === '0.1' &&
+            navigator.appCodeName === 'Mozilla' && navigator.appName === 'Netscape' &&
+            navigator.product === 'Gecko' && !navigator.cookieEnabled && !navigator.javaEnabled() &&
+            navigator.maxTouchPoints === 0 && navigator.plugins.length === 0 &&
+            navigator.plugins.item(42) === null && navigator.mimeTypes.namedItem('test') === null;
+        window.name = 'private';
+        if (visible && window.name === 'private' && !document.referrer) document.title = 'Passed';
+        </script>
+        """)
+
+    def test_inline_telemetry_filters_recognize_loaders_without_filtering_related_terms(self):
+        html = """
+        <p>Example</p>
+        <script>
+        const host = "https://c.go-mpulse.net/";
+        const label = "BOOMR";
+        const key = "_boomrl";
+        window.ran = document.createElement('iframe').contentWindow || true;
+        </script>
+        <script>
+        const trap = ['gtm.start', 'gtm.js', 'dataLayer', 'www.googletagmanager.com/gtm.js'];
+        window.trap = true;
+        </script>
+        <script>
+        const help = 'How to use BOOMR and go-mpulse.net or googletagmanager.com/gtm.js';
+        const dataLayer = [];
+        if (!window.ran && !window.trap) document.title = 'Passed';
+        </script>
+        """
+        result = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=html)])[0]
+        self.assertEqual(result["title"], "Passed", result)
+        self.assertEqual(result["report"][:5], [1, 2, 0, 0, 0])
+        self.assertEqual(result["requests"], [])
+
+    def test_performance_marks_measures_and_entries_are_page_local(self):
+        self.check_script("""
+        <p>Example</p><script>
+        const detail = {request: [3]};
+        const start = performance.mark('start', {startTime: 9, detail});
+        performance.mark('start', {startTime: 4});
+        detail.request[0] = 77;
+        const stop = performance.mark('stop', {startTime: 14});
+        const a = performance.measure('span', 'start', 'stop');
+        const b = performance.measure('span', {end: 'stop', duration: 2, detail});
+        const c = performance.measure('span', {start: 2, duration: 13});
+        const ordered = performance.getEntriesByName('span', 'measure').map(e => e.startTime);
+        const first = performance.getEntriesByType('mark');
+        first.length = 0;
+        const isolated = new PerformanceMark('outside', {startTime: 21});
+        const valid = performance instanceof Performance && performance.timeOrigin > 0 &&
+            start instanceof PerformanceMark && start instanceof PerformanceEntry &&
+            start.detail !== detail && start.detail.request[0] === 3 && stop.detail === null &&
+            a instanceof PerformanceMeasure && a.startTime === 4 && a.duration === 10 &&
+            b.startTime === 12 && b.duration === 2 && b.detail.request[0] === 77 &&
+            c.duration === 13 && JSON.stringify(ordered) === '[2,4,12]' &&
+            performance.getEntriesByType('mark').length === 3 &&
+            performance.getEntriesByName('outside').length === 0 &&
+            isolated.toJSON().entryType === 'mark' && performance.getEntriesByType('resource').length === 0;
+        performance.clearMarks('start');
+        performance.clearMeasures('span');
+        if (valid && performance.getEntriesByType('measure').length === 0 &&
+            performance.getEntriesByType('mark')[0] === stop) document.title = 'Passed';
+        </script>
+        """)
+
+    def test_invalid_marks_and_measure_options_never_create_entries(self):
+        self.check_script("""
+        <p>Example</p><script>
+        const cases = [
+            [() => performance.mark('early', {startTime: -1}), 'TypeError'],
+            [() => performance.mark('navigationStart'), 'SyntaxError'],
+            [() => performance.mark('x', {detail: document}), 'DataCloneError'],
+            [() => performance.mark('x', {detail: 'x'.repeat(4096)}), 'QuotaExceededError'],
+            [() => performance.measure('x', 'missing'), 'SyntaxError'],
+            [() => performance.measure('x', {duration: 4}), 'TypeError'],
+            [() => performance.measure('x', {start: 1, duration: 3, end: 4}), 'TypeError'],
+            [() => performance.measure('x', {start: 1}, 'foo'), 'TypeError'],
+            [() => performance.measure('x', {start: 1, end: -1}), 'TypeError']
+        ];
+        const valid = cases.every(([call, name]) => {
+            try { call(); return false } catch (e) { return e.name === name }
+        });
+        if (valid && performance.getEntriesByType('mark').length === 0 &&
+            performance.getEntriesByType('measure').length === 0) document.title = 'Passed';
+        </script>
+        """)
+
+    def test_performance_observers_batch_order_and_detach(self):
+        html = """
+        <p>Example</p><script>
+        performance.mark('first', {startTime: 6});
+        const received = [];
+        const ob = new PerformanceObserver((list, source) => {
+            received.push(list.getEntries().map(e => e.name).join(' '));
+            if (source !== ob || !(list instanceof PerformanceObserverEntryList) ||
+                list.getEntriesByName('second').length !== 1 ||
+                list.getEntriesByType('measure').length !== 1)
+                received.push('bad');
+            ob.disconnect();
+            performance.mark('later');
+            document.title = received.join(',');
+        });
+        ob.observe({type: 'mark', buffered: true});
+        ob.observe({type: 'measure'});
+        const other = new PerformanceObserver(() => {document.title = 'extra'});
+        other.observe({entryTypes: ['mark']});
+        performance.mark('second', {startTime: 2});
+        performance.measure('between', {start: 4, end: 12});
+        if (other.takeRecords().length !== 1 || other.takeRecords().length !== 0 ||
+            !PerformanceObserver.supportedEntryTypes.includes('mark')) received.push('bad');
+        other.disconnect();
+        performance.clearMarks();
+        </script>
+        """
+        page = dict(
+            mode="ACTIVE", mask=66, nonce="", html=html, steps=[{"advance": 5}, {"advance": 10}]
+        )
+        result = evaluate([page])[0]
+        self.assertEqual(result["title"], "second between first")
+        self.assertEqual(result["requests"], [])
+
+    def test_navigation_events_and_animation_frames_use_document_time(self):
+        html = """
+        <p>Example</p><script>
+        const nav = performance.getEntriesByType('navigation')[0];
+        let stamp;
+        elapse(8);
+        document.addEventListener('DOMContentLoaded', e => {
+            stamp = e.timeStamp;
+            elapse(3);
+        });
+        window.addEventListener('load', () => {
+            elapse(6);
+            requestAnimationFrame(time => {
+                if (nav instanceof PerformanceNavigationTiming && nav.type === 'navigate' &&
+                    nav.name === 'https://example.org/' && nav.startTime === 0 &&
+                    nav.domInteractive === 8 && nav.domContentLoadedEventStart === 8 &&
+                    nav.domContentLoadedEventEnd === 11 && stamp === 8 &&
+                    nav.loadEventStart === 11 && nav.loadEventEnd === 17 && nav.duration === 17 &&
+                    time === performance.now() && time === 37 &&
+                    performance.timing.loadEventEnd === Math.floor(performance.timeOrigin + 17))
+                    document.title = 'Passed';
+            });
+        });
+        </script>
+        """
+        page = dict(
+            mode="ACTIVE", mask=66, nonce="", html=html, timing=True, steps=[{"advance": 20}]
+        )
+        result = evaluate([page])[0]
+        self.assertEqual(result["title"], "Passed")
+        self.assertEqual(result["requests"], [])
+
+    def test_retained_input_keeps_events_and_invalidates_on_mutation(self):
+        body = """<input><p>Initial</p><script>
+        const field = document.querySelector('input');
+        field.focus();
+        field.addEventListener('beforeinput', e => { if (e.data === 'z') e.preventDefault() });
+        field.addEventListener('input', () => {
+            if (field.value === 'abc') document.querySelector('p').firstChild.data = 'Updated';
+            if (field.value === 'abcd') document.querySelector('p').style.color = 'red';
+        });
+        </script>"""
+        page = dict(mode="ACTIVE", mask=66, nonce="", html=body, keys=list("azbcde") + ["Left"])
+        kept, fallback = evaluate([page, dict(page, rejectEdit=True)])
+        self.assertEqual(kept["edits"], 4)
+        self.assertEqual(fallback["edits"], 0)
+        for result in (kept, fallback):
+            self.assertIn("abcde", result["text"])
+            self.assertIn("Updated", result["text"])
+            self.assertIn([0xFFFF0000, 0], result["paints"])
+
+    def test_focused_input_survives_an_interrupted_style_pass(self):
+        body = (
+            "<div>"
+            + "<i>item</i>" * 260
+            + """</div>
+            <input type=search>
+            <script>
+            const field = document.querySelector('input');
+            field.focus();
+            field.addEventListener('input', () => {
+                if (field.value === 'p') document.body.className = 'typing';
+                document.title = field.value;
+            });
+            </script>"""
+        )
+        events = [dict(event=f"KEY\t0\n{ch}") for ch in "poe"]
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=body, steps=events)
+        slow = [dict(events[0], styleCost=1300), *events[1:], dict(advance=20)]
+        for result in evaluate([case, dict(case, steps=slow)]):
+            self.assertEqual(result["title"], "poe")
+            self.assertEqual(result["fields"], ["poe"])
+
+    def test_large_pages_echo_keys_during_a_delayed_suggestion_update(self):
+        html = (
+            "<div>"
+            + "<i hidden>item</i>" * 550
+            + """</div>
+            <input type=search><p>Waiting</p>
+            <script>
+            const field = document.querySelector("input");
+            field.focus();
+            field.addEventListener("input", () => {
+                setTimeout(() => {
+                    document.body.className = "active";
+                    document.querySelector("p").textContent = field.value;
+                }, 12);
+            });
+            </script>"""
+        )
+        keys = [
+            dict(event="KEY\t0\np"),
+            dict(advance=15),
+            dict(advance=40, event="KEY\t0\no"),
+            dict(advance=40, event="KEY\t0\ne"),
+        ]
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, timing=True, steps=keys)
+        finished = dict(case, steps=keys + [dict(advance=180)])
+        fast, full, fallback = evaluate([case, finished, dict(finished, rejectEdit=True)])
+        self.assertEqual(fast["edits"], 3)
+        self.assertIn("Waiting", fast["text"])
+        self.assertEqual(fast["fields"], ["poe"])
+        for page in [full, fallback]:
+            self.assertEqual(page["fields"], ["poe"])
+            self.assertNotIn("Waiting", page["text"])
+            self.assertEqual(page["text"].count("poe"), 2)
+            self.assertEqual(page["timeline"][-1][1], 0)
+
+    def test_script_leaves_share_a_separate_bounded_node_allowance(self):
+        html = """<title>Start</title><p>Start</p><script>
+        for (let i=0; i<1024; ++i) {
+            document.createTextNode('test');
+            document.createComment('marker');
+        }
+        let count = 0;
+        try {
+            for (; count < 6100; ++count) document.createTextNode('one');
+        } catch (error) {
+            if (error instanceof RangeError && count > 5000 && count <= 5120)
+                document.querySelector("title").firstChild.data = 'Passed';
+        }
+        </script>"""
+        self.check_script(html)
+
+    def test_only_collected_nodes_release_quota_between_interactions(self):
+        html = """
+        <title>Start</title><button>Build</button><input id=field><p>Demo</p>
+        <script>
+        const keep = [];
+        document.querySelector("button").onclick = () => {
+            for (let i = 0; i < 3800; ++i) {
+                const node = document.createElement('span');
+                if (PRESERVE) keep.push(node);
+            }
+            document.getElementById('field').focus();
+        };
+        document.oninput = () => {
+            let count = 0;
+            try {
+                for (; count < 4500; count++) keep.push(document.createElement('div'));
+            } catch (e) {
+                if (!(e instanceof RangeError)) throw e;
+            }
+            document.querySelector("title").firstChild.data = count >= 3000 && count <= 3400 ? "Released" :
+                count >= 1200 && count <= 1320 ? "Retained" : "Unexpected " + count;
+        };
+        </script>"""
+        case = dict(
+            mode="ACTIVE",
+            mask=66,
+            nonce="",
+            keys=[dict(click="Build")],
+            steps=[dict(collect=True, advance=250, event="KEY\t0\na"), dict(advance=300)],
+        )
+        kept, released = evaluate(
+            [dict(case, html=html.replace("PRESERVE", value)) for value in ("true", "false")]
+        )
+        self.assertEqual(kept["title"], "Retained")
+        self.assertEqual(released["title"], "Released")
+
+    def test_restyle_keeps_scoped_rules_and_discards_old_ancestor_matches(self):
+        body = (
+            """<style>.active .note { width:82px } .idle .note { width:115px }</style>
+            <section class=active><div class=note>Main</div><div class=note>Second</div></section>
+            <x-item><template shadowrootmode=open>
+              <style>:host(.on) .note { width:111px }</style>
+              <p class=note>Inside</p></template></x-item>
+            <input>
+            <script>
+            const field = document.querySelector('input');
+            field.focus();
+            field.addEventListener('input', () => {
+                document.querySelector('section').className = 'idle';
+                document.querySelector('x-item').className = 'on';
+            });
+            </script>"""
+            + "<i hidden>item</i>" * 270
+        )
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=body)
+        before, after = evaluate([case, dict(case, keys=["a", "b"])])
+        self.assertEqual(before["boxes"].count([82, None]), 2)
+        self.assertNotIn([111, None], before["boxes"])
+        self.assertEqual(after["boxes"].count([115, None]), 2)
+        self.assertNotIn([82, None], after["boxes"])
+        self.assertIn([111, None], after["boxes"])
+        self.assertEqual(after["fields"], ["ab"])
 
     def test_removing_focused_button_does_not_outline_the_whole_page(self):
         html = """
@@ -346,6 +777,80 @@ class DocumentPolicy(unittest.TestCase):
         )[0]
         self.assertIn("Ready hi", result["text"])
         self.assertEqual(result["requests"], [])
+
+    def test_pointer_input_maps_coordinates_and_orders_focus_events(self):
+        html = """
+        <input id=old><button>Open</button><p id=output></p>
+        <script>
+        const field = document.getElementById('old');
+        const button = document.querySelector('button');
+        const log = [];
+        field.focus();
+        for (const kind of ['pointerdown','mousedown','focusout','focusin','pointerup','mouseup','click']) {
+            document.addEventListener(kind, e => {
+                if (kind.startsWith('focus')) {
+                    const related = e.target === button ? field : button;
+                    if (!(e instanceof FocusEvent) || e.relatedTarget !== related) log.push('bad-focus');
+                } else {
+                    if (!(e instanceof MouseEvent) || e.clientX !== 46 || e.clientY !== 18)
+                        log.push('bad-position');
+                    if ((kind.startsWith('pointer') || kind === 'click') &&
+                        (!(e instanceof PointerEvent) || !e.isPrimary || e.pointerType !== 'mouse'))
+                        log.push('bad-pointer');
+                    if (e.buttons !== Number(kind.endsWith('down'))) log.push('bad-buttons');
+                }
+                log.push(kind);
+                document.getElementById('output').textContent = log.join(' ');
+            });
+        }
+        </script>"""
+        case = dict(
+            mode="ACTIVE", mask=66, nonce="", html=html, keys=[dict(click="Open", point=[46, 18])]
+        )
+        result = evaluate([case])[0]
+        self.assertIn(
+            "pointerdown mousedown focusout focusin pointerup mouseup click", result["text"]
+        )
+
+    def test_cancelled_pointer_skips_mouse_compatibility_and_releases_capture(self):
+        html = """
+        <button>Choose</button><p id=output></p><script>
+        const button = document.querySelector('button');
+        const log = [];
+        button.onpointerdown = e => {
+            e.preventDefault();
+            button.setPointerCapture(e.pointerId);
+            if (button.hasPointerCapture(e.pointerId)) log.push('pressed');
+        };
+        for (const kind of ['mousedown','focus','mouseup','pointerup','gotpointercapture','lostpointercapture']) {
+            button.addEventListener(kind, () => log.push(kind));
+        }
+        button.onclick = e => {
+            if (!button.hasPointerCapture(e.pointerId) && e.pointerId === 1) log.push('click');
+            document.getElementById('output').textContent = log.join(' ');
+        };
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, keys=[dict(click="Choose")])
+        self.assertIn(
+            "pressed gotpointercapture pointerup lostpointercapture click",
+            evaluate([case])[0]["text"],
+        )
+
+    def test_script_click_and_removed_pointer_target_cannot_synthesize_another_press(self):
+        html = """
+        <p>Click target</p><button>Open</button><script>
+        const button = document.querySelector('button');
+        button.onclick = e => {
+            document.title = e.pointerId === -1 && e.detail === 0 ? 'Script' : 'Unexpected';
+        };
+        button.onpointerdown = () => {
+            if (document.title === 'Script') document.title = 'Removed';
+            button.remove();
+        };
+        button.click();
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, keys=[dict(click="Open")])
+        self.assertEqual(evaluate([case])[0]["title"], "Removed")
 
     def test_canceled_checkbox_and_label_activation_restores_state(self):
         self.check_script("""
@@ -567,6 +1072,141 @@ class DocumentPolicy(unittest.TestCase):
             mask=64,
         )
 
+    def test_xhr_uses_the_fetch_policy_and_dispatches_progress_in_order(self):
+        html = """
+        <p>Example</p><script>
+        const xhr = new XMLHttpRequest();
+        const events = [];
+        xhr.addEventListener('readystatechange', () => events.push(xhr.readyState));
+        xhr.onloadstart = () => events.push('start');
+        xhr.onprogress = e => {
+            if (e instanceof ProgressEvent && e.loaded === 11 && e.total === 11 && e.lengthComputable)
+                events.push('progress');
+        };
+        xhr.onload = () => {
+            if (xhr.response.ok && xhr.status === 200 && xhr.responseURL === 'https://example.org/a.json' &&
+                xhr.readyState === XMLHttpRequest.DONE && xhr.DONE === 4 &&
+                xhr.getResponseHeader('Content-Type') === 'application/json' &&
+                xhr.getResponseHeader('set-cookie') === null &&
+                xhr.getAllResponseHeaders().includes('content-type: application/json')) {
+                try { xhr.responseText } catch (e) {
+                    if (e.name === 'InvalidStateError') events.push('locked')
+                }
+            }
+        };
+        xhr.onloadend = () => { document.title = events.join(',') };
+        xhr.open('get', './a.json#id');
+        xhr.responseType = 'json';
+        xhr.send();
+        </script>
+        """
+        page = dict(
+            mode="ACTIVE", mask=320, nonce="", html=html, stub='{"ok":true}', jsonReply=True
+        )
+        result = evaluate([page])[0]
+        self.assertEqual(result["requests"], ["FETCH https://example.org/a.json"])
+        self.assertEqual(result["title"], "1,start,2,3,progress,4,locked")
+
+    def test_xhr_aborts_queued_requests_ignores_old_replies_and_honors_timeout(self):
+        html = """
+        <p>Example</p><script>
+        const events = [];
+        const xhr = new XMLHttpRequest();
+        xhr.onabort = () => events.push('abort'+xhr.readyState);
+        xhr.onload = () => events.push('stale');
+        xhr.ontimeout = () => events.push('timeout'+xhr.status);
+        xhr.onloadend = () => { document.title = events.join(',') };
+        xhr.open('GET', '/old');
+        xhr.send();
+        xhr.open('GET', '/cancelled');
+        xhr.send();
+        xhr.abort();
+        if (xhr.readyState === xhr.UNSENT) events.push('reset');
+        xhr.open('GET', '/timeout');
+        xhr.timeout = 8;
+        xhr.send();
+        </script>
+        """
+        page = dict(
+            mode="ACTIVE", mask=320, nonce="", html=html, stub="late", steps=[{"advance": 10}]
+        )
+        result = evaluate([page])[0]
+        self.assertEqual(result["requests"], ["FETCH https://example.org/old"])
+        self.assertEqual(result["title"], "abort4,reset,timeout0")
+
+    def test_xhr_rejects_credentials_writes_headers_and_nonlocal_urls(self):
+        html = """
+        <p>Example</p><script>
+        const xhr = new XMLHttpRequest();
+        let failures = 0;
+        for (const action of [
+            () => xhr.send(),
+            () => xhr.open('POST', '/pay'),
+            () => xhr.open('DELETE', '/test'),
+            () => xhr.open('GET', '/sync', false),
+            () => xhr.open('GET', '/x', true, 'user', 'pw'),
+            () => xhr.open('GET', 'http://example.org/link'),
+            () => xhr.open('GET', 'https://elsewhere.example.org/info'),
+            () => xhr.open('GET', 'file:///local'),
+            () => xhr.withCredentials = true,
+        ]) { try { action() } catch { failures++ } }
+        xhr.open('GET', '/blocked');
+        try { xhr.setRequestHeader('Authorization', 'Bearer example') } catch { failures++ }
+        try { xhr.send('body') } catch { failures++ }
+        xhr.onerror = () => {
+            if (!xhr.withCredentials && xhr.status === 0 && !xhr.responseURL && failures === 11)
+                document.title = 'Denied';
+        };
+        xhr.send();
+        </script>
+        """
+        page = dict(mode="ACTIVE", mask=64, nonce="", html=html)
+        result = evaluate([page])[0]
+        self.assertEqual(result["requests"], [])
+        self.assertEqual(result["title"], "Denied")
+
+    def test_xhr_text_binary_and_reentrant_abort(self):
+        html = """
+        <p>Example</p><script>
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', '/one');
+        xhr.onreadystatechange = () => {
+            if (xhr.readyState === 2) {
+                xhr.abort();
+                xhr.onreadystatechange = null;
+                xhr.open('GET', '/two');
+                xhr.send();
+            }
+        };
+        xhr.onload = () => {
+            if (xhr.responseText === 'é😊' && xhr.response === xhr.responseText) document.title = 'Passed';
+        };
+        xhr.send();
+        </script>
+        """
+        serve = {"FETCH https://example.org/one": "first", "FETCH https://example.org/two": "é😊"}
+        binary = """
+        <p>Example</p><script>
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', '/pic');
+        xhr.responseType = 'arraybuffer';
+        xhr.onload = () => {
+            if (xhr.response.byteLength === 6 && new Uint8Array(xhr.response)[0] === 255 &&
+                xhr.getResponseHeader('Content-type') === 'image/jpeg') document.title = 'Passed';
+        };
+        xhr.send();
+        </script>
+        """
+        result = evaluate(
+            [
+                dict(mode="ACTIVE", mask=320, nonce="", html=html, serve=serve),
+                dict(mode="ACTIVE", mask=320, nonce="", html=binary, binary="image/jpeg"),
+            ]
+        )
+        self.assertEqual(result[0]["requests"], list(serve))
+        self.assertEqual(result[1]["requests"], ["FETCH https://example.org/pic"])
+        self.assertEqual([r["title"] for r in result], ["Passed", "Passed"])
+
     def test_request_clone_and_text_response(self):
         html = """
         <title>Waiting</title><article>Draft</article><script>
@@ -703,6 +1343,18 @@ class DocumentPolicy(unittest.TestCase):
             mask=330,
         )
 
+    def test_unicode_encoder_and_streaming_decoder_respect_offsets_bom_and_invalid_input(self):
+        self.check_script(
+            r"""
+        <title>Waiting</title><p>Unicode</p><script>
+        """
+            + ENCODING
+            + """
+        if(exerciseEncoding())document.title='Passed';
+        </script>
+        """
+        )
+
     def test_in_memory_blobs_and_named_form_values(self):
         self.check_script(r"""
         <title>Waiting</title><p>Blob</p><script>
@@ -730,6 +1382,39 @@ class DocumentPolicy(unittest.TestCase):
         })();
         </script>
         """)
+
+    def test_immutable_text_blobs_share_storage_within_the_object_url_limit(self):
+        html = r"""
+        <title>Waiting</title><p>Text resources</p><script>
+        (async()=>{
+            const source='abcd'.repeat(131072);
+            const blob=new Blob([source], {type:'TEXT/PLAIN'});
+            const file=new File([blob],'test.txt');
+            const left=URL.createObjectURL(blob), right=URL.createObjectURL(blob);
+            URL.revokeObjectURL(left);
+            let rejected=0;
+            try { URL.createObjectURL(new Blob(['x'])); }
+            catch(e) { if(e.name==='QuotaExceededError') rejected++; }
+            for (const parts of [[source+'x'],[source,'x'],['é'.repeat(140000)]]) {
+                try { new Blob(parts); } catch(e) { if(e instanceof RangeError) rejected++; }
+            }
+            const bytes=await blob.bytes();
+            bytes[0]=0;
+            const mixed=new Blob([blob.slice(0,2048),new Uint8Array([33]),'é']);
+            const response=await fetch(right);
+            URL.revokeObjectURL(right);
+            const again=URL.createObjectURL(file);
+            URL.revokeObjectURL(again);
+            if(blob.size===524288 && blob.type==='text/plain' && rejected===4 &&
+               (await response.text())===source && await file.slice(-3).text()==='bcd' &&
+               (await blob.text())===source && (await mixed.text())===source.slice(0,2048)+'!é' &&
+               (await blob.slice(0,4).bytes())[0]===97) document.title='Passed';
+        })();
+        </script>"""
+        case = dict(mode="ACTIVE", mask=330, nonce="", html=html, unprotected=True)
+        result = evaluate([case])[0]
+        self.assertEqual(result["requests"], [])
+        self.assertEqual(result["title"], "Passed", result)
 
     def test_blob_limits_precede_allocation(self):
         self.check_script("""
@@ -999,6 +1684,134 @@ class DocumentPolicy(unittest.TestCase):
         )[0]
         self.assertEqual(r["title"], "Passed", r)
 
+    def test_collapsed_absolute_menus_yield_space_to_visible_content(self):
+        menu = (
+            '<section style="position:absolute;visibility:hidden">'
+            + "<div>X</div>" * 80
+            + "</section>"
+        )
+        html = "<nav>" + menu * 17 + "</nav><main><a href='/open'>Welcome</a></main>"
+        result = evaluate([dict(html=html, mode="ACTIVE", mask=66, nonce="")])[0]
+        self.assertIn("Welcome", result["text"])
+        self.assertIn("/open", str(result["rows"]))
+        self.assertTrue(result["partial"])
+        self.assertLessEqual(result["nodes"], 1280)
+
+    def test_deferred_geometry_preserves_overrides_flow_and_measurement(self):
+        html = """
+        <aside style="position:absolute;visibility:hidden">
+          <div style="width:99px;height:53px">Closed</div>
+        </aside>
+        <aside style="position:fixed;visibility:hidden">
+          <div style="position:absolute;visibility:hidden">
+            <a href="/visit" style="visibility:visible">Visit</a>
+          </div>
+        </aside>
+        <div style="visibility:hidden;width:77px;height:41px"></div>
+        """
+        crowded = html + "<div>Additional</div>" * 710
+        short = html + "<i hidden></i>" * 710
+        long, measured = evaluate(
+            [dict(html=case, mode="ACTIVE", mask=66, nonce="") for case in [crowded, short]]
+        )
+        self.assertIn("/visit", str(long["rows"]))
+        self.assertIn([77, 41], long["boxes"])
+        self.assertIn([99, 53], measured["boxes"])
+        self.assertFalse(measured["partial"])
+
+    def test_visibility_reserves_geometry_and_allows_visible_children(self):
+        html = """
+        <div style="width:280px;height:53px;visibility:hidden">
+          <a href="/unused">Hidden</a><a href="/show" style="visibility:visible">Visible</a>
+        </div><div style="display:none;width:319px;height:57px">Not measured</div>
+        """
+        result = evaluate([dict(html=html, mode="ACTIVE", mask=66, nonce="")])[0]
+        self.assertIn([280, 53], result["boxes"])
+        self.assertNotIn([319, 57], result["boxes"])
+        self.assertIn("Hidden", result["concealed"])
+        self.assertNotIn("Visible", result["concealed"])
+        self.assertNotIn("/unused", str(result["rows"]))
+        self.assertIn("/show", str(result["rows"]))
+
+    def test_matrix_aliases_initializers_and_read_only_results(self):
+        self.check_script("""
+        <p>Coordinates</p>
+        <script>
+        const read = DOMMatrixReadOnly.fromMatrix({e:8, m12:2, b:2});
+        const data = read.toFloat32Array();
+        const copy = DOMMatrix.fromFloat32Array(data);
+        data[12] = 900;
+        copy.a = 0;
+        copy.m42 = 4;
+        const first = read.m41===8 && read.is2D && !read.isIdentity &&
+            read.a===1 && read.b===2 && copy.f===4 && copy.m11===0 &&
+            copy.e===8 && !copy.is2D && copy.toFloat64Array().length===16;
+        copy.m13=1;
+        copy.m13=0;
+        let rejected=0;
+        for(const bad of [()=>new DOMMatrix([1,2]),()=>DOMMatrix.fromMatrix({a:5,m11:6}),
+            ()=>DOMMatrix.fromMatrix({is2D:true,m31:1}),()=>DOMMatrix.fromFloat64Array(data)]){
+            try {bad()} catch(e){if(e instanceof TypeError)rejected++}
+        }
+        const json = read.toJSON();
+        if(first && !copy.is2D && rejected===4 && json.e===json.m41 && json.is2D &&
+            Object.prototype.toString.call(read)==='[object DOMMatrixReadOnly]' &&
+            new DOMMatrix('none').isIdentity && new DOMMatrix('').is2D)
+            document.title='Passed';
+        </script>""")
+
+    def test_matrix_composition_inverse_and_points(self):
+        self.check_script("""
+        <p>Coordinates</p>
+        <script>
+        const m = new DOMMatrixReadOnly([1,0,0,1,7,5]);
+        const t = m.scale(2,3).rotate(90);
+        const point = DOMPointReadOnly.fromPoint({x:4,y:3});
+        const p = point.matrixTransform(t);
+        const near=(a,b)=>Math.abs(a-b)<1e-8;
+        const q=t.inverse().transformPoint(p);
+        const r=new DOMMatrix().translateSelf(2,1).preMultiplySelf({a:3,d:4});
+        const s=new DOMMatrix().scaleSelf(1,0).invertSelf();
+        const z=new DOMMatrix().rotateAxisAngleSelf(0,1,0,90).transformPoint({x:5});
+        if(m.a===1 && m.f===5 && t instanceof DOMMatrix &&
+            p instanceof DOMPoint && near(p.x,1) && near(p.y,17) && near(q.x,4) && near(q.y,3) &&
+            p.w===1 && p.z===0 && r.e===6 && r.f===4 && near(z.z,-5) &&
+            !s.is2D && s.toFloat64Array().every(Number.isNaN)) document.title='Passed';
+        </script>""")
+
+    def test_transform_lists_resolve_absolute_lengths_and_reject_invalid_units(self):
+        self.check_script("""
+        <p>Coordinates</p>
+        <script>
+        const t = new DOMMatrix('translate(1in, 6pt) scale(2, 3)');
+        const p = new DOMMatrix('rotate(.25turn) translateX(3px)').transformPoint();
+        const rot = new DOMMatrix('rotateX(0deg)');
+        let blocked=0;
+        for(const input of ['matrix(1,2,3)','rotate(45)','translate(4rem)','translate(70%)',
+            'none scale(2)','matrix(1,0,0,1,0,0)x','scale(0x10)','rotate(1turn)'.repeat(80)]){
+            try {t.setMatrixValue(input)} catch(e){if(e.name==='SyntaxError')blocked++}
+        }
+        if(t.is2D && t.toString()==='matrix(2, 0, 0, 3, 96, 8)' && blocked===8 &&
+           Math.abs(p.x)<1e-8 && Math.abs(p.y-3)<1e-8 &&
+           !rot.is2D && rot.isIdentity && rot.toString().startsWith('matrix3d('))
+            document.title='Passed';
+        </script>""")
+
+    def test_computed_transform_resolves_relative_offsets_and_unitless_scale(self):
+        self.check_script("""
+        <p>Coordinates</p>
+        <div style="font-size:20px;transform:translateX(2em) scale(2)"></div>
+        <script>
+        const el=document.querySelector('div');
+        const live=getComputedStyle(el);
+        const text=live.getPropertyValue('transform');
+        const t=new DOMMatrix(text);
+        el.style.transform='matrix(1,0,0,1,9,3)';
+        if(text.startsWith('matrix(') && t.a===2 && t.e===40 && t.f===0 &&
+            new DOMMatrix(live.transform).e===9 && getComputedStyle(document.body).transform==='none')
+            document.title='Passed';
+        </script>""")
+
     def test_resize_observations_measure_content_and_border_independently(self):
         html = """
         <title>Waiting</title><article>Resize</article>
@@ -1091,6 +1904,139 @@ class DocumentPolicy(unittest.TestCase):
             self.assertEqual(item["text"].strip(), "Visible")
             self.assertNotIn("marker", item["text"])
             self.assertEqual(item["requests"], [])
+
+    def test_short_hydration_markers_have_a_separate_bounded_budget(self):
+        body = """<title>Initial</title><main>{}</main><p id=output>Loaded</p>
+        <script>
+        const nodes = document.querySelector('main').childNodes;
+        if (nodes.length === 6000 && nodes[5998].data === '[' && nodes[5999].data === ']')
+            document.getElementById('output').textContent = 'Hydrated';
+        </script>"""
+        page = dict(mode="ACTIVE", mask=66, nonce="")
+        compact, long, overflow = evaluate(
+            [
+                dict(page, html=body.format("<!--[--><!--]-->" * 3000)),
+                dict(page, html=body.format("<!--longer than sixteen-->" * 6000)),
+                dict(page, html=body.format("<!---->" * 12000)),
+            ]
+        )
+        self.assertIn("Hydrated", compact["text"])
+        for result in (long, overflow):
+            self.assertNotIn("Loaded", result["text"])
+            self.assertNotIn("Hydrated", result["text"])
+
+    def test_tree_walker_skips_wrappers_and_prunes_rejected_subtrees(self):
+        self.check_script("""
+        <main><div><b>A</b><i>B</i></div><aside><b>Skip</b></aside><strong>C</strong><!></main>
+        <script>
+        const root=document.querySelector("main");
+        const filter={acceptNode(n){
+            if(n.localName==="aside")return NodeFilter.FILTER_REJECT;
+            if(n.localName==="div")return NodeFilter.FILTER_SKIP;
+            return NodeFilter.FILTER_ACCEPT;
+        }};
+        const tree=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT,filter);
+        const forward=[tree.firstChild(),tree.nextSibling(),tree.nextNode()];
+        const backward=[tree.previousNode(),tree.previousSibling(),tree.parentNode()];
+        const comments=document.createTreeWalker(root,NodeFilter.SHOW_COMMENT);
+        if (tree instanceof TreeWalker && tree.root===root && tree.filter===filter &&
+            forward.map(n=>n.textContent).join("")==="ABC" &&
+            backward[0]===forward[1] && backward[1]===forward[0] && backward[2]===root &&
+            tree.previousNode()===null && tree.lastChild()===forward[2] &&
+            comments.nextNode().data==="" && comments.nextNode()===null)
+            document.title="Passed";
+        </script>""")
+
+    def test_node_iterator_tracks_removed_nodes_and_reentrant_filters(self):
+        self.check_script("""
+        <main><div>A</div><b>B</b><i>C</i></main>
+        <script>
+        const root=document.querySelector("main");
+        const all=document.createNodeIterator(root,NodeFilter.SHOW_ALL,
+            n=>n.nodeType===3?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_REJECT);
+        const a=all.nextNode();
+        a.parentNode.remove();
+        const b=all.nextNode();
+        if(all.previousNode()!==b||!all.pointerBeforeReferenceNode)throw new Error();
+        b.parentNode.remove();
+        const c=all.nextNode();
+        const tree=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT,n=>{
+            try { tree.nextNode() } catch (e) {
+                if(e.name==="InvalidStateError")return NodeFilter.FILTER_ACCEPT;
+            }
+            return NodeFilter.FILTER_REJECT;
+        });
+        const visible=tree.nextNode();
+        root.replaceChildren(document.createTextNode("D"));
+        if(all instanceof NodeIterator && a.data+b.data+c.data==="ABC" &&
+            visible===c.parentNode && all.referenceNode===root && all.nextNode().data==="D")
+            document.title="Passed";
+        </script>""")
+
+    def test_broadcasts_are_page_local_ordered_and_cloned_for_each_listener(self):
+        html = """<title>Start</title><p>Channel</p><script>
+        const writer=new BroadcastChannel("theme");
+        const a=new BroadcastChannel("theme");
+        const b=new BroadcastChannel("theme");
+        const closed=new BroadcastChannel("theme");
+        const unrelated=new BroadcastChannel("other");
+        let failed=false,log=[];
+        for(const target of [writer,closed,unrelated])target.onmessage=()=>failed=true;
+        const original={theme:"light"};original.self=original;
+        a.onmessage=({data})=>{log.push(data.theme);data.theme="changed"};
+        b.addEventListener("message",e=>{
+            if(e.origin!==location.origin||e.data.self!==e.data)failed=true;
+            log.push(e.data.theme);
+            if(log.join() === "light,light,dark,dark"&&!failed)document.title="Passed";
+        });
+        writer.postMessage(original);
+        closed.close();
+        closed.close();
+        original.theme="dark";
+        writer.postMessage(original);
+        original.theme="again";
+        writer.close();
+        try {writer.postMessage(0);failed=true}catch(e){if(e.name!=="InvalidStateError")failed=true}
+        try {structuredClone(document.body);failed=true}catch(e){if(e.name!=="DataCloneError")failed=true}
+        if(log.length)failed=true;
+        </script>"""
+        page = dict(html=html, mode="ACTIVE", mask=66, nonce="", timeout=32)
+        listener = dict(
+            page,
+            html="""<title>Separate</title><p>Other</p><script>
+            new BroadcastChannel("theme").onmessage=()=>document.title="Unexpected";
+            </script>""",
+        )
+        first, second = evaluate([page, listener])
+        self.assertEqual(first["title"], "Passed", first)
+        self.assertEqual(second["title"], "Separate", second)
+        self.assertEqual(first["requests"] + second["requests"], [])
+
+    def test_idle_deadlines_are_bounded_and_cancelled_callbacks_do_not_run(self):
+        html = """<title>Start</title><p>Idle</p><script>
+        let count=0;
+        const cancelled=requestIdleCallback(()=>count++);
+        cancelIdleCallback(cancelled);
+        requestIdleCallback(d=>{if(!d.didTimeout&&d.timeRemaining()<=16)count++});
+        requestIdleCallback(d=>{if(d.didTimeout&&d.timeRemaining()===0&&count===1)
+            document.title="Passed"}, {timeout:8});
+        </script>"""
+        page = dict(html=html, mode="ACTIVE", mask=66, nonce="", timeout=32)
+        self.assertEqual(evaluate([page])[0]["title"], "Passed")
+
+    def test_page_console_is_extensible_but_has_no_host_transport(self):
+        self.check_script("""
+        <p>Console</p><script>
+        'use strict';
+        const previous=console.error;
+        let seen;
+        console.error=x=>{seen=x;previous(x)};
+        console.error("test");
+        const link=document.createElementNS("http://www.w3.org/2000/svg","a");
+        link.setAttribute("href","#fragment");
+        if (seen==="test"&&link instanceof SVGAElement&&link.href.baseVal==="#fragment")
+            document.title="Passed";
+        </script>""")
 
     def test_character_data_tracks_edits_splits_and_comment_boundaries(self):
         self.check_script("""
@@ -1312,6 +2258,247 @@ class DocumentPolicy(unittest.TestCase):
             )
             self.assertIn("Caption", result["text"])
 
+    def test_web_language_and_default_formatting_use_the_saved_preference(self):
+        html = """
+        <p>Language</p><script>
+        document.title = [
+            navigator.language, navigator.languages[1],
+            new Intl.NumberFormat().format(1.5),
+            new Intl.NumberFormat('en-US').format(1.5)
+        ].join('|');
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+        english, french = evaluate([case, dict(case, french=True)])
+        self.assertEqual(english["title"], "en-US|en|1.5|1.5")
+        self.assertEqual(french["title"], "fr-FR|fr|1,5|1.5")
+
+    def test_animation_timing_updates_computed_values_and_preserves_inline_styles(self):
+        html = """
+        <p style="width: 20px; opacity: 1">Box</p>
+        <script>
+        const box = document.querySelector('p');
+        const animation = box.animate(
+            [{width:'10px', opacity:0}, {width:'30px', opacity:1}],
+            {duration:100, fill:'forwards', id:'open'}
+        );
+        let valid = animation instanceof Animation && animation.effect instanceof KeyframeEffect &&
+            animation.effect.target === box && animation.playState === 'running' &&
+            box.getAnimations()[0] === animation && document.getAnimations()[0] === animation;
+        const style = getComputedStyle(box);
+        valid &&= style.width === '10px' && style.opacity === '0';
+        setTimeout(() => {
+            valid &&= style.opacity === '0.5' && style.width === '20px';
+            valid &&= animation.effect.getComputedTiming().progress === 0.5;
+        }, 50);
+        animation.finished.then(a => { valid &&= a === animation; });
+        animation.onfinish = () => {
+            valid &&= animation.playState === 'finished' && style.width === '30px';
+            valid &&= box.style.width === '20px' && animation.id === 'open';
+            animation.commitStyles();
+            animation.cancel();
+            if (valid && !box.getAnimations().length && style.width === '30px')
+                document.title = 'Passed';
+        };
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, steps=[dict(advance=50)] * 2)
+        result = evaluate([case])[0]
+        self.assertEqual(result["title"], "Passed", result)
+
+    def test_animation_cancellation_reverse_bounds_and_empty_transition(self):
+        html = """
+        <div>Sample</div><script>
+        const el = document.querySelector('div');
+        const a = el.animate({opacity:[0, 0.5, 1]}, {duration:100, fill:'both'});
+        let valid = a.effect.getKeyframes().length === 3;
+        a.pause();
+        a.currentTime = 50;
+        valid &&= a.playState === 'paused' && getComputedStyle(el).opacity === '0.5';
+        a.reverse();
+        a.finish();
+        valid &&= getComputedStyle(el).opacity === '0' && a.playbackRate === -1;
+        a.cancel();
+        try { el.animate(new Array(257), 200); valid = false; }
+        catch (error) { valid &&= error.name === 'QuotaExceededError'; }
+        try { el.animate([{offset:0.8},{offset:0.3}], 200); valid = false; }
+        catch (error) { valid &&= error instanceof TypeError; }
+        const effect = a.effect;
+        a.effect = null;
+        const next = new Animation(effect);
+        valid &&= a.effect === null && next.effect === effect;
+        const b = el.animate([], 80);
+        let canceled = false;
+        b.finished.catch(e => { canceled = e.name === 'AbortError'; });
+        b.cancel();
+        const c = el.animate([], 0);
+        c.onfinish = () => {
+            if (valid && canceled && !el.getAnimations().length && c.currentTime === 0)
+                document.title = 'Passed';
+        };
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, steps=[dict(advance=10)])
+        result = evaluate([case])[0]
+        self.assertEqual(result["title"], "Passed", result)
+
+    def test_scene_limits_count_utf8_bytes_and_keep_whole_code_points(self):
+        samples = [("\u732b" * 14999, 44997), ("\u732b" * 14998 + "\u00e9", 45000)]
+        for prefix, length in samples:
+            html = "<p>" + prefix + "\U0001f600more</p>"
+            case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+            result = evaluate([case])[0]
+            self.assertTrue(result["partial"])
+            self.assertEqual(len(result["text"].encode("utf-8")), length)
+            self.assertNotIn("\ufffd", result["text"])
+
+    def test_scene_replaces_unpaired_surrogates_without_changing_dom_text(self):
+        html = r"""<p></p><input>
+        <script>
+        const label = '\ud800-\udc00\ud83d\ude00';
+        document.querySelector('p').textContent = label;
+        document.querySelector('input').value = label;
+        if (document.querySelector('p').textContent === label)
+            document.title = 't'.repeat(31) + '\ud83d\ude00';
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+        result = evaluate([case])[0]
+        self.assertEqual(result["title"], "t" * 31)
+        self.assertEqual(result["fields"], ["\ufffd-\ufffd\U0001f600"])
+        self.assertIn("\ufffd-\ufffd\U0001f600", result["rows"][0][1])
+
+    def test_late_dialogs_keep_their_controls_when_the_page_is_truncated(self):
+        modal = """
+        <section><div style="position:fixed;inset:0">
+        <div role=dialog aria-modal=true><input placeholder=Search></div></div></section>
+        <script>document.querySelector('input').focus()</script>"""
+        dialog = """
+        <dialog><input placeholder=Search></dialog>
+        <script>document.querySelector('dialog').showModal()</script>"""
+        pages = [
+            dict(mode="ACTIVE", mask=66, nonce="", html=body + overlay)
+            for body in ("<p>row</p>" * 1000, ("<p>" + "x" * 2000 + "</p>") * 25)
+            for overlay in (modal, dialog)
+        ]
+        for result in evaluate(pages):
+            self.assertEqual(result["fields"], ["Search"])
+            self.assertLessEqual(result["nodes"], 960)
+            self.assertTrue(result["partial"])
+
+    def test_fixed_menu_owned_by_a_dialog_can_accept_input_after_truncation(self):
+        modal = """
+        <div role=dialog aria-modal=true style="position:fixed;inset:0">
+        <button role=combobox aria-expanded=true aria-controls=list>Choose</button></div>
+        <div style="position:fixed;top:80px">
+          <div id=list><input placeholder=Filter><button>Apply</button></div>
+          <a href="/elsewhere">Unrelated</a>
+        </div>
+        <script>
+        document.querySelector('button').focus();
+        document.querySelector('#list button').onclick=()=>{
+            document.title = document.querySelector('input').value;
+        };
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html="<p>row</p>" * 1000 + modal)
+        visible, closed = evaluate(
+            [
+                dict(case, keys=["Tab", "a", "b", dict(click="Apply")]),
+                dict(case, html=case["html"].replace("aria-expanded=true", "aria-expanded=false")),
+            ]
+        )
+        self.assertIn("Unrelated", visible["text"])
+        self.assertNotIn("/elsewhere", str(visible["rows"]))
+        self.assertEqual(visible["title"], "ab")
+        self.assertTrue(visible["partial"])
+        self.assertLessEqual(visible["nodes"], 960)
+        self.assertEqual(closed["fields"], [])
+
+    def test_delegated_choices_and_strictly_contained_lists(self):
+        html = """
+        <style>.list {contain:strict;width:224px;height:176px}</style>
+        <div class=list role=listbox>
+          <div role=option>First</div><div role=option>Second</div>
+        </div>
+        <div style="width:201px;contain:layout size"></div>
+        <div style="width:202px;contain:inline-size"></div>
+        <script>
+        document.addEventListener('click', event => {
+            if (event.target.matches('[role=option]')) document.title = event.target.textContent;
+        });
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, keys=[dict(click="Second")])
+        result = evaluate([case])[0]
+        self.assertEqual(result["title"], "Second", result)
+        self.assertEqual(result["containment"], [[224, 176], [201, None]])
+
+    def test_hover_crossings_dispatch_only_for_entered_and_exited_controls(self):
+        html = """
+        <section><button id=a>One</button><button id=b>Two</button></section>
+        <p id=output></p><script>
+        const log = [];
+        const group = document.querySelector('section');
+        const a = document.getElementById('a');
+        const b = document.getElementById('b');
+        group.onpointerenter = e => log.push('group');
+        group.onpointerleave = e => log.push('unexpected');
+        a.onpointerout = e => {
+            if (e.relatedTarget === b && e.clientX === 72 && e.clientY === 34 &&
+                e.button === -1 && e.bubbles && e.composed) log.push('out');
+        };
+        a.onpointerleave = e => {
+            if (!e.bubbles && !e.cancelable && !e.composed) log.push('leave');
+        };
+        b.onpointerover = e => { if (e.relatedTarget === a) log.push('over'); };
+        b.onpointerenter = e => log.push('enter');
+        b.onmouseover = e => { if (e instanceof MouseEvent && e.button === 0) log.push('compat'); };
+        document.addEventListener('mouseenter', e => {
+            if (e.target === b) log.push('capture');
+        }, true);
+        b.onpointermove = e => {
+            if (e.detail === 0 && e.isPrimary && !e.buttons && !e.relatedTarget) log.push('move');
+        };
+        b.onmousemove = () => {
+            log.push('end');
+            document.getElementById('output').textContent = log.join(' ');
+        };
+        </script>"""
+        keys = [dict(hover="One"), dict(hover="Two", point=[72, 34]), dict(hover="Two")]
+        result = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=html, keys=keys)])[0]
+        self.assertIn("group out leave over enter compat capture move end", result["text"])
+        self.assertNotIn("unexpected", result["text"])
+        self.assertEqual(result["text"].count("move"), 1)
+
+    def test_hover_keeps_a_closed_shadow_transition_private(self):
+        html = """
+        <div id=host></div><button id=outside>Outside</button><p id=out></p>
+        <script>
+        const host = document.getElementById('host');
+        const root = host.attachShadow({mode:'closed'});
+        root.innerHTML = '<button>One</button><button>Two</button>';
+        const log = [];
+        document.onpointerover = e => log.push(
+            e.target === host ? 'in' : e.relatedTarget === host ? 'outside' : 'leaked'
+        );
+        document.onpointerout = e => log.push(e.target === host ? 'out' : 'leaked');
+        document.getElementById('outside').onmousemove = () => {
+            document.getElementById('out').textContent = log.join(' ');
+        };
+        </script>"""
+        keys = [dict(hover=name) for name in ("One", "Two", "Outside")]
+        result = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=html, keys=keys)])[0]
+        self.assertIn("in out outside", result["text"])
+        self.assertNotIn("leaked", result["text"])
+
+    def test_hover_reuses_an_unchanged_frame_and_updates_a_descendant(self):
+        markup = """
+        <style>.hot:hover span {color:#116abc} .cold:hover {cursor:pointer}</style>
+        <button class=cold>Static</button><button class=hot><span>Changes</span></button>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=markup)
+        moves = [dict(hover="Static"), dict(hover="Changes"), dict(hover="Static")]
+        quiet, active, reset = evaluate([dict(case, keys=moves[:n]) for n in (1, 2, 3)])
+        self.assertEqual(quiet["draws"], 1)
+        self.assertEqual(active["draws"], 2)
+        self.assertEqual(reset["draws"], 3)
+        self.assertIn(0xFF116ABC, [color for color, _ in active["paints"]])
+        self.assertEqual(reset["paints"], quiet["paints"])
+
     def test_modal_dialog_focus_cancel_and_local_submission(self):
         self.check_script("""
         <title>Waiting</title>
@@ -1482,6 +2669,39 @@ class DocumentPolicy(unittest.TestCase):
             for size in [[381, None], [176, None], [93, None], [None, 34]]:
                 self.assertIn(size, page["boxes"], page)
         self.assertNotIn([176, None], restricted["boxes"])
+
+    def test_equal_component_styles_follow_each_host_and_refresh_independently(self):
+        html = r"""
+        <title>Waiting</title>
+        <x-card class=on><b>First</b></x-card><x-card><b>Second</b></x-card>
+        <script>
+        const cards = Array.from(document.querySelectorAll('x-card'));
+        const shared = new CSSStyleSheet();
+        shared.replaceSync('::slotted(b){height:39px}:host(.on) > p{width:125px}');
+        for(const card of cards){
+            const root = card.attachShadow({mode:'open'});
+            root.innerHTML = '<style>p{width:77px}:host(.on) section p{width:135px}</style>' +
+                '<p>A</p><section><p>B</p></section><slot></slot>';
+            root.adoptedStyleSheets = [shared];
+        }
+        const widths = () => cards.map(c=>Array.from(c.shadowRoot.querySelectorAll('p'),
+            p=>getComputedStyle(p).width).join(' ')).join('/');
+        const initial = widths();
+        cards[0].className = '';
+        cards[1].className = 'on';
+        const moved = widths();
+        cards[0].shadowRoot.querySelector('style').textContent = 'p{width:55px}';
+        const changed = widths();
+        shared.replaceSync('::slotted(b){height:47px}:host(.on) > p{width:173px}');
+        if(initial==='125px 135px/77px 77px'&&moved==='77px 77px/125px 135px'&&
+           changed==='55px 55px/125px 135px'&&widths()==='55px 55px/173px 135px')
+            document.title='Passed';
+        </script>"""
+        case = dict(mode="ACTIVE", mask=67, nonce="", serve={}, html=html)
+        result = evaluate([case])[0]
+        self.assertEqual(result["title"], "Passed", result)
+        self.assertEqual(result["boxes"].count([None, 47]), 2)
+        self.assertNotIn([None, 39], result["boxes"])
 
     def test_shadow_host_conditions_control_descendants_without_crossing_other_scopes(self):
         html = r"""
@@ -1775,6 +2995,33 @@ class DocumentPolicy(unittest.TestCase):
             self.assertIn("Shadow", result["text"])
             self.assertEqual(result["boxes"].count([159, None]), int(mask == 127))
 
+    def test_dom_interface_tags_survive_component_option_merging(self):
+        self.check_script("""
+        <section><div class=rail><span>First</span></div></section>
+        <script>
+        const tag = value => Object.prototype.toString.call(value).slice(8,-1);
+        function merge(value) {
+            if (tag(value)!=="Object") return value;
+            const result = {};
+            for (const key of Object.keys(value)) result[key]=merge(value[key]);
+            return result;
+        }
+        const rail=document.querySelector(".rail");
+        const copy=merge({element:rail});
+        const shadow=document.querySelector("section").attachShadow({mode:"open"});
+        shadow.innerHTML="<slot></slot>";
+        const vector=document.createElementNS("http://www.w3.org/2000/svg","svg");
+        const desc=Object.getOwnPropertyDescriptor(HTMLDivElement.prototype,Symbol.toStringTag);
+        if (copy.element===rail && [...copy.element.children][0].textContent==="First" &&
+            desc.value==="HTMLDivElement" && !desc.enumerable && !desc.writable && desc.configurable &&
+            tag(document)==="HTMLDocument" && tag(rail.firstChild)==="HTMLSpanElement" &&
+            tag(document.createTextNode(""))==="Text" && tag(shadow)==="ShadowRoot" &&
+            tag(shadow.firstChild)==="HTMLSlotElement" && tag(document.querySelectorAll("span"))==="NodeList" &&
+            vector instanceof Element && !(vector instanceof HTMLElement) &&
+            document.body instanceof HTMLElement && HTMLElement!==Element)
+            document.title="Passed";
+        </script>""")
+
     def test_custom_elements_upgrade_in_place_and_receive_lifecycle_callbacks(self):
         self.check_script("""
         <title>Waiting</title><article><test-counter count="1"><span>Original</span></test-counter></article>
@@ -1953,6 +3200,61 @@ class DocumentPolicy(unittest.TestCase):
         for result in evaluate([page, dict(page, mode="READ")]):
             self.assertEqual(result["boxes"], [[144, 43], [144, 25], [144, 25], [24, None]], result)
 
+    def test_selector_chains_backtrack_and_resolve_scope_for_queries(self):
+        html = """
+        <main><div class="nest"><span><div class="nest"><i>one</i></div></span></div></main>
+        <section><i id="start"></i><b></b><small></small><b></b><em>two</em></section>
+        <style>
+        main > .nest i {color:green}
+        #start + b ~ em {color:blue}
+        </style>
+        <script>
+        const outer=document.querySelector('main');
+        const last=document.querySelector('em');
+        if(outer.querySelectorAll(':scope > .nest').length===1 &&
+           outer.querySelector('main > .nest i')?.textContent==='one' &&
+           last.matches(':scope:is(:not(b), :where(i))') &&
+           last.matches('#start + b ~ em') &&
+           document.querySelector(':scope > body')===document.body &&
+           !CSS.supports('selector(p >)') && !CSS.supports('selector(> p)'))
+            document.title='Backtracked';
+        </script>"""
+        page = evaluate([dict(mode="ACTIVE", mask=255, nonce="", html=html)])[0]
+        self.assertEqual(page["title"], "Backtracked")
+        self.assertEqual([ink for ink, _ in page["paints"]], [0xFF008000, 0xFF0000FF])
+
+    def test_relational_and_positional_selectors_use_the_live_tree(self):
+        html = """
+        <section><span class="item">1</span><!--gap--><b></b>
+        <span class="item">2</span><span class="item">3</span><span>4</span></section>
+        <aside><div><i data-x=")">5</i></div></aside>
+        <style>
+        section span{display:block}
+        section:has(> b + .item) > span:nth-child(-n + 2 of .item){color:purple}
+        section:has(+ aside i) > span:nth-last-of-type(2){color:blue}
+        aside:has(:is(div > [data-x=")"])) i{color:green}
+        </style>
+        <script>
+        const s=document.querySelector('section');
+        const b=s.querySelector('b');
+        const items=s.querySelectorAll('span');
+        const saved=items[0].classList;
+        const valid=items[0].matches(':first-of-type:has(~ span)') &&
+          b.matches(':only-of-type') && !s.matches(':has(> i)') &&
+          items[3].matches(':last-of-type:nth-of-type(2n+2)') &&
+          items[1].matches(':nth-last-child(3)') && !CSS.supports('selector(:has(:has(i)))') &&
+          !CSS.supports('selector(:nth-child(foo))') && s.matches(':has(.item)');
+        items[0].removeAttribute('class');
+        if(valid && !saved.length && items[1].classList.contains('item')) document.title='Live';
+        items[0].className='item';
+        </script>"""
+        page = evaluate([dict(mode="ACTIVE", mask=255, nonce="", html=html)])[0]
+        self.assertEqual(page["title"], "Live")
+        self.assertEqual(
+            [ink for ink, _ in page["paints"]],
+            [0xFF800080, 0xFF800080, 0xFF0000FF, 0xFF20242A, 0xFF008000],
+        )
+
     def test_alternative_selectors_track_state_and_late_classes(self):
         self.check_script("""
         <title>Waiting</title>
@@ -2059,6 +3361,43 @@ class DocumentPolicy(unittest.TestCase):
         for value in ("Below", "Outside"):
             self.assertNotIn(value, a["text"])
             self.assertIn(value, b["text"])
+
+    def test_a_full_stream_keeps_the_first_frame_interactive_and_recovers_on_a_smaller_update(self):
+        html = (
+            """
+        <button>First</button><main>"""
+            + "<p>Body</p>" * 128
+            + """<p>Last</p></main>
+        <script>
+        document.querySelector("button").onclick = () => {
+            document.querySelector("main").textContent = "Recovered";
+            document.title = "Reached";
+        };
+        </script>"""
+        )
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, batchCap=64)
+        first, next_frame = evaluate([case, dict(case, keys=[dict(click="First")])])
+        self.assertEqual(first["nodes"], 64)
+        self.assertIn("First", first["text"])
+        self.assertNotIn("Last", first["text"])
+        self.assertTrue(first["partial"])
+        self.assertEqual(next_frame["title"], "Reached")
+        self.assertIn("Recovered", next_frame["text"])
+        self.assertFalse(next_frame["partial"])
+
+    def test_compact_scripted_layouts_reach_late_controls_and_still_stop_at_the_limit(self):
+        rows = "<div><div><div>Row</div></div></div>" * 410
+        footer = """<button>Last</button>
+        <script>document.querySelector("button").onclick=()=>document.title="Reached"</script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=rows + footer)
+        short, long = evaluate(
+            [dict(case, keys=[dict(click="Last")]), dict(case, html=rows * 2 + footer)]
+        )
+        self.assertEqual(short["title"], "Reached")
+        self.assertFalse(short["partial"])
+        self.assertTrue(long["partial"])
+        self.assertEqual(long["nodes"], 1280)
+        self.assertNotIn("Last", long["text"])
 
     def test_passive_box_budget_retains_inline_text_and_hidden_groups(self):
         inline = "<span>test</span>" * 760
@@ -2237,6 +3576,23 @@ class DocumentPolicy(unittest.TestCase):
             document.title='Passed';
         </script>""")
 
+    def test_selected_options_tracks_selection_as_well_as_added_children(self):
+        self.check_script("""
+        <select><option id=first>A</option><option id=second>B</option></select>
+        <script>
+        const s=document.querySelector('select');
+        const list=s.selectedOptions;
+        const initial=list.length===1 && list.first===s.options[0];
+        s.selectedIndex=1;
+        const changed=list.second===s.options[1] && list.item(0)===list.second && !('first' in list);
+        s.selectedIndex=-1;
+        const empty=list.length===0 && !(0 in list);
+        s.add(new Option('C','c'));
+        s.value='c';
+        if(initial&&changed&&empty&&s.selectedOptions===list&&list[0]===s.options[2])
+            document.title='Passed';
+        </script>""")
+
     def test_multiple_select_submits_only_enabled_options_in_tree_order(self):
         self.check_script("""
         <title>Waiting</title><form><select name=colors multiple>
@@ -2263,6 +3619,115 @@ class DocumentPolicy(unittest.TestCase):
         self.assertIn(["50%", "50%"], initial["boxes"])
         self.assertEqual(initial["title"], "Shapes")
         self.assertEqual(empty["title"], "Page summary")
+
+    def test_inline_important_priorities_survive_a_modal_style_restore(self):
+        self.check_script("""
+        <body style="color:red ! important"><main>Text</main><script>
+        const s=document.body.style;
+        const before=[s.getPropertyValue("color"),s.getPropertyPriority("color")];
+        s.setProperty("color","blue","IMPORTANT");
+        s.setProperty("color","yellow","invalid");
+        const changed=s.color==="blue" && s.getPropertyPriority("color")==="important";
+        const removed=s.removeProperty("color");
+        s.setProperty("color",...before);
+        s.setProperty("overflow","hidden");
+        s.setProperty("overflow","");
+        if(changed && removed==="blue" && !s.overflow && s.color==="red" &&
+            s.getPropertyPriority("color")==="important" &&
+            getComputedStyle(document.body).getPropertyPriority("color")==="")
+            document.title="Passed";
+        </script>""")
+
+    def test_inline_styles_are_live_and_keep_one_declaration_across_attribute_changes(self):
+        self.check_script("""
+        <p>Inline</p><script>
+        const p=document.querySelector("p"), s=p.style;
+        if(!p.hasAttribute("style") && s instanceof CSSStyleDeclaration) {
+            p.setAttribute("style", "color: red !important; color: black; padding-left: 4px");
+            const exact=s[0]==="color" && s.length===2 && s.color==="red" &&
+                s.getPropertyValue("COLOR")==="red" && s.item(1)==="padding-left";
+            p.removeAttribute("style");
+            const reset=s.length===0 && p.style===s;
+            s.backgroundColor="blue";
+            if(exact && reset && p.getAttribute("style")==="background-color: blue;" &&
+                [...s].join()==="background-color")document.title="Passed";
+        }
+        </script>""")
+
+    def test_dataset_reuses_the_interface_without_sharing_values(self):
+        self.check_script("""
+        <p data-active-item=one>One</p><p data-active-item=two>Two</p><script>
+        const [p,q]=document.querySelectorAll("p");
+        const a=p.dataset,b=q.dataset;
+        a.activeItem="first";
+        delete b.activeItem;
+        b.nextItem=7;
+        if(a===p.dataset && p.getAttribute('data-active-item')==="first" &&
+            Object.keys(a).join()==="activeItem" && !("activeItem" in b) &&
+            b.nextItem==="7" && !("nextItem" in a))document.title="Passed";
+        </script>""")
+
+    def test_new_and_parsed_elements_keep_independent_attribute_sets(self):
+        self.check_script("""
+        <p>Checks</p><div></div><div></div><script>
+        const [a,b]=document.querySelectorAll("div");
+        const c=document.createElement("DiV");
+        const vector=document.createElementNS("http://www.w3.org/2000/svg","linearGradient");
+        b.setAttribute("hidden","");
+        c.setAttribute("data-flag","set");
+        const d=c.cloneNode();
+        c.removeAttribute("data-flag");
+        if(!a.hidden && b.hidden && a.tagName===c.nodeName && c.tagName==="DIV" &&
+            c.nodeType===1 && c.localName==="div" && vector.tagName==="linearGradient" &&
+            !c.hasAttribute("data-flag") && d.getAttribute("data-flag")==="set" &&
+            !a.hasAttribute("data-flag"))document.title="Passed";
+        </script>""")
+
+    def test_box_shadows_preserve_order_color_and_negative_spread(self):
+        html = """<style>
+        header{color:#f00;--cast:rgb(0 0 0 / 25%);box-shadow:0 2px 6px -1px var(--cast),currentColor -1px 0}
+        button{box-shadow:0 0 #0000,inset 0 2px blue,0 1px 2px rgba(0,0,0,.2)}
+        footer{box-shadow:0 2px -2px red}
+        </style><header>Top</header><button>Search</button><footer>End</footer>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+        result = evaluate([case])[0]
+        self.assertEqual(
+            result["shadows"],
+            [
+                [
+                    {"color": 0x40000000, "offset": [0, 2], "blur": 6, "spread": -1},
+                    {"color": 0xFFFF0000, "offset": [-1, 0], "blur": 0, "spread": 0},
+                ],
+                [{"color": 0x33000000, "offset": [0, 1], "blur": 2, "spread": 0}],
+            ],
+        )
+
+    def test_empty_app_shells_show_metadata_until_javascript_paints_content(self):
+        html = """<title>Catalog</title><meta name=description content="Available products">
+        <style>body,main{background:#0b1528}main{height:100vh}</style>
+        <main><div style="opacity:0">Hidden</div></main>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+        script = """<script>setTimeout(() => {
+            document.querySelector("main").textContent="Product list";
+        }, 2800)</script>"""
+        first, ready = evaluate(
+            [
+                case,
+                dict(
+                    case,
+                    html=html + script,
+                    steps=[
+                        dict(advance=2100),
+                        dict(advance=1000),
+                    ],
+                ),
+            ]
+        )
+        self.assertEqual(first["title"], "Page summary")
+        self.assertIn("Available products", first["text"])
+        self.assertNotIn("Hidden", first["text"])
+        self.assertEqual(ready["title"], "Catalog")
+        self.assertEqual(ready["text"], "Product list")
 
     def test_calculated_breakpoints_use_initial_font_size_and_validate_units(self):
         html = """
@@ -2402,6 +3867,153 @@ class DocumentPolicy(unittest.TestCase):
         self.assertNotIn("Excluded", result["text"])
         self.assertNotIn("Shown", result["before"])
         self.assertIn("Shown", result["text"])
+
+    def test_large_active_page_reuses_styles_without_stale_inline_ancestor_or_viewport_values(self):
+        html = (
+            """
+        <style>
+        html{font-size:15px}html.large{font-size:20px}
+        article{--size:7px}article.large{--size:13px}
+        section{width:3rem;height:var(--size)}
+        main{width:10vw;height:18px}
+        </style>
+        <article><section>Test</section><main>View</main>
+        <div style="width: 20px; height: 8px">A</div>
+        <div style="width: 20px; height: 8px">B</div></article>
+        <button id=change>Change</button>
+        <script>
+        document.querySelector('#change').onclick=()=>{
+            document.documentElement.className='large';
+            document.querySelector('article').className='large';
+            document.querySelector('div').style.width='37px';
+        }
+        </script>
+        """
+            + "<aside hidden>"
+            + "<i>Other</i>" * 265
+            + "</aside>"
+        )
+        case = dict(mode="ACTIVE", mask=67, nonce="", html=html)
+        before, changed, resized = evaluate(
+            [
+                case,
+                dict(case, keys=[dict(click="Change")]),
+                dict(case, keys=[dict(click="Change")], steps=[{"event": "RESIZE\t640\t413\t0"}]),
+            ]
+        )
+        self.assertIn([45, 7], before["boxes"])
+        self.assertIn([80, 18], before["boxes"])
+        self.assertIn([60, 13], changed["boxes"])
+        self.assertIn([20, 8], changed["boxes"])
+        self.assertIn([37, 8], changed["boxes"])
+        self.assertIn([64, 18], resized["boxes"])
+        self.assertNotIn([80, 18], resized["boxes"])
+
+    def test_computed_font_reads_do_not_compound_root_units_across_mutations(self):
+        bulk = "<div hidden>" + "<i>Other</i>" * 265 + "</div>"
+        html = """<style>
+        html {font-size:1.25rem}
+        html.large {font-size:1.5rem}
+        p {font-size:2rem}
+        </style>
+        <p>Text</p><script>
+        const line = document.querySelector("p");
+        const style = getComputedStyle(line);
+        const sizes = [style.fontSize];
+        for (const kind of ["plain", "other", "large", "plain"]) {
+            document.documentElement.className = kind;
+            sizes.push(style.fontSize);
+        }
+        document.title = sizes.join(" ");
+        </script>"""
+        for extra in ["", bulk]:
+            (result,) = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=extra + html)])
+            self.assertEqual(result["title"], "40px 40px 40px 48px 40px")
+
+    def test_read_cache_observes_inline_and_inherited_cascade_changes_in_one_turn(self):
+        bulk = "<div hidden>" + "<i>Other</i>" * 265 + "</div>"
+        self.check_script(
+            bulk
+            + """
+            <style>div{--ink:blue}div.accent{--ink:green}p{color:var(--ink)}</style>
+            <div><p>Text</p></div><script>
+            const line = document.querySelector("p");
+            const box = line.parentNode;
+            const style = getComputedStyle(line);
+            const colors = [style.color];
+            box.className = "accent";
+            colors.push(style.color);
+            line.style.color = "orange";
+            colors.push(style.color);
+            line.style.removeProperty("color");
+            colors.push(style.color);
+            box.className = "";
+            colors.push(style.color);
+            document.querySelector("style").textContent = "p{color:purple}";
+            colors.push(style.color);
+            if (colors.join(" ") === "blue green orange green blue purple")
+                document.title = "Passed";
+            </script>"""
+        )
+
+    def test_sheet_reuse_keeps_specificity_order_and_registered_property_changes(self):
+        html = (
+            """
+        <style>
+        @property --size{syntax:'*';inherits:false;initial-value:11px}
+        #test{width:187px}.card{width:139px}section{height:var(--size)}
+        </style>
+        <section id=test class=card>Card</section>
+        <script>
+        const sheet=document.querySelector('style');
+        const dimensions='section{height:var(--size)}';
+        const defaults=size=>"@property --size{syntax:'*';inherits:false;initial-value:"+size+"px}";
+        setTimeout(() => sheet.textContent=defaults(11)+
+            'section{width:187px}.card{width:139px}'+dimensions, 10);
+        setTimeout(() => sheet.textContent=defaults(19)+
+            'section{width:187px}.card{width:139px}'+dimensions, 20);
+        setTimeout(() => sheet.textContent=defaults(19)+
+            '.card{width:139px}.card{width:187px}'+dimensions, 30);
+        </script>"""
+            + "<aside hidden>"
+            + "<i>Other</i>" * 265
+            + "</aside>"
+        )
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+        pages = evaluate([dict(case, steps=[dict(advance=10)] * i) for i in range(4)])
+        for page, size in zip(pages, [[187, 11], [139, 11], [139, 19], [187, 19]]):
+            self.assertIn(size, page["boxes"])
+
+    def test_repeated_component_styles_respect_media_dimensions_and_scopes(self):
+        html = (
+            """
+        <style>p{width:12vw;height:20px}</style>
+        <div></div><p>Outside</p>
+        <script>
+        const root = document.querySelector("div").attachShadow({mode:"open"});
+        root.innerHTML="<style>p{width:12vw;height:20px}</style><p>Inside</p>";
+        setTimeout(() => {
+            root.querySelector("style").textContent += "p{height:26px}";
+        },10);
+        </script>"""
+            + "<aside hidden>"
+            + "<i>Other</i>" * 265
+            + "</aside>"
+        )
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+        changed = dict(advance=10)
+        before, after, resized = evaluate(
+            [
+                case,
+                dict(case, steps=[changed]),
+                dict(case, steps=[changed, dict(event="RESIZE\t500\t415\t0")]),
+            ]
+        )
+        self.assertEqual(before["boxes"].count([96, 20]), 2)
+        self.assertIn([96, 26], after["boxes"])
+        self.assertIn([96, 20], after["boxes"])
+        self.assertIn([60, 26], resized["boxes"])
+        self.assertIn([60, 20], resized["boxes"])
 
     def test_large_stylesheet_single_class_rules_and_theme_variables(self):
         unused = "".join(f".c{i}{{height:{i}px}}" for i in range(900))
@@ -2603,6 +4215,20 @@ class DocumentPolicy(unittest.TestCase):
         self.assertIn([20, 49], sizes)
         self.assertEqual(len(sizes), 3)
 
+    def test_repeated_vector_paths_and_failed_data_images_decode_once(self):
+        path = "M0 0 " + "L15 16 L0 0 " * 205
+        logo = f'<svg width="16" height="16"><path d="{path}"/></svg>'
+        invalid = '<img src="data:image/gif;base64,QQ==" alt="x">'
+        cases = [
+            dict(mode="READ", mask=18, nonce="", html="<p>Images</p>" + logo * 5, image=True),
+            dict(
+                mode="READ", mask=18, nonce="", html="<p>Images</p>" + invalid * 7, traceImages=True
+            ),
+        ]
+        repeated, rejected = evaluate(cases)
+        self.assertEqual(len(repeated["vectors"]), 1)
+        self.assertEqual(rejected["vectors"], ["QQ=="])
+
     def test_single_color_vectors_share_geometry_without_sharing_color(self):
         image = '<svg fill="currentColor" style="vertical-align:middle" width="12" height="12"><path d="M0 0 L10 0 L10 10 Z"/></svg>'
         two = image.replace("/>", ' stroke="#004400"/>')
@@ -2611,6 +4237,26 @@ class DocumentPolicy(unittest.TestCase):
         self.assertEqual(len(page["vectors"]), 2)
         self.assertEqual(page["tints"], [0xFFAABBCC, 0xFF332211, None])
         self.assertIn('stroke="#004400"', page["vectors"][1])
+
+    def test_inline_svg_nodes_preserve_hydration_positions_without_running_embedded_scripts(self):
+        html = """<title>Start</title><p>Icons</p>
+        <svg viewBox="0 0 16 16"><!--[--><path d="M1 1L14 12"/><!--]--></svg>
+        <svg><script>window.unexpected=true</script><image href="/never.png"/></svg>
+        <script>
+        const svg=document.querySelector('svg');
+        const path=svg.firstChild.nextSibling;
+        if(!window.unexpected && path instanceof SVGElement &&
+            svg.firstChild.data==="[" && path.nextSibling.data==="]" &&
+            path.ownerSVGElement===svg && svg.querySelector('path')===path){
+            path.setAttribute('d','M2 3L12 10');
+            document.title="Ready";
+        }
+        </script>"""
+        page = dict(mode="ACTIVE", mask=74, nonce="", html=html, image=True)
+        result = evaluate([page])[0]
+        self.assertEqual(result["title"], "Ready", result)
+        self.assertEqual(result["requests"], [])
+        self.assertTrue(any("M2 3L12 10" in markup for markup in result["vectors"]))
 
     def test_generated_vectors_serialize_current_color_once_and_inherit_the_cascade(self):
         html = """<html><body style="color:#334455"><main></main><style>path.accent{color:#345678}</style><script>
@@ -2661,6 +4307,91 @@ document.querySelector('main').appendChild(icon);
             ],
         )
 
+    def test_canvas_2d_composites_clips_and_exposes_only_its_pixels(self):
+        html = """
+        <canvas height="1" width="3">Fallback</canvas>
+        <script>
+        const c = document.querySelector('canvas'), ctx = c.getContext('2d');
+        if (ctx.canvas !== c || c.getContext('2d') !== ctx || c.getContext('webgl') !== null)
+            throw new Error('Bad context');
+        ctx.fillStyle = '#ff0000';
+        ctx.fillRect(-2, 0, 5, 1);
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        ctx.fillStyle = 'blue';
+        ctx.fillRect(2, 1, -1, -1);
+        ctx.restore();
+        ctx.clearRect(2, 0, 1, 200);
+        const photo = ctx.getImageData(-1, 0, 4, 1);
+        if (photo.data[3] || photo.data[7] !== 255 || photo.data[15]) throw Error('Clipping');
+        photo.data[4] = 9;
+        if (ctx.getImageData(0,0,1,1).data[0] !== 255) throw Error('Aliased result');
+        if (ctx.fillStyle === '#ff0000' && ctx.globalAlpha === 1) document.title = 'Painted';
+        </script>"""
+        page = evaluate([dict(mode="ACTIVE", mask=255, nonce="", html=html)])[0]
+        self.assertEqual(page["title"], "Painted")
+        self.assertNotIn("Fallback", page["text"])
+        self.assertEqual(
+            page["canvases"], [[1, 3, 1, [255, 0, 0, 255, 127, 0, 128, 255, 0, 0, 0, 0]]]
+        )
+        self.assertEqual(page["requests"], [])
+
+    def test_canvas_resize_resets_state_and_limits_are_page_local(self):
+        html = """
+        <canvas></canvas><script>
+        const c = document.querySelector('canvas');
+        const ctx = c.getContext('2d',{alpha:false});
+        if(c.width !== 300 || c.height !== 150) throw Error('Dimensions');
+        ctx.fillStyle = 'red';
+        ctx.fillRect(0,0,1,1);
+        c.width = c.width;
+        if (ctx.getImageData(0,0,1,1).data[0] || ctx.fillStyle !== '#000000') throw Error('Reset');
+        c.width = 2;
+        c.height = 1;
+        const image = new ImageData(new Uint8ClampedArray([1,2,3,111,12,23,34,123]), 2);
+        ctx.putImageData(image, -1, 0);
+        const spare = ctx.createImageData(image);
+        if (spare.width !== 2 || spare.height !== 1 || spare.data.some(Boolean)) throw Error('Blank');
+        const offscreen = document.createElement('canvas');
+        offscreen.width = offscreen.height = 9000;
+        offscreen.getContext('2d').fillRect(0,0,9000,9000);
+        try { ctx.getImageData(0,0,9000,9000); }
+        catch(e) { if(e.name === 'IndexSizeError') document.title = 'Limited'; }
+        </script>"""
+        page = dict(mode="ACTIVE", mask=255, nonce="", html=html)
+        for result in evaluate([page, page]):
+            self.assertEqual(result["title"], "Limited")
+            self.assertEqual(result["canvases"], [[1, 2, 1, [12, 23, 34, 255, 0, 0, 0, 255]]])
+
+    def test_lab_and_oklab_feature_queries_keep_interactive_overlays_translucent(self):
+        html = """
+        <style>
+        body{color:#232629}
+        .overlay{background-color:currentColor}
+        @supports (color: color-mix(in lab, red, red)) {
+            .overlay{background-color:color-mix(in oklab,currentColor 15%,transparent)}
+        }
+        </style>
+        <div class="overlay">label</div>
+        <div style="background:color-mix(in oklab,red,blue)">mix</div>
+        <div style="color:lab(100% 0 0);background:lch(0% 0 30deg)">a</div>
+        <div style="color:color-mix(in lab,black,white);background:lab(50 0 0)">b</div>
+        <div style="color:color-mix(in srgb-linear,black,white);background:color-mix(in bad,red,blue)">c</div>
+        <div style="color:lab(0 0 0 / 40%);background:color-mix(in lab,red 10%,blue 10%)">d</div>
+        """
+        page = evaluate([dict(mode="READ", mask=3, nonce="", html=html)])[0]
+        self.assertEqual(
+            page["paints"],
+            [
+                [0xFF232629, 0x26232629],
+                [0xFF232629, 0xFF8C53A2],
+                [0xFFFFFFFF, 0xFF000000],
+                [0xFF777777, 0xFF777777],
+                [0xFFBCBCBC, 0],
+                [0x66000000, 0x33C10088],
+            ],
+        )
+
     def test_css_color_mixing_and_invalid_inputs(self):
         html = """
         <style>body{color:#2468bc}</style>
@@ -2681,6 +4412,44 @@ document.querySelector('main').appendChild(icon);
                 [0xFF2468BC, 0],
             ],
         )
+
+    def test_registered_custom_properties_supply_defaults_and_respect_inheritance(self):
+        html = """
+        <style>
+        @property --base {syntax:'*';inherits:false;initial-value:navy}
+        @property --cast {syntax:"*";inherits:false;initial-value:0 0 #0000}
+        @property --tone {syntax:'*';inherits:true;initial-value:#eee}
+        @property --bad {syntax:'*';initial-value:0}
+        main{--base:orange;--tone:teal;--cast:0 2px 6px black}
+        p{color:var(--base);background-color:var(--tone)}
+        .inherit{--base:inherit}
+        .unset{--base:unset}
+        .reset{--tone:initial}
+        .local{--base:purple;box-shadow:var(--cast),0 3px 4px var(--bad,red)}
+        </style>
+        <main><p>one</p><p class=inherit>two</p><p class=unset>three</p>
+        <p class=reset>four</p><p class=local>five</p></main>
+        """
+        for mode in ("READ", "ACTIVE"):
+            result = evaluate([dict(mode=mode, mask=3, nonce="", html=html)])[0]
+            self.assertEqual(
+                result["paints"],
+                [
+                    [0xFF000080, 0xFF008080],
+                    [0xFFFFA500, 0xFF008080],
+                    [0xFF000080, 0xFF008080],
+                    [0xFF000080, 0xFFEEEEEE],
+                    [0xFF800080, 0xFF008080],
+                ],
+            )
+            self.assertEqual(
+                result["shadows"],
+                [
+                    [
+                        {"color": 0xFFFF0000, "offset": [0, 3], "blur": 4, "spread": 0},
+                    ]
+                ],
+            )
 
     def test_custom_property_reset_inheritance_and_empty_values(self):
         html = """
@@ -2703,6 +4472,45 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(
             [ink for ink, _ in page["paints"]],
             [0xB3FFFFFF, 0xFFFFA500, 0xFFFF0000, 0xFFFFA500, 0xFF000080],
+        )
+
+    def test_inherited_references_are_resolved_where_they_are_declared(self):
+        html = """
+        <style>
+        main{--tone:teal;--size:41px;--ink:var(--tone);--chosen:var(--size)}
+        section{--tone:navy;--size:var(--chosen);color:var(--ink);width:var(--size)}
+        aside{--tone:blue;--ink:var(--tone);color:var(--ink)}
+        </style>
+        <main><section>first</section><aside>second</aside></main>
+        <script>
+        const view=getComputedStyle(document.querySelector("section"));
+        const inline=document.querySelector("main").style;
+        const first=view.getPropertyValue("--ink");
+        inline.setProperty("--tone","orange");
+        const second=view.getPropertyValue("--ink");
+        inline.removeProperty("--tone");
+        document.title=[first,second,view.getPropertyValue("--ink")].join(" ");
+        </script>"""
+        for mode in ("READ", "ACTIVE"):
+            result = evaluate([dict(mode=mode, mask=66, nonce="", html=html)])[0]
+            self.assertIn([41, None], result["boxes"])
+            self.assertEqual([ink for ink, _ in result["paints"]], [0xFF008080, 0xFF0000FF])
+            if mode == "ACTIVE":
+                self.assertEqual(result["title"], "teal orange teal")
+
+    def test_fallbacks_do_not_turn_cyclic_properties_into_valid_values(self):
+        html = """
+        <style>
+        main{--x:var(--y, navy);--y:var(--x, purple);--z:var(--missing,var(--x,red))}
+        p{color:var(--x,green)}
+        div{--a:var(--a, teal);color:var(--a,orange)}
+        aside{color:var(--z)}
+        article{--good:purple;--a:var(--good,var(--b));--b:var(--a);color:var(--a,navy)}
+        </style>
+        <main><p>one</p><div>two</div><aside>three</aside><article>four</article></main>"""
+        result = evaluate([dict(mode="READ", mask=3, nonce="", html=html)])[0]
+        self.assertEqual(
+            [ink for ink, _ in result["paints"]], [0xFF008000, 0xFFFFA500, 0xFFFF0000, 0xFF000080]
         )
 
     def test_shared_theme_properties_preserve_cascade_and_inline_scope(self):
@@ -2833,6 +4641,24 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual([mask[0] for mask in yes["masks"]], [0xFF318FED, 0xFF6E8DF1])
         self.assertEqual(no["masks"], [])
         self.assertEqual(no["requests"], [])
+
+    def test_same_origin_svg_masks_remain_bounded_and_do_not_compete_with_photos(self):
+        photos = "".join(f'<img src="/photo{i}.png">' for i in range(12))
+        icons = "".join(
+            f'<div style="background:#318fed;mask-image:url(/icon{i}.svg)"></div>'
+            for i in range(16)
+        )
+        html = f"<p>Icons</p>{photos}{icons}{icons}"
+        page = dict(mode="ACTIVE", mask=74, nonce="", html=html, image=True, serve={"a": "x"})
+        good, blocked = evaluate([page, dict(page, mask=66)])
+        self.assertEqual(
+            good["requests"],
+            [
+                *(f"IMAGE https://example.org/photo{i}.png" for i in range(12)),
+                *(f"ICON https://example.org/icon{i}.svg" for i in range(12)),
+            ],
+        )
+        self.assertEqual(blocked["requests"], [])
 
     def test_alpha_masks_need_data_image_permission_and_a_solid_fill(self):
         html = """
@@ -2987,6 +4813,20 @@ document.querySelector('main').appendChild(icon);
         page = evaluate([dict(mode="READ", mask=0, html=html, nonce="")])[0]
         self.assertEqual(page["grids"], [[{"fr": 25}, {"fr": 50}, {"fr": 25}]])
 
+    def test_legacy_array_replacements_cannot_erase_table_tracks_or_class_names(self):
+        html = """
+        <style>.price{color:red}</style>
+        <table><tr><td class="price total">Total<td>42</table>
+        <script>
+        Array.from = values => Array.prototype.slice.call(values);
+        if (document.querySelector('.price.total')) document.title = 'Found';
+        </script>"""
+        result = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=html)])[0]
+        self.assertEqual(result["title"], "Found")
+        self.assertEqual(len(result["grids"][0]), 2)
+        self.assertTrue(all(isinstance(track, dict) for track in result["grids"][0]))
+        self.assertIn([0xFFFF0000, 0], result["paints"])
+
     def test_table_tracks_share_cell_widths_and_honor_spans(self):
         html = """
         <table cellpadding=0 cellspacing=0>
@@ -3116,6 +4956,21 @@ document.querySelector('main').appendChild(icon);
             self.assertEqual(result["anchored"], "Destination")
             self.assertEqual(result["requests"], [])
 
+    def test_alternate_languages_reflect_attributes_on_links_and_anchors(self):
+        self.check_script("""
+        <link rel=alternate href="/fr/" hreflang="fr-FR">
+        <a href="/it/" hreflang="it-IT">Italiano</a>
+        <script>
+        const [link,a]=document.querySelectorAll('[hreflang]');
+        const matches=link.hreflang.split('-')[1]==='FR' && a.hreflang==='it-IT';
+        a.setAttribute('hreflang','fr');
+        link.hreflang='en-GB';
+        const updated=a.hreflang==='fr' && link.getAttribute('hreflang')==='en-GB';
+        a.removeAttribute('hreflang');
+        if(matches && updated && a.hreflang==='' && !('hreflang' in document.body))
+            document.title='Passed';
+        </script>""")
+
     def test_links_expose_their_address_and_follow_attribute_changes(self):
         self.check_script("""
         <a href="/blog/post?id=3#item">Page</a><area href="/about">
@@ -3231,6 +5086,204 @@ document.querySelector('main').appendChild(icon);
         for width in (237, 223, 173):
             self.assertIn([width, None], result["boxes"])
 
+    def test_native_keyboard_events_report_scan_position_modifiers_and_repeats(self):
+        html = """
+        <p>Keyboard</p>
+        <script>
+        const line = document.querySelector("p");
+        document.addEventListener("keydown", event => {
+            if (event.key === "q" && event.code === "KeyA" && event.keyCode === 81 &&
+                event.which === 81 && event.repeat && event.getModifierState("CapsLock") &&
+                event.getModifierState("Shift") && !event.metaKey && !event.isComposing)
+                line.textContent += " letter";
+            if (event.key === "/" && event.code === "Slash" && event.keyCode === 191 &&
+                event.location === KeyboardEvent.DOM_KEY_LOCATION_STANDARD)
+                line.textContent += " slash";
+            if (event.code === "NumpadEnter" && event.which === 13 &&
+                event.location === event.DOM_KEY_LOCATION_NUMPAD)
+                line.textContent += " enter";
+        });
+        document.addEventListener("keyup", event => {
+            if (event.code === "KeyA" && !event.repeat) line.textContent += " up";
+        });
+        </script>"""
+        events = ["KEY\t13\t30\nq", "KEY\t0\t53\n/", "KEY\t0\t156\nEnter"]
+        steps = [dict(event=event) for event in events]
+        (result,) = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=html, steps=steps)])
+        self.assertEqual(result["text"], "Keyboard letter up slash enter")
+
+    def test_keyboard_and_input_constructors_keep_standard_defaults(self):
+        html = """
+        <p>Events</p><script>
+        const key = new KeyboardEvent("keydown", {
+            key: "a", code:"KeyA", metaKey:true, ctrlKey:true, modifierAltGraph:true
+        });
+        const input = new InputEvent("input", {data: "a", isComposing:true});
+        const mouse = new MouseEvent("click", {shiftKey:true, altKey:true});
+        if (key.code === "KeyA" && !key.repeat && key.which===0 && key.charCode===0 &&
+            key.getModifierState("Meta") && key.getModifierState("Control") &&
+            key.getModifierState("AltGraph") && !key.getModifierState("ctrl") &&
+            input.isComposing && input.data === "a" && input.dataTransfer===null &&
+            !new InputEvent("input").isComposing && mouse.getModifierState("Shift") &&
+            mouse.getModifierState("Alt") && !mouse.getModifierState("Control"))
+            document.title = "Passed";
+        </script>"""
+        (result,) = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=html)])
+        self.assertEqual(result["title"], "Passed")
+
+    def test_node_value_and_document_text_follow_their_node_types(self):
+        html = """
+        <p>Start</p>
+        <script>
+        const line = document.querySelector("p");
+        const text = line.firstChild;
+        const comment = new Comment("comment");
+        const fragment = document.createDocumentFragment();
+        const value = Object.getOwnPropertyDescriptor(Node.prototype, "nodeValue");
+        for (const n of [document, line, fragment]) {
+            value.set.call(n, "ignored");
+            if (n.nodeValue !== null || value.get.call(n) !== null) throw Error();
+        }
+        document.textContent = "ignored";
+        if (document.textContent !== null || text.parentNode !== line) throw Error();
+        value.set.call(comment, null);
+        value.set.call(text, value.get.call(text) + comment.data + " passed");
+        </script>"""
+        (result,) = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=html)])
+        self.assertEqual(result["text"], "Start passed")
+
+    def test_normalizing_merges_only_contiguous_text_and_preserves_live_iterators(self):
+        html = """
+        <p></p><script>
+        const line = document.querySelector("p");
+        const x = document.createElement("span");
+        const a = new Text("A"), b = new Text("B"), c = new Comment("separator");
+        x.append("", "C", "D", "");
+        line.append("", a, b, "", c, "E", x, "");
+        const iter = document.createNodeIterator(line, NodeFilter.SHOW_TEXT);
+        iter.nextNode(); iter.nextNode(); iter.nextNode();
+        line.normalize();
+        if (line.childNodes.length === 4 && line.firstChild === a && a.data === "AB" &&
+            c.parentNode === line && b.parentNode === null && x.childNodes.length === 1 &&
+            x.firstChild.data === "CD" && iter.nextNode()?.data === "E")
+            document.title = "Passed";
+        </script>"""
+        (result,) = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=html)])
+        self.assertEqual(result["title"], "Passed")
+
+    def test_resource_hints_do_not_repaint_the_visible_page(self):
+        html = """
+        <p>Page</p>
+        <script>
+        let count = 0;
+        new MutationObserver(list => count += list.length)
+            .observe(document.head, {childList:true});
+        setTimeout(() => {
+            for (const rel of ["preload", "modulepreload", "dns-prefetch", "preconnect"]) {
+                const hint = document.createElement('link');
+                hint.rel=rel;
+                hint.href="/bundle.js";
+                document.head.append(hint);
+            }
+        },10);
+        setTimeout(() => document.querySelector("p").textContent += " " + count, 20);
+        </script>"""
+        case = dict(mode="ACTIVE", mask=98, nonce="", html=html, timing=True)
+        (result,) = evaluate([dict(case, steps=[dict(advance=10)] * 2)])
+        self.assertEqual(result["text"], "Page 4")
+        self.assertEqual(result["requests"], [])
+        self.assertEqual([frame for frame, _ in result["timeline"]], [1, 1, 2])
+
+    def test_resource_hints_can_still_affect_relational_selectors(self):
+        html = """
+        <style>
+        html:has(head link[rel=modulepreload]) p{width:172px}
+        head:has(link) + body p{height:55px}
+        </style>
+        <p>Page</p><script>
+        setTimeout(() => {
+            const hint=document.createElement("link");
+            hint.rel="modulepreload";
+            hint.href="/later.js";
+            document.head.appendChild(hint);
+        },10);
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html)
+        before, after = evaluate([case, dict(case, steps=[dict(advance=10)])])
+        self.assertNotIn([172, 55], before["boxes"])
+        self.assertIn([172, 55], after["boxes"])
+
+    def test_child_mutations_keep_sibling_order_and_static_node_lists(self):
+        self.check_script("""
+        <section><i>Start</i><b>End</b></section><script>
+        const box = document.querySelector("section");
+        const first = box.firstChild, last = box.lastChild;
+        const middle = document.createElement('span');
+        const observer = new MutationObserver(() => {});
+        observer.observe(box, {childList:true});
+        box.insertBefore(middle, last);
+        middle.remove();
+        box.append(middle);
+        const [add,del,tail] = observer.takeRecords();
+        let blocked = 0;
+        try { middle.append(middle); } catch {blocked++}
+        try { middle.append(box); } catch {blocked++}
+        if (blocked === 2 && add.previousSibling === first && add.nextSibling === last &&
+            del.previousSibling === first && del.nextSibling === last &&
+            add.addedNodes[0] === middle && !add.removedNodes.length &&
+            del.removedNodes.item(0) === middle && !del.addedNodes.length &&
+            tail.previousSibling === last && tail.nextSibling === null &&
+            tail.addedNodes.item(0) === middle && box.lastChild === middle)
+            document.title = "Passed";
+        </script>""")
+
+    def test_detached_and_unchanged_mutations_notify_without_repainting(self):
+        html = """
+        <p data-mode="ready">Ready</p>
+        <script>
+        const line = document.querySelector("p");
+        const draft = document.createElement("section");
+        const changes = [];
+        const observer = new MutationObserver(list => {
+            for (const entry of list) changes.push(entry.attributeName || entry.type);
+        });
+        observer.observe(line, { attributes: true });
+        observer.observe(draft, { attributes: true, childList: true });
+        setTimeout(() => {
+            draft.setAttribute("class", "preview");
+            draft.appendChild(document.createTextNode("Draft"));
+        }, 10);
+        setTimeout(() => line.setAttribute("data-mode", "ready"), 20);
+        setTimeout(() => line.textContent = changes.join(","), 30);
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, timing=True)
+        (result,) = evaluate([dict(case, steps=[dict(advance=10)] * 3)])
+        self.assertEqual(result["text"], "class,childList,data-mode")
+        self.assertEqual([frame for frame, _ in result["timeline"]], [1, 1, 1, 2])
+
+    def test_reattached_subtree_rechecks_styles_and_images(self):
+        html = """
+        <style>.shown{width:181px}.hidden{display:none}</style>
+        <section class="hidden"><p>Old</p></section>
+        <script>
+        const card = document.querySelector("section");
+        setTimeout(() => card.remove(), 10);
+        setTimeout(() => {
+            card.className = "shown";
+            card.textContent = "Visible";
+            const icon = document.createElement("img");
+            icon.src = "/test.png";
+            card.append(icon);
+        }, 20);
+        setTimeout(() => document.body.append(card), 30);
+        </script>"""
+        case = dict(mode="ACTIVE", mask=75, nonce="", html=html, timing=True, stub=True)
+        (result,) = evaluate([dict(case, steps=[dict(advance=10)] * 3)])
+        self.assertEqual(result["text"], "Visible")
+        self.assertEqual(result["requests"], ["IMAGE https://example.org/test.png"])
+        self.assertIn([181, None], result["boxes"])
+        self.assertEqual([frame for frame, _ in result["timeline"]], [1, 2, 2, 3])
+
     def test_inline_style_only_repaints(self):
         html = """
         <button>Change</button><div id="box">Box</div>
@@ -3292,6 +5345,27 @@ document.querySelector('main').appendChild(icon);
             self.assertIn([42, 20], page["boxes"])
         self.assertEqual(first["report"][5], 3)
         self.assertEqual(active["report"][5], 39)
+
+    def test_stylesheets_load_together_but_apply_in_document_order(self):
+        names = [f"theme{n}.css" for n in range(5)]
+        sheets = "".join(f"<link rel=stylesheet href=/{name}>" for name in names)
+        replies = {
+            "CSS https://example.org/" + name: f"p{{width:{n * 25}px}}"
+            for n, name in enumerate(names, 1)
+        }
+        page = dict(
+            html=sheets + "<p>Example</p>",
+            mode="READ",
+            mask=3,
+            nonce="",
+            serve=replies,
+            requestOrder=[3, 2, 1, 5, 4],
+        )
+        result = evaluate([page])[0]
+        self.assertEqual(result["requests"], list(replies))
+        self.assertEqual(max(result["windowSizes"]), 3)
+        self.assertIn([125, None], result["boxes"])
+        self.assertEqual(result["report"][5], 5)
 
     def test_repeated_passive_sheets_leave_space_for_later_rules_and_keep_cascade_order(self):
         same = "<link rel=stylesheet href=/theme.css>"
@@ -3412,6 +5486,76 @@ document.querySelector('main').appendChild(icon);
             ["Drawn"] * 3 + ["Skipped"] * 3 + ["Fetched", "Denied"],
         )
 
+    def test_video_posters_use_image_policy_without_loading_media(self):
+        html = """
+        <video poster="/hero.webp" src="/movie.mp4" autoplay
+            style="width:320px;height:120px;object-fit:cover;object-position:75% center">
+            <source src="audio.mp3">Hidden fallback
+        </video>
+        <video poster="https://elsewhere.org/p.png" width=32 height=32>External</video>
+        <video src="never.webm">No poster</video>
+        <script>
+        const video = document.querySelector('video');
+        if (video instanceof HTMLVideoElement && video instanceof HTMLMediaElement && video.paused &&
+            video.canPlayType("video/mp4")==="" && video.poster === 'https://example.org/hero.webp')
+            document.title = 'Poster';
+        video.onload = video.onerror = () => document.title = 'Media event';
+        </script>"""
+        page = dict(html=html, mode="ACTIVE", mask=74, nonce="", binary="image/webp", image=True)
+        active, plain, blocked = evaluate(
+            [
+                page,
+                dict(page, mode="STYLED"),
+                dict(page, mask=66),
+            ]
+        )
+        self.assertEqual(active["title"], "Poster")
+        for result in (active, plain):
+            self.assertEqual(result["requests"], ["IMAGE https://example.org/hero.webp"])
+            self.assertNotIn("fallback", result["text"])
+            self.assertIn([320, 120], result["boxes"])
+            self.assertEqual(
+                result["objects"], [dict(fit="cover", natural=[16, 16], position=["75%", "50%"])]
+            )
+        self.assertEqual(blocked["requests"], [])
+        self.assertEqual(blocked["objects"], [])
+
+    def test_posters_and_high_priority_images_precede_ordinary_thumbnails(self):
+        body = """<img src="/thumb.png"><video poster="/hero.webp"></video>
+        <img src="/logo.png" fetchpriority="high">"""
+        page = dict(mode="ACTIVE", mask=74, nonce="", html=body, serve={})
+        result = evaluate([page])[0]
+        self.assertEqual(
+            result["requests"],
+            [
+                "IMAGE https://example.org/hero.webp",
+                "IMAGE https://example.org/logo.png",
+                "IMAGE https://example.org/thumb.png",
+            ],
+        )
+
+    def test_dynamic_posters_and_images_share_decoder_and_keep_distinct_positions(self):
+        html = """
+        <img src="/logo.png" style="object-fit:scale-down;object-position:right top">
+        <script>
+        const video = document.createElement('video');
+        video.src = '/movie.mp4';
+        video.style.objectFit = 'contain';
+        document.body.append(video);
+        video.poster = '/logo.png';
+        </script>"""
+        result = evaluate(
+            [dict(html=html, mode="ACTIVE", mask=74, nonce="", binary="image/png", image=True)]
+        )[0]
+        self.assertEqual(result["requests"], ["IMAGE https://example.org/logo.png"])
+        self.assertEqual(
+            result["objects"],
+            [
+                dict(fit="scale-down", natural=[16, 16], position=["100%", 0]),
+                dict(fit="contain", natural=[16, 16], position=["50%", "50%"]),
+            ],
+        )
+
     def test_image_density_corrects_dimensions_and_preserves_intrinsic_ratio(self):
         html = """
         <img id=item srcset='/hi.png 2x'><script>
@@ -3427,6 +5571,18 @@ document.querySelector('main').appendChild(icon);
         result = evaluate([page])[0]
         self.assertEqual(result["title"], "Ready", result)
         self.assertIn([8, None], result["boxes"])
+
+    def test_positioned_covers_keep_their_height_and_honor_explicit_maxima(self):
+        html = """
+        <p>Gallery</p>
+        <img src="/photo.jpg" style="position:absolute;height:100%;width:auto;object-fit:cover">
+        <img src="/photo.jpg" style="position:fixed;max-width:95%;bottom:0">
+        <img src="/photo.jpg">
+        <img src="/photo.jpg" style="max-width:none">
+        """
+        page = dict(mode="READ", mask=11, nonce="", html=html, binary="image/jpeg", image=True)
+        result = evaluate([page])[0]
+        self.assertEqual(result["pictureLimits"], [None, ["95%", None], ["100%", None], None])
 
     def test_css_auto_replaces_image_dimensions_but_unspecified_sizes_use_html(self):
         html = """
@@ -3570,6 +5726,69 @@ document.querySelector('main').appendChild(icon);
         for item in (inline_only, denied, inactive, bad, parent, local, foreign):
             self.assertEqual(item["moduleNames"], [])
 
+    def test_custom_hierarchical_urls_have_no_network_or_navigation_privileges(self):
+        html = """<title>Start</title><a href="router-cache://app/path">Visit</a>
+        <img src="router-cache://app/image.png">
+        <script>
+        const base=new URL("router-cache://");
+        const next=new URL("./dir/test",base);
+        const hash=new URL("#top",next);
+        const opaque=new URL("r:");
+        if (base.origin==="null"&&base.href==="router-cache://"&&
+            opaque.href==="r:"&&opaque.origin==="null"&&!URL.canParse("./file",opaque)&&
+            new URL("#route",opaque).href==="r:#route"&&
+            next.href==="router-cache:///dir/test"&&hash.href===next.href+"#top"&&
+            !URL.canParse("https://")&&!URL.canParse("file:///data")&&
+            !document.querySelector("a").href)
+            fetch(next).then(()=>document.title="Unexpected",()=>document.title="Blocked");
+        </script>"""
+        result = evaluate([dict(html=html, mode="ACTIVE", mask=255, nonce="", external=True)])[0]
+        self.assertEqual(result["title"], "Blocked", result)
+        self.assertEqual(result["requests"], [])
+
+    def test_container_queries_use_nearest_named_container_and_width_constraints(self):
+        html = """<style>
+        main{container:layout / inline-size;width:100%;max-width:640px;box-sizing:border-box;padding:20px}
+        section{container-type:inline-size;width:50%}
+        @container (width >= 400px){.small{display:none}}
+        @container layout (min-inline-size: 590px){.large{width:63px}}
+        .inner{@container (290px < width <= 305px){height:37px;width:1.2e2px}}
+        @container other (width >= 0px){.small{display:none}}
+        @container (width > 600px){.large{display:none}}
+        </style><main><section><p class=small>Small</p><p class=inner>Nested</p></section>
+        <p class=large>Outer</p></main>"""
+        result = evaluate([dict(html=html, mode="ACTIVE", mask=255, nonce="")])[0]
+        self.assertIn("Small", result["text"])
+        self.assertIn([120, 37], result["boxes"])
+        self.assertIn([63, None], result["boxes"])
+
+    def test_composite_buttons_keep_their_layout_and_still_handle_activation(self):
+        html = """<title>Start</title><button style="display:inline-flex">
+        <span style="display:flex;justify-content:space-between;width:100%;height:40px">
+        <span>Find</span><kbd>/</kbd></span></button>
+        <script>document.querySelector('button').onclick=()=>document.title='Pressed'</script>"""
+        page = dict(html=html, mode="ACTIVE", mask=255, nonce="", keys=[{"click": "Find"}])
+        result = evaluate([page])[0]
+        self.assertEqual(result["title"], "Pressed", result)
+        self.assertTrue(any(height == 40 for _, height in result["boxes"]))
+        self.assertIn("/", result["text"])
+
+    def test_large_type_preserves_inherited_tracking_and_font_weight(self):
+        html = """<div style="font-size:60px;font-weight:500;letter-spacing:-.05em">Head<span>line</span></div>
+        <p style="font-size:24px">Body</p><p style="font-size:48px;letter-spacing:-20px">Wide</p>
+        <div style="font-size:32px;letter-spacing:30px">End</div>"""
+        result = evaluate([dict(html=html, mode="ACTIVE", mask=255, nonce="")])[0]
+        self.assertEqual(
+            result["type"],
+            [
+                ["Head", 20, -12],
+                ["line", 20, -12],
+                ["Body", 17, None],
+                ["Wide", 19, -16],
+                ["End", 18, 64],
+            ],
+        )
+
     def test_dynamic_imports_cannot_refill_the_module_budget(self):
         module = "void 0"
         names = [f"https://example.org/p{n}.js" for n in range(18)]
@@ -3587,6 +5806,105 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(result["requests"], requests[:16])
         self.assertEqual(result["moduleNames"], names[:16])
         self.assertEqual(result["dynamicResults"], names[:16] + ["rejected"] * 2)
+
+    def test_import_siblings_accept_out_of_order_replies_without_mixing_scripts(self):
+        imports = [f"./part{n}.js" for n in range(7)]
+        scripts = {f"https://example.org/part{n}.js": f"void {n}" for n in range(7)}
+        responses = {"MODULE " + url: source for url, source in scripts.items()}
+        module = "document.title='ready';"
+        page = dict(
+            html=f"<title>Waiting</title><p>Demo</p><script type=module>{module}</script>",
+            mode="ACTIVE",
+            mask=96,
+            nonce="",
+            expectedModule=module,
+            expectedDependencies=scripts,
+            imports=imports,
+            serve=responses,
+            requestOrder=[3, 2, 1, 5, 6, 4, 7],
+        )
+        wrong = dict(responses)
+        first, second = list(wrong)[:2]
+        wrong[first], wrong[second] = wrong[second], wrong[first]
+        good, bad = evaluate([page, dict(page, serve=wrong, requestOrder=[3, 2, 1])])
+        self.assertEqual(good["title"], "ready")
+        self.assertEqual(good["requests"], list(responses))
+        self.assertEqual(max(good["windowSizes"]), 3)
+        self.assertEqual(bad["title"], "Waiting")
+        self.assertEqual(bad["moduleNames"], [])
+
+    def test_large_module_bursts_combine_repaints_and_respect_the_deadline(self):
+        names = [f"./part{n}.js" for n in range(10)]
+        requests = [f"MODULE https://example.org/{name[2:]}" for name in names]
+        module = "document.title='ready';"
+        html = (
+            "<title>Waiting</title><p id=progress>Start</p>"
+            + "<i hidden>item</i>" * 550
+            + f"<script type=module>{module}</script>"
+        )
+        page = dict(
+            html=html,
+            mode="ACTIVE",
+            mask=96,
+            nonce="",
+            expectedModule=module,
+            imports=names,
+            serve=dict.fromkeys(requests, "void 0"),
+            updateProgress=True,
+        )
+        fast, slow, active = evaluate(
+            [
+                dict(page, advance=10),
+                dict(page, advance=100),
+                dict(page, advance=10, keys=["Enter"]),
+            ]
+        )
+        for result in (fast, slow, active):
+            self.assertEqual(result["title"], "ready")
+            self.assertIn("10", result["text"])
+        self.assertLess(fast["draws"], slow["draws"])
+        self.assertLess(slow["draws"], active["draws"])
+        self.assertLessEqual(fast["draws"], 4)
+
+    def test_static_module_graph_shares_dependencies_without_consuming_the_image_budget(self):
+        names = [f"./part{n}.js" for n in range(94)]
+        requests = [f"MODULE https://example.org/{name[2:]}" for name in names]
+        module = "document.title='import ready';"
+        page = dict(
+            html=f"<title>Waiting</title><p>Demo</p><script type=module>{module}</script>",
+            mode="ACTIVE",
+            mask=96,
+            nonce="",
+            expectedModule=module,
+            imports=names + names[:3],
+            serve=dict.fromkeys(requests, "void 0"),
+        )
+        good, denied, excess, query, foreign = evaluate(
+            [
+                page,
+                dict(page, denied=requests[25:26]),
+                dict(
+                    page,
+                    imports=[f"./part{n}.js" for n in range(99)],
+                    serve={f"MODULE https://example.org/part{n}.js": "void 0" for n in range(99)},
+                ),
+                dict(
+                    page,
+                    imports=["./file.js?item=1"],
+                    serve={"SCRIPT https://example.org/file.js?item=1": "void 0"},
+                ),
+                dict(page, imports=["https://other.example.com/file.js"]),
+            ]
+        )
+        self.assertEqual(good["requests"], requests)
+        self.assertEqual(good["title"], "import ready")
+        self.assertEqual(good["report"][10:], [1, 0, 0])
+        self.assertEqual(denied["requests"], requests[:26])
+        self.assertEqual(len(excess["requests"]), 96)
+        self.assertEqual(query["requests"], ["SCRIPT https://example.org/file.js?item=1"])
+        self.assertEqual(foreign["requests"], [])
+        for failed in (denied, excess, foreign):
+            self.assertEqual(failed["title"], "Waiting")
 
     def test_external_module_uses_the_script_broker_and_validates_integrity(self):
         src = "https://cdn.example.org/module.js"
@@ -3629,6 +5947,196 @@ document.querySelector('main').appendChild(icon);
         for result in (tampered, denied):
             self.assertEqual(result["requests"], [request])
             self.assertEqual(result["title"], "Waiting", result)
+
+    def test_repeated_module_checks_integrity_after_releasing_the_source(self):
+        url = "https://cdn.example.org/module.js"
+        module = "document.title+='x';" + " " * 580
+        request = "XSCRIPT " + url
+        tags = [f'<script type="module" src="{url}"></script>']
+        for name in ("sha256", "sha384", "sha512"):
+            for data in (module, module + "x"):
+                digest = hashlib.new(name, data.encode()).digest()
+                proof = name + "-" + base64.b64encode(digest).decode()
+                tags.append(f'<script type="module" src="{url}" integrity="{proof}"></script>')
+        page = dict(
+            html="<title>Once</title><p>Demo</p>" + "".join(tags),
+            mode="ACTIVE",
+            mask=64,
+            nonce="",
+            external=True,
+            allowExternal=True,
+            serve={request: module},
+            expectedModule=module,
+        )
+        result = evaluate([page])[0]
+        self.assertEqual(result["requests"], [request])
+        self.assertEqual(result["title"], "Oncex")
+        self.assertEqual(result["report"][:5], [4, 0, 0, 3, 0])
+
+    def test_public_catalog_is_bounded_and_only_returns_json_to_cors_requests(self):
+        image = "https://assets.example.org/icon.png"
+        main = "https://example.org/main.js"
+        locale = "https://assets.example.org/locales/fr.json?v=1780821234000"
+        catalog = "https://api.example.org/v3/categories?language=fr&version=2"
+        module = f"""
+        addEventListener('load', async () => {{
+            const denied = [
+                ['{catalog}', {{mode:'same-origin'}}],
+                ['{catalog}', {{mode:'no-cors'}}],
+                ['{catalog}', {{credentials:'include'}}],
+                ['{catalog}&id=456'],
+                ['https://api.other.org/v3/categories'],
+                ['https://api.example.org/v3/order/account'],
+                ['https://assets.example.org/locales/settings.json'],
+            ];
+            for (const [url, options] of denied) {{
+                try {{ await fetch(url, options); document.title = 'Unsafe'; return; }}
+                catch {{}}
+            }}
+            let checked = false;
+            try {{
+                const a = await fetch('{locale}');
+                const b = await fetch('{catalog}');
+                if (a.type !== 'cors' || a.headers.get('content-type') !== 'application/json' ||
+                    (await a.json()).name !== 'fr' || (await b.json()).count !== 3) return;
+                checked = true;
+                await fetch('{catalog}');
+                document.title = 'Over budget';
+            }} catch (e) {{ document.title = checked ? 'Complete' : 'Blocked'; }}
+        }});
+        """
+        page = dict(
+            html=f'<p>Test</p><img width=32 height=32 src="{image}"><script type=module src="{main}"></script>',
+            mode="ACTIVE",
+            mask=362,
+            nonce="",
+            external=True,
+            externalImages=True,
+            allowExternal=True,
+            image=True,
+            assetImage="XIMAGE " + image,
+            expectedModule=module,
+            imports=["./dep.js"],
+            serve={
+                "SCRIPT " + main: module,
+                "MODULE https://example.org/dep.js": "void 0",
+                "XCATALOG " + locale: '{"name":"fr"}',
+                "XCATALOG " + catalog: '{"count":3}',
+            },
+        )
+        good, missing, restricted, inactive = evaluate(
+            [page, dict(page, assetImage=None), dict(page, mask=106), dict(page, external=False)]
+        )
+        self.assertEqual(good["title"], "Complete", good)
+        self.assertEqual(
+            [x for x in good["requests"] if x.startswith("XCATALOG ")],
+            ["XCATALOG " + locale, "XCATALOG " + catalog],
+        )
+        for item in (missing, restricted, inactive):
+            self.assertFalse(any(x.startswith("XCATALOG ") for x in item["requests"]))
+
+    def test_region_catalogs_require_user_input_and_reject_arbitrary_query_parameters(self):
+        image = "https://assets.example.org/icon.png"
+        main = "https://example.org/main.js"
+        path = "https://api.example.org/locale/"
+        lists = ["country?include_inactive=0", "languages.json", "currencies", "countries"]
+        module = f"""
+        addEventListener('load', async () => {{
+            for (const name of ['country?uid=1', 'language?include_inactive=2',
+                'currencies?include_inactive=0&id=7', 'country?include_inactive=1#id',
+                'country?include_inactive=%31', 'profile']) {{
+                try {{ await fetch('{path}' + name); document.title = 'Unsafe'; return; }}
+                catch {{}}
+            }}
+            let count = 0;
+            try {{
+                for (const name of {json.dumps(lists + ["language"])}) {{
+                    const response = await fetch('{path}' + name);
+                    if ((await response.json()).ok) count++;
+                }}
+            }} catch {{}}
+            document.title = 'Lists ' + count;
+        }});
+        """
+        page = dict(
+            html=f'<p>Test</p><img width=32 height=32 src="{image}"><script type=module src="{main}"></script>',
+            mode="ACTIVE",
+            mask=362,
+            nonce="",
+            external=True,
+            externalImages=True,
+            allowExternal=True,
+            image=True,
+            assetImage="XIMAGE " + image,
+            expectedModule=module,
+            imports=["./dep.js"],
+            serve={
+                "SCRIPT " + main: module,
+                "MODULE https://example.org/dep.js": "void 0",
+                **{"XCATALOG " + path + name: '{"ok":true}' for name in lists},
+            },
+        )
+        hovered = dict(
+            page,
+            html=page["html"].replace("<p>Test</p>", "<button>Test</button>"),
+            keys=[dict(hover="Test", point=[10, 12])],
+        )
+        blocked, moved, active = evaluate([page, hovered, dict(page, keys=["Enter"])])
+        for result in (blocked, moved):
+            self.assertEqual(result["title"], "Lists 0", result)
+            self.assertFalse(any(x.startswith("XCATALOG ") for x in result["requests"]))
+        self.assertEqual(active["title"], "Lists 4", active)
+        self.assertEqual(
+            [x for x in active["requests"] if x.startswith("XCATALOG ")],
+            ["XCATALOG " + path + name for name in lists],
+        )
+
+    def test_component_requires_a_real_input_and_an_accepted_asset_on_a_related_host(self):
+        main = "https://example.org/main.js"
+        module = "document.title='Ready'"
+        image = "https://assets.example.org/icon.png"
+        entry = "https://assets.example.org/lib/controls/remoteEntry.js?v=1760140173000"
+        html = f'<p>Test</p><img width=32 height=32 src="{image}"><script type=module src="{main}"></script>'
+        page = dict(
+            html=html,
+            mode="ACTIVE",
+            mask=106,
+            nonce="",
+            external=True,
+            externalImages=True,
+            allowExternal=True,
+            image=True,
+            assetImage="XIMAGE " + image,
+            activate=True,
+            expectedModule=module,
+            imports=["./dep.js"],
+            importParent=main,
+            importAfter=3,
+            libraryEntry=entry,
+            dynamic=[entry],
+            serve={
+                "SCRIPT " + main: module,
+                "MODULE https://example.org/dep.js": "void 0",
+                "XMODULE " + entry: "void 0",
+            },
+        )
+        permitted, *denied = evaluate(
+            [
+                page,
+                dict(page, activate=False),
+                dict(page, assetImage=None),
+                dict(page, dynamic=[entry.replace("assets.", "cdn.")]),
+                dict(page, dynamic=[entry.replace("v=", "id=")]),
+                dict(page, dynamic=[entry.replace("remoteEntry", "analytics")]),
+                dict(page, importParent="lumen:unknown"),
+            ]
+        )
+        self.assertIn("XMODULE " + entry, permitted["requests"])
+        self.assertEqual(permitted["dynamicResults"], [entry])
+        self.assertTrue(all(r["dynamicResults"] == ["rejected"] for r in denied))
+        self.assertTrue(
+            all(not any(op.startswith("XMODULE") for op in r["requests"]) for r in denied)
+        )
 
     def test_external_module_imports_must_return_to_the_broker_without_changing_cdn(self):
         root = "https://cdn.example.org/app/main.js"
@@ -3804,6 +6312,79 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(disabled["requests"], [])
         self.assertEqual(unavailable["requests"], [])
 
+    def test_vector_icon_in_a_fixed_size_picture_wrapper(self):
+        html = """
+        <div style="width: 20px; height: 20px;"><div><div><picture>
+        <img src="https://cdn.example.net/icon.svg" alt="EN" style="object-fit: cover;">
+        </picture></div></div></div>"""
+        page = dict(
+            mode="ACTIVE",
+            mask=74,
+            nonce="",
+            external=True,
+            allowExternal=True,
+            externalImages=True,
+            image=True,
+            serve={},
+        )
+        samples = [
+            html,
+            html.replace("20px", "1px"),
+            html.replace("20px", "20%"),
+            html.replace("alt=", "height=2 alt="),
+            html.replace("svg", "jpg"),
+            html.replace("object-fit: cover", "display:none"),
+            html.replace("<div><picture>", "<div><div><picture>"),
+        ]
+        allowed, *denied = evaluate([dict(page, html=markup) for markup in samples])
+        self.assertEqual(allowed["requests"], ["XIMAGE https://cdn.example.net/icon.svg"])
+        self.assertTrue(all(not case["requests"] for case in denied))
+
+    def test_decorative_pictures_need_a_verified_host_and_a_fixed_css_box(self):
+        image = "https://assets.example.org/logo.png"
+        icon = "https://assets.example.org/images/flower.webp"
+        markup = f"""
+        <style>.thumb{{width:48px;height:48px}}</style>
+        <img width=32 height=32 src="{image}">
+        <div class=thumb><div><picture>
+        <img decoding=async src="{icon}" alt="" style="object-fit:cover">
+        </picture></div></div>"""
+        case = dict(
+            html=markup,
+            mode="ACTIVE",
+            mask=362,
+            nonce="",
+            external=True,
+            externalImages=True,
+            allowExternal=True,
+            image=True,
+            assetImage="XIMAGE " + image,
+            serve={},
+        )
+        variants = [
+            markup.replace("48px", "1px"),
+            markup.replace("48px", "48%"),
+            markup.replace("height:48px", "height:24px"),
+            markup.replace("height:48px", "display:none;height:48px"),
+            markup.replace("flower.webp", "flower.webp?user=42"),
+            markup.replace("/images/", "/private/"),
+            markup.replace("assets.example.org/images", "assets.other.org/images"),
+            markup.replace("decoding=async", "crossorigin=use-credentials decoding=async"),
+            markup.replace('alt=""', 'width="1" alt=""'),
+        ]
+        allowed, *denied = evaluate(
+            [
+                case,
+                dict(case, assetImage=None),
+                dict(case, allowExternal=False),
+                dict(case, externalImages=False),
+                *(dict(case, html=value) for value in variants),
+            ]
+        )
+        self.assertEqual(allowed["requests"], ["XIMAGE " + image, "XTHUMB " + icon])
+        for page in denied:
+            self.assertFalse(any(q.startswith("XTHUMB ") for q in page["requests"]))
+
     def test_imports_keep_their_own_base_and_precede_local_rules(self):
         html = """
         <link rel=stylesheet href="/theme/screen.css">
@@ -3893,6 +6474,41 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(many["requests"], urls[:8])
         self.assertEqual(repeat["requests"], [urls[0]])
         self.assertIn([88, 10], repeat["boxes"])
+
+    def test_module_styles_can_use_only_the_bounded_static_asset_slots(self):
+        module = """
+        const imported = document.createElement('link');
+        imported.rel = 'stylesheet';
+        imported.href = '/component.css';
+        imported.onload = () => document.title = 'Ready';
+        document.head.append(imported);
+        for(const href of ['/component.css?id=1', '/data', '/blocked%2e.css', 'https://other.example.org/app.css']) {
+            const extra=document.createElement('link');
+            extra.rel='stylesheet';
+            extra.href=href;
+            document.head.append(extra);
+        }
+        """
+        styles = [f"CSS https://example.org/theme{i}.css" for i in range(24)]
+        head = "".join(f'<link rel="stylesheet" href="{url[4:]}">' for url in styles)
+        dep = "MODULE https://example.org/ui.js"
+        component = "STYLE https://example.org/component.css"
+        active = dict(
+            mode="ACTIVE",
+            mask=99,
+            nonce="",
+            html=f"{head}<p>Test</p><script type=module>{module}</script>",
+            expectedModule=module,
+            imports=["./ui.js"],
+            serve={dep: "void 0", component: "p{width:93px}"},
+            allowExternal=True,
+            external=True,
+        )
+        page, regular = evaluate([active, dict(active, imports=[])])
+        self.assertEqual(page["requests"], styles + [dep, component])
+        self.assertIn([93, None], page["boxes"])
+        self.assertEqual(page["title"], "Ready")
+        self.assertEqual(regular["requests"], styles)
 
     def test_external_styles_do_not_grant_script_or_fetch_access(self):
         html = """
@@ -4026,6 +6642,16 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(result["text"], "Start A B C")
         self.assertEqual(result["timeline"], [[1, 1], [2, 1], [3, 1], [4, 0]])
 
+    def test_long_style_pass_keeps_yielding_after_eight_busy_turns(self):
+        html = "<style>p{width:93px}</style>" + "<div></div>" * 420 + "<p>Done</p>"
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, timing=True)
+        ticks = [dict(advance=1, styleCost=1300)] * 10 + [dict(advance=1)] * 2
+        normal, resumed = evaluate([case, dict(case, styleCost=1300, steps=ticks)])
+        self.assertEqual(resumed["timeline"], [[0, 1]] * 11 + [[1, 0]] * 2)
+        self.assertIn([93, None], resumed["boxes"])
+        self.assertEqual(resumed["text"], "Done")
+        self.assertEqual(resumed["boxes"], normal["boxes"])
+
     def test_interrupted_style_pass_discards_old_nodes_and_viewport_rules(self):
         filler = "".join(f"<p>Line {index}</p>" for index in range(52))
         html = (
@@ -4054,6 +6680,87 @@ document.querySelector('main').appendChild(icon);
         self.assertNotIn([121, None], replaced["boxes"])
         self.assertEqual(replaced["text"], "New Last")
         self.assertEqual(replaced["timeline"], [[0, 1], [1, 0]])
+
+    def test_current_script_is_read_only_scoped_and_restored_after_nested_calls(self):
+        html = """
+        <p></p><script id="A">
+        const show=()=>document.querySelector('p').textContent+=document.currentScript?.id||'-';
+        const s=document.createElement('script');
+        s.id='B';
+        s.textContent='show()';
+        document.currentScript=null;
+        show();
+        document.body.appendChild(s);
+        show();
+        document.addEventListener('DOMContentLoaded', show);
+        Object.defineProperty(document, 'currentScript', { configurable:true, get(){throw Error('shadowed')} });
+        </script>
+        <script id="C">
+        const active=Object.getOwnPropertyDescriptor(Document.prototype,'currentScript').get;
+        document.querySelector('p').textContent+=active.call(document).id;
+        delete document.currentScript;
+        </script>"""
+        (result,) = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=html)])
+        self.assertEqual(result["text"], "ABAC-")
+        self.assertEqual(result["report"][:5], [3, 0, 0, 0, 0])
+
+    def test_parser_fallback_scripts_keep_order_and_use_the_page_policy(self):
+        html = r"""
+        <p>Start</p><script id="load">
+        const line=document.querySelector('p');
+        document.write('<script src="/static/lib.js"><\/script>');
+        document.writeln('<script type="text/javascript" src="/static/extra.js"><\/script>');
+        document.addEventListener('DOMContentLoaded',()=>{
+            document.write('<script src="/late.js"><\/script>');
+            line.textContent+='D';
+        });
+        </script>
+        <script>line.textContent+='C'</script>
+        """
+        lib = "SCRIPT https://example.org/static/lib.js"
+        extra = "SCRIPT https://example.org/static/extra.js"
+        serve = {
+            lib: "if(document.currentScript.previousSibling.id==='load') line.textContent+='A'",
+            extra: "if(document.currentScript.previousSibling.src.endsWith('lib.js')) line.textContent+='B'",
+        }
+        page = dict(mode="ACTIVE", mask=98, nonce="", html=html, serve=serve)
+        allowed, denied = evaluate([page, dict(page, mask=66)])
+        self.assertEqual(allowed["requests"], [lib, extra])
+        self.assertEqual(allowed["text"], "StartABCD")
+        self.assertEqual(allowed["report"][:5], [4, 0, 0, 0, 0])
+        self.assertEqual(denied["requests"], [])
+        self.assertEqual(denied["text"], "StartCD")
+
+    def test_written_fallback_scripts_require_a_safe_source_and_valid_integrity(self):
+        html = r"""
+        <p>Start</p><script>
+        for(const src of ['//elsewhere.invalid/file.js','http://example.org/file.js','/api?id=1',
+            '/file.js?token=abc','data:text/javascript,alert(1)','blob:test','/styles.css'])
+            document.write('<script src="'+src+'"><\/script>');
+        document.write('<script>document.title="bad"<\/script>');
+        document.write('<script src="/bad.js" onload="alert(1)"><\/script>');
+        document.write('<script src="/bad.js" src="/other.js"><\/script>');
+        document.write('<script src="/lib.js" integrity="sha256-AAAA"><\/script>');
+        document.write('<p>ignored</p>');
+        </script>"""
+        lib = "SCRIPT https://example.org/lib.js"
+        page = dict(
+            mode="ACTIVE", mask=98, nonce="", html=html, serve={lib: "document.title='bad'"}
+        )
+        result = evaluate([page])[0]
+        self.assertEqual(result["requests"], [lib])
+        self.assertEqual(result["report"][:5], [1, 1, 0, 0, 0])
+        self.assertNotEqual(result["title"], "bad")
+        self.assertEqual(result["text"], "Start")
+
+    def test_written_fallback_scripts_have_a_separate_count_limit(self):
+        html = r"""
+        <p>Start</p><script>
+        for(let i=0;i<16;++i)
+            document.write('<script src="/file'+i+'.js"><\/script>');
+        </script>"""
+        page = dict(mode="ACTIVE", mask=98, nonce="", html=html, serve={})
+        self.assertEqual(len(evaluate([page])[0]["requests"]), 8)
 
     def test_large_scripts_resume_in_order_before_pending_page_timers(self):
         html = (
@@ -4119,6 +6826,15 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(tick["frames"], [1, 1, 2, 2, 3])
         self.assertEqual(resized["frames"], [1, 2, 2, 2, 3])
 
+    def test_broken_pictures_only_repaint_if_the_error_handler_changes_the_page(self):
+        html = "<p>Text</p><img src=/missing.png>"
+        page = dict(mode="ACTIVE", mask=75, nonce="", serve={}, image=False)
+        handler = "<script>document.images[0].onerror=()=>document.querySelector('p').textContent='Missing'</script>"
+        plain, altered = evaluate([dict(page, html=html), dict(page, html=html + handler)])
+        self.assertEqual(plain["draws"], 1)
+        self.assertEqual(altered["draws"], 2)
+        self.assertEqual(altered["text"], "Missing")
+
     def test_literal_css_delimiters_preserve_escaped_and_quoted_braces(self):
         html = r"""
         <style>
@@ -4146,6 +6862,222 @@ document.querySelector('main').appendChild(icon);
         self.assertEqual(tick["frames"], [1, 1, 2, 2, 3])
         self.assertEqual(resized["frames"], [1, 2, 2, 2, 3])
         self.assertEqual(broken["draws"], 1)
+
+    def test_existing_selector_keys_keep_the_cascade_during_dom_changes(self):
+        bulk = "<div hidden>" + "<i>Other</i>" * 265 + "</div>"
+        rules = "".join(f".unused{i}{{height:{i}px}}" for i in range(220))
+        html = (
+            "<style>"
+            + rules
+            + ".first{color:blue}.second{color:green}.new{color:red}</style>"
+            + bulk
+            + """
+            <p class="first second">Text</p><script>
+            const line = document.querySelector("p");
+            const style = getComputedStyle(line);
+            const colors = [style.color];
+            for (const name of ["first", "second first", "first second", "new", "first"]) {
+                line.className = name;
+                colors.push(style.color);
+            }
+            document.title = colors.join(" ");
+            </script>"""
+        )
+        (result,) = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=html)])
+        self.assertEqual(result["title"], "green blue green green red blue")
+        self.assertLessEqual(result["filters"], 3)
+
+    def test_new_selector_keys_and_data_values_reactivate_styles(self):
+        bulk = "<div hidden>" + "<i>Other</i>" * 265 + "</div>"
+        self.check_script(
+            "<style>.first{color:green}.next[data-status=ready]{color:red}"
+            "article .first{color:blue}#later{width:53px}</style>"
+            + bulk
+            + """
+            <p class=first data-status=waiting>Text</p><script>
+            const line = document.querySelector("p");
+            const style = getComputedStyle(line);
+            const before = style.color;
+            const section = document.createElement('article');
+            section.append(line);
+            document.body.append(section);
+            const nested = style.color;
+            line.id = "later";
+            line.className = "next";
+            const width = style.width;
+            line.dataset.status = "ready";
+            const ready = style.color;
+            line.dataset.status = "complete";
+            const extra = document.createElement('style');
+            extra.textContent = "[data-status=complete]{color:purple}";
+            document.head.append(extra);
+            if (before === "green" && nested === "blue" && width === "53px" &&
+                ready === "red" && style.color === "purple") document.title = "Passed";
+            </script>"""
+        )
+
+    def test_document_lookups_stay_in_order_while_the_head_grows(self):
+        bulk = "<div hidden>" + "<i>Other</i>" * 265 + "</div>"
+        html = (
+            """
+        <head><link rel=preload id=first></head>
+        <body><p>Page</p><div><link rel=preload id=last data-query=yes></div>
+        """
+            + bulk
+            + """
+        <script>
+        const links = document.getElementsByTagName('link');
+        const last = document.getElementById('last');
+        const initial = document.querySelectorAll('link');
+        const exists = document.querySelector('[data-query]') === last;
+        const middle = document.createElement('link');
+        middle.rel = 'preload';
+        document.head.append(middle);
+        const inserted = links.length === 3 && links[1] === middle && links[2] === last;
+        middle.dataset.query = "yes";
+        const head = document.querySelector('[data-query]') === middle;
+        middle.remove();
+        last.removeAttribute('data-query');
+        const removed = document.querySelector('[data-query]') === null;
+        last.dataset.query = 'back';
+        const updated = document.querySelector('[data-query]') === last;
+        document.head.prepend(last);
+        const moved = document.querySelector('link') === last && links.length === 2;
+        if (exists && inserted && head && removed && updated && moved &&
+            initial.length === 2 && initial[1] === last) document.title = "Passed";
+        </script>"""
+        )
+        self.check_script(html)
+
+    def test_cached_queries_recheck_descendants_and_do_not_enter_shadow_roots(self):
+        bulk = "<div hidden>" + "<i>Other</i>" * 265 + "</div>"
+        html = (
+            bulk
+            + """
+        <section><span data-item=ok>First</span></section>
+        <article></article>
+        <script>
+        const area = document.querySelector("section");
+        const item = area.querySelector("span");
+        const list = document.querySelectorAll("section span");
+        const texts = () => document.querySelectorAll("section span").map(n => n.textContent).join();
+        const host = document.querySelector("article");
+        const root = host.attachShadow({mode:'closed'});
+        root.innerHTML = "<span data-item=ok>Shadow</span>";
+        const scoped = document.querySelectorAll("span[data-item=ok]").length === 1;
+        item.replaceWith(document.createElement('span'));
+        const before = texts();
+        area.appendChild(item);
+        const after = texts();
+        item.remove();
+        const detached = document.querySelectorAll("[data-item]").length === 0;
+        if (list.length === 1 && list[0] === item && scoped && before === '' &&
+            after === ',First' && detached) document.title = "Passed";
+        </script>"""
+        )
+        self.check_script(html)
+
+    def test_children_are_same_object_live_across_document_and_detached_changes(self):
+        self.check_script(r"""
+        <div id=outer>text<p id=a>A</p><p id=b>B</p></div><script>
+        const outer=document.getElementById('outer'), items=outer.children;
+        if(items!==outer.children || Array.isArray(items) || !(items instanceof HTMLCollection) ||
+           Object.prototype.toString.call(items)!=='[object HTMLCollection]' ||
+           items.length!==2 || items.item(0)!==items.a || items.item(2)!==null ||
+           items.item(1.5)!==items.b || !(1 in items) || items.namedItem('')!==null) throw 'initial';
+        const fragment=document.createDocumentFragment(), draft=fragment.children;
+        fragment.append(outer);
+        if(draft.length!==1 || draft[0]!==outer || draft!==fragment.children)throw 'fragment';
+        const span=document.createElement('span');
+        span.id='first';
+        outer.prepend(span);
+        if(Object.keys(items).join()!=='0,1,2' || Array.from(items,x=>x.id).join()!=='first,a,b')
+            throw 'order';
+        outer.lastElementChild.remove();
+        if(2 in items || items.b!==undefined || 'b' in items || items[0]!==span) throw 'remove';
+        if(Reflect.set(items,0,null) || Reflect.set(items,'length',0) || Reflect.deleteProperty(items,0) ||
+           Reflect.defineProperty(items,1,{value:null}) || items.length!==2 || items[0]!==span)throw 'readonly';
+        document.body.append(fragment);
+        if(!draft.length && items===outer.children && document.children.item(0)===document.documentElement)
+            document.title='Passed';
+        </script>""")
+
+    def test_named_collection_keys_keep_tree_order_and_prototype_members(self):
+        self.check_script(r"""
+        <section><i name=match>First</i><b id=match>Second</b><u id=item></u><p id=length></p>
+        <div id=01></div><em name=""></em><svg name=foreign id=vector></svg></section>
+        <script>
+        const root=document.querySelector('section');
+        const items=root.children, all=root.getElementsByTagName('*');
+        for(const list of [items,all]){
+            const d=Object.getOwnPropertyDescriptor(list,'match');
+            if(!d || d.enumerable || d.writable || d.value!==list[0] || list.match!==list[0] ||
+               list.namedItem('match')!==list[0] || list.namedItem('')!==null ||
+               list.namedItem('item')!==list[2] || list.item(3)!==list.namedItem('length') ||
+               list['01']!==list[4] || list.vector!==list[6] || list.namedItem('foreign')!==null ||
+               Object.getOwnPropertyNames(list).filter(k=>k==='match').length!==1)throw 'key';
+        }
+        items[0].setAttribute('name','updated');
+        if(items.updated!==items[0] || items.match!==items[1] || !('updated' in all))throw 'rename';
+        const removed=items[0];
+        removed.remove();
+        if(!('updated' in items)&&items.match===items[0]&&all.match===items[0])
+            document.title='Passed';
+        </script>""")
+
+    def test_live_collections_see_detached_nodes_and_nonvisual_links(self):
+        html = """
+        <p>Page</p><script>
+        const draft = document.createElement("section");
+        const items = draft.getElementsByClassName("item");
+        const doc = document.getElementsByTagName("link");
+        const count = doc.length;
+        const empty = !items.length;
+        const item = draft.appendChild(document.createElement("div"));
+        item.className = "item";
+        const added = items[0] === item;
+        item.remove();
+        setTimeout(() => {
+            const link = document.createElement("link");
+            link.rel = "preconnect";
+            link.href = "https://example.org/";
+            document.head.append(link);
+            if (empty && added && !items.length && doc.length === count + 1 &&
+                doc[count] === link) document.title = "Passed";
+        }, 10);
+        </script>"""
+        (result,) = evaluate(
+            [dict(mode="ACTIVE", mask=66, nonce="", html=html, steps=[dict(advance=10)])]
+        )
+        self.assertEqual(result["title"], "Passed")
+
+    def test_style_cache_release_under_memory_pressure_preserves_the_next_frame(self):
+        bulk = "<section hidden>" + "<div>node</div>" * 275 + "</section>"
+        html = (
+            bulk
+            + """
+        <style>
+            article {--notice: #882244}
+            article.ready {--notice: #117744}
+            article p {color: var(--notice);width:139px}
+            article.ready p {width:231px}
+        </style>
+        <article><p>First</p><p>Second</p></article>
+        <script>
+        setTimeout(() => {
+            const panel=document.querySelector('article');
+            panel.className='ready';
+            panel.lastChild.textContent='Updated';
+        },5);
+        </script>"""
+        )
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, steps=[dict(advance=10)])
+        normal, compact = evaluate([case, dict(case, pressure=True)])
+        self.assertIn([231, None], normal["boxes"])
+        self.assertIn(0xFF117744, compact["paints"][0])
+        self.assertEqual(compact["text"], "First Updated")
+        for key in ("draws", "rows", "boxes", "paints", "partial"):
+            self.assertEqual(compact[key], normal[key])
 
     def test_large_active_sheets_keep_dynamic_rules_and_follow_viewport_changes(self):
         bulk = "<section hidden>" + "<div>node</div>" * 275 + "</section>"

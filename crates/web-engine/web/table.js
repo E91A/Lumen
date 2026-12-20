@@ -163,7 +163,7 @@
             total += percents[i];
             if (!percents[i]) flex += sizes[i] || 1;
         }
-        const columns = Array.from({ length: width }, (_, i) => {
+        const columns = arrayFrom({ length: width }, (_, i) => {
             if (percents[i]) return { fr: percents[i] };
             if (total > 0 && total < 100 && flex)
                 return { fr: ((100 - total) * (sizes[i] || 1)) / flex };

@@ -7,7 +7,7 @@
             this.currentTarget = null;
             this.eventPhase = 0;
             this.composed = !!options.composed;
-            this.timeStamp = port.now();
+            this.timeStamp = documentTime();
             this.isTrusted = false;
             this.defaultPrevented = false;
         }
@@ -58,28 +58,36 @@
             if (this.cancelable && !this._passive) this.defaultPrevented = true;
         }
     }
-    class MouseEvent extends Event {
-        constructor(type, opt = {}) {
-            super(type, opt);
-            this.button = opt.button || 0;
+
+    class UIEvent extends Event {
+        constructor(type, options = {}) {
+            super(type, options);
+            this.detail = options.detail | 0;
+            this.view = options.view ?? null;
         }
     }
-    class KeyboardEvent extends Event {
-        constructor(type, opt = {}) {
-            super(type, opt);
-            this.key = opt.key || '';
-            this.shiftKey = !!opt.shiftKey;
-            this.ctrlKey = !!opt.ctrlKey;
-            this.altKey = !!opt.altKey;
+
+    class FocusEvent extends UIEvent {
+        constructor(type, options = {}) {
+            super(type, options);
+            this.relatedTarget = options.relatedTarget ?? null;
         }
     }
-    class InputEvent extends Event {
+
+    class InputEvent extends UIEvent {
         constructor(type, opt = {}) {
             super(type, opt);
             this.data = opt.data ?? null;
-            this.inputType = opt.inputType || '';
+            this.inputType = String(opt.inputType ?? '');
+            this.isComposing = !!opt.isComposing;
+            this.dataTransfer = opt.dataTransfer ?? null;
+        }
+
+        getTargetRanges() {
+            return [];
         }
     }
+
     class CustomEvent extends Event {
         constructor(type, opt = {}) {
             super(type, opt);
@@ -95,11 +103,11 @@
     class MessageEvent extends Event {
         constructor(type, options = {}) {
             super(type, options);
-            this.data = options.data ?? null;
+            this.data = Object.hasOwn(options, 'data') ? options.data : null;
             this.origin = String(options.origin ?? '');
             this.lastEventId = String(options.lastEventId ?? '');
             this.source = options.source ?? null;
-            this.ports = Object.freeze(Array.from(options.ports || []));
+            this.ports = Object.freeze(arrayFrom(options.ports || []));
         }
 
         initMessageEvent(
@@ -118,7 +126,7 @@
             this.origin = String(origin);
             this.lastEventId = String(id);
             this.source = source;
-            this.ports = Object.freeze(Array.from(ports));
+            this.ports = Object.freeze(arrayFrom(ports));
         }
     }
 
@@ -138,6 +146,7 @@
         if (route?.targets) {
             route.listener = source;
             event.target = route.targets.get(source);
+            if (route.related) event.relatedTarget = route.related.get(source);
             if (source === event.target) phase = 2;
         }
         event.eventPhase = phase;
@@ -230,6 +239,7 @@
                 return !event.defaultPrevented;
             } finally {
                 if (path.targets) event.target = path.targets.get(path.at(-1));
+                if (path.related) event.relatedTarget = path.related.get(path.at(-1));
                 dispatching.delete(event);
                 event.eventPhase = 0;
                 event.currentTarget = null;
@@ -282,37 +292,48 @@
     }
     define('AbortController', AbortController);
     define('AbortSignal', AbortSignal);
-    const listens = e => !!(e.onclick || handlers.get(e)?.get('click')?.length);
+
+    function listens(e) {
+        if (e.onclick || e.onpointerdown || e.onmousedown || e.onpointerup || e.onmouseup) return true;
+        const list = handlers.get(e);
+        return !!(
+            list &&
+            (list.get('click')?.length ||
+                list.get('pointerdown')?.length ||
+                list.get('mousedown')?.length ||
+                list.get('pointerup')?.length ||
+                list.get('mouseup')?.length)
+        );
+    }
+
     for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent'])
         define(name, EventTarget.prototype[name].bind(globalThis));
-    for (const cls of [
-        Event,
-        EventTarget,
-        MouseEvent,
-        KeyboardEvent,
-        InputEvent,
-        CustomEvent,
-        MessageEvent,
-    ])
+    for (const cls of [Event, EventTarget, UIEvent, FocusEvent, InputEvent, CustomEvent, MessageEvent])
         define(cls.name, cls);
 
     define(
         'console',
-        Object.freeze(
-            Object.fromEntries(
-                [
-                    'log',
-                    'info',
-                    'dir',
-                    'debug',
-                    'warn',
-                    'error',
-                    'table',
-                    'time',
-                    'timeEnd',
-                    'clear',
-                    'assert',
-                ].map(k => [k, () => undefined])
-            )
+        Object.fromEntries(
+            [
+                'log',
+                'info',
+                'dir',
+                'debug',
+                'warn',
+                'error',
+                'table',
+                'time',
+                'timeEnd',
+                'clear',
+                'assert',
+                'trace',
+                'group',
+                'groupEnd',
+                'groupCollapsed',
+                'count',
+                'countReset',
+                'dirxml',
+                'timeLog',
+            ].map(k => [k, () => undefined])
         )
     );

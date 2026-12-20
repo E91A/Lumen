@@ -1,3 +1,5 @@
+import base64
+import hashlib
 from html.entities import html5
 import json
 from pathlib import Path
@@ -11,6 +13,7 @@ from optical import ISO
 from paths import OUT
 from vm import Guest
 from web_expect import HOME_FOCUS, pixel
+from web.fixtures import ENCODING
 from volume_fixture import prepare
 from volume_test import open_tools
 
@@ -177,7 +180,8 @@ document.getElementById('check').onclick=()=>{
 };
 </script></body></html>"""
 
-MUTATION = r"""<!doctype html><meta charset="UTF-8"><title>Browser API test</title>
+MUTATION = (
+    r"""<!doctype html><meta charset="UTF-8"><title>Browser API test</title>
 <link rel=stylesheet integrity="sha256-1kCiHb3sV/1Fjay7EBC0AesMIAxRi0VzFr9PVMs0Q28=" href="data:text/css;base64,cCB7Y29sb3I6cmVkfQ==">
 <link rel=stylesheet integrity="sha256-1kCiHb3sV/1Fjay7EBC0AesMIAxRi0VzFr9PVMs0Q28=" href="data:text/css,p%20%7Bcolor%3Ablack%7D">
 <style>body{margin:0} #state{height:92px;background:#a92124;padding:1em} </style>
@@ -205,6 +209,31 @@ for (let i=0;i<8;i++) {
     try { (0,eval)(payload+'{'); } catch (e) { if(e instanceof SyntaxError) failures++; }
 }
 if(failures!==8 || String(short)!=='()=>5') throw new Error('parse failure cleanup');
+for(let pass=0;pass<3;pass++){
+    for(let n=0;n<40;n++){
+        const obj=pass===0?Object.create(null):pass===1?{}:[n];
+        for(let i=0;i<n;i++) obj['p'+i]=n+i;
+        Object.defineProperty(obj,'read',{get(){return this.p0},configurable:true});
+        if(obj.read!==(n||undefined)) throw new Error('shape accessor');
+        for(let i=0;i<n;i+=2) delete obj['p'+i];
+        for(let i=0;i<n;i+=2) obj['p'+i]=n+i;
+        const copy=Object.assign({},obj);
+        Object.freeze(obj);
+        if(Reflect.set(obj,'fresh',0)||Object.keys(copy).length!==n+(pass===2?1:0))
+            throw new Error('shape enumeration');
+        for(let i=0;i<n;i++) if(copy['p'+i]!==n+i) throw new Error('shape slots');
+        if(pass===2 && (obj.length!==1||copy[0]!==n)) throw new Error('array length');
+    }
+}
+for(let keep=0;keep<=2;keep++){
+    const obj={};
+    for(let i=0;i<8+keep;i++) obj['p'+i]=i;
+    for(let i=0;i<8;i++) delete obj['p'+i];
+    for(let i=0;i<32;i++) obj['q'+i]=2*i;
+    if(Object.keys(obj).length!==32+keep||obj.q31!==62||'p7' in obj)
+        throw new Error('shape compaction');
+    for(let i=0;i<keep;i++) if(obj['p'+(8+i)]!==8+i) throw new Error('retained property');
+}
 const old=document.scripts;
 const count=old.length;
 let ready=false;
@@ -280,6 +309,9 @@ script.text='window.scriptInsert=(window.scriptInsert||0)+1';
 document.head.appendChild(script);
 script.remove();
 document.head.appendChild(script);
+"""
+    + ENCODING
+    + r"""
 const input='東京 café \u{1F499}';
 const decoder=new TextDecoder();
 const bytes=new TextEncoder().encode(input);
@@ -289,8 +321,9 @@ ready=!!window.coded && !window.bad && !window.leaked && window.scriptInsert===1
     old.length===count+3 && old.item(0) instanceof HTMLScriptElement &&
     statusNode.getAttributeNode('data-value').value==='other' &&
     document.currentScript instanceof HTMLScriptElement &&
-    atob(btoa('lumen'))==='lumen' && decoded===input;
-</script>""".encode("utf-8")
+    atob(btoa('lumen'))==='lumen' && decoded===input && exerciseEncoding();
+</script>"""
+).encode("utf-8")
 
 STYLESHEET = (
     b"<!doctype html><title>Stylesheet</title><style>body{margin:0}"
@@ -385,16 +418,78 @@ box.addEventListener('change',()=>{
 });
 </script>"""
 
-IMPORTS = rb"""<!doctype html><meta charset="utf-8"><title>Import checks</title>
+def cached_imports():
+    source = b"globalThis.checked=(globalThis.checked||0)+1;export default '" + b"x" * 520 + b"';"
+    url = b"data:text/javascript;base64," + base64.b64encode(source)
+    tags = []
+    for name, body in ((b"first", None), (b"same", source), (b"different", source + b" ")):
+        proof = b""
+        if body is not None:
+            digest = base64.b64encode(hashlib.sha384(body).digest())
+            proof = b' integrity="sha384-' + digest + b'"'
+        tags.append(
+            b'<script type="module" id="' + name + b'" src="' + url + b'"' + proof + b"></script>"
+        )
+    return b"".join(tags)
+
+IMPORTS = (
+    rb"""<!doctype html><meta charset="utf-8"><title>Import checks</title>
 <style>body{margin:0}div{width:450px;height:71px;background:#a92124}</style>
 <div id=shared>Shared namespace</div>
 <div id=bindings>Live exports</div>
 <div id=policy>Blocked imports</div>
 <div id=valid>Valid import after errors</div>
+<div id=integrity>Late module integrity checks</div>
+<div id=accessors>Reactive component properties</div>
+<script>
+{
+    let selected='first';
+    const options={
+        get value(){ return selected; },
+        set value(next){ selected=next; },
+        get readOnly(){ return 12; },
+        set writeOnly(v){ selected=v; },
+        index:42
+    };
+    const forward=source=>new Proxy({},{
+        getOwnPropertyDescriptor(_,key){
+            return Object.getOwnPropertyDescriptor(source,key);
+        }
+    });
+    const nested=forward(forward(options));
+    const read=key=>Reflect.getOwnPropertyDescriptor(nested,key);
+    const binding=read('value'), index=read('index');
+    if (binding?.get && binding?.set && !('value' in binding) && !('writable' in binding) &&
+        binding.configurable && binding.enumerable && read('readOnly').set===undefined &&
+        read('readOnly').get()===12 && read('writeOnly').get===undefined &&
+        index.value===42 && index.writable && !('get' in index) && !read('absent')) {
+        read('writeOnly').set('next');
+        if (binding.get()==='next') binding.set('chosen');
+        if (selected==='chosen') document.getElementById('accessors').style.backgroundColor='#208760';
+    }
+}
+</script>
+"""
+    + cached_imports()
+    + rb"""
+<script>
+const verified=document.getElementById('same');
+const damaged=document.getElementById('different');
+let passed=false;
+verified.addEventListener('load',()=>{passed=true});
+damaged.addEventListener('error',()=>{
+    if(passed && globalThis.checked===1)
+        document.getElementById('integrity').style.backgroundColor='#208760';
+});
+</script>
+<canvas id=plot width="112" height="90" style="position:absolute;left:500px;top:80px"></canvas>
 <script type="importmap">
 {"imports":{
     "counter":"data:text/javascript,globalThis.runs%2B%2B%3Bexport%20let%20n%3D0%3Bexport%20const%20add%3D()%3D%3En%2B%2B%3Bexport%20const%20url%3Dimport.meta.url",
     "nested":"data:application/javascript,export%20default%20(await%20import(%27counter%27))",
+    "cycleA":"data:text/javascript,import%20%7Bb%7D%20from%20%27cycleB%27%3Bexport%20function%20a()%7Breturn%20b()%7D%3Bexport%20const%20n%3D7",
+    "cycleB":"data:text/javascript,import%20%7Bn%7D%20from%20%27cycleA%27%3Bexport%20function%20b()%7Breturn%20n%2B1%7D",
+    "invalid":"data:text/javascript,import%20%7Bmissing%7D%20from%20%27counter%27%3BglobalThis.invalid%3Dtrue",
     "bad":"data:text/javascript,throw%20new%20TypeError(%27broken%27)"
 }}
 </script>
@@ -410,20 +505,43 @@ if(a===b && next.default===a && a.url.startsWith('data:text/javascript,') && run
     mark('shared');
 a.add();
 const c=await import('counter');
-if(b.n===1 && c.n===1 && runs===1) mark('bindings');
+const [left,right]=await Promise.all([import('cycleA'),import('cycleB')]);
+if(b.n===1 && c.n===1 && runs===1 && left.a()===8 && right.b()===8) mark('bindings');
 const denied=await Promise.allSettled([
     import('file:///blocked.js'),
     import('https://example.org/blocked.js'),
     import('counter\u0000suffix'),
     import('x'.repeat(4097)),
     import('bad'),
+    import('invalid'),
+    import('data:text/javascript,import%20%27file:///blocked.js%27%3BglobalThis.invalid%3Dtrue'),
     import('counter',{with:{type:'json'}})
 ]);
-if(denied.every(r=>r.status==='rejected')) mark('policy');
+if(denied.every(r=>r.status==='rejected') && !globalThis.invalid) mark('policy');
 const retry=await import('data:text/javascript,export%20default%2042');
-if(retry.default===42) mark('valid');
+let ticks=0;
+const burst=new Promise(done=>{
+    function advance() {
+        if(++ticks<600) queueMicrotask(advance);
+        else done();
+    }
+    queueMicrotask(advance);
+});
+await burst;
+if(retry.default===42 && ticks===600) mark('valid');
+const ctx=document.querySelector('#plot').getContext('2d');
+ctx.fillStyle='#09642a';
+ctx.fillRect(0,0,112,90);
+ctx.save();
+ctx.fillStyle='#d8290b';
+ctx.fillRect(65,0,47,90);
+ctx.restore();
+ctx.clearRect(12,60,90,20);
+const pixels=ctx.getImageData(70,0,20,20);
+ctx.putImageData(pixels,20,20);
 </script>
 <script type="module">import 'counter\u0000suffix';document.getElementById('policy').remove()</script>"""
+)
 
 LOOP = b"""<!doctype html><title>Time limit</title><p>Script disabled.</p>
 <script>let i=0; for (;;) { i = (i + 1) & 255; }</script>"""
@@ -645,12 +763,16 @@ def check_imports(g, p):
     mark = len(g.log())
     p.click(895, 649)
     g.wait("WEB frame=1 ", after=mark, timeout=30)
-    for index, name in enumerate(("shared", "bindings", "policy", "valid")):
+    names = ("shared", "bindings", "policy", "valid", "integrity", "accessors")
+    for index, name in enumerate(names):
         pixel(g, "web-import-" + name, (618, 238 + 71 * index), (32, 135, 96))
+    pixel(g, "web-canvas-fill", (743, 268), (9, 100, 42))
+    pixel(g, "web-canvas-copy", (767, 287), (216, 41, 11))
+    pixel(g, "web-canvas-clear", (777, 328), (255, 255, 255))
     if "WEB subresource=" in g.log()[mark:]:
         raise AssertionError("A local dynamic import reached the network")
     print(
-        "PASS  shared dynamic modules, live exports, nested imports and rejection handling",
+        "PASS  cached integrity, cyclic modules, live exports, proxy accessors, microtasks and canvas",
         flush=True,
     )
 

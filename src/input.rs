@@ -18,8 +18,16 @@ pub enum Key {
     Super,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyPress {
+    pub scan: u8,
+    pub repeat: bool,
+    pub caps_lock: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stroke {
+    pub press: KeyPress,
     pub key: Key,
     pub ctrl: bool,
     pub alt: bool,
@@ -32,6 +40,7 @@ pub struct Keyboard {
     controls: u8,
     alts: u8,
     caps: bool,
+    held: [u64; 4],
     extended: bool,
     paused: u8,
     pub french: bool,
@@ -54,6 +63,15 @@ impl Keyboard {
         let extended = core::mem::take(&mut self.extended);
         let release = byte & 0x80 != 0;
         let code = byte & 0x7f;
+        let scan = code | (u8::from(extended) << 7);
+        let held = &mut self.held[usize::from(scan >> 6)];
+        let mask = 1u64 << (scan & 63);
+        let repeat = *held & mask != 0;
+        if release {
+            *held &= !mask;
+        } else {
+            *held |= mask;
+        }
         let bit = if extended { 2 } else { 1 };
         let set = |flags: &mut u8, b: u8| if release { *flags &= !b } else { *flags |= b };
         match code {
@@ -69,7 +87,7 @@ impl Keyboard {
                 set(&mut self.alts, bit);
                 return None;
             }
-            0x3a if !release => {
+            0x3a if !extended && !release && !repeat => {
                 self.caps = !self.caps;
                 return None;
             }
@@ -135,6 +153,11 @@ impl Keyboard {
             _ => return None,
         };
         Some(Stroke {
+            press: KeyPress {
+                scan,
+                repeat,
+                caps_lock: self.caps,
+            },
             key,
             ctrl: self.controls != 0,
             alt: self.alts != 0,
@@ -213,6 +236,11 @@ mod tests {
         assert_eq!(
             k.feed(30),
             Some(Stroke {
+                press: KeyPress {
+                    scan: 30,
+                    repeat: true,
+                    caps_lock: false
+                },
                 key: Key::Char('a'),
                 ctrl: false,
                 shift: false,
@@ -221,6 +249,36 @@ mod tests {
         );
         k.french = true;
         assert_eq!(k.feed(30).unwrap().key, Key::Char('q'));
+    }
+
+    #[test]
+    fn repeats_follow_physical_keys_across_layouts_and_extended_releases() {
+        let mut keys = Keyboard::default();
+        keys.feed(58);
+        keys.feed(58);
+        let letter = keys.feed(30).unwrap();
+        assert_eq!(letter.key, Key::Char('A'));
+        assert!(letter.press.caps_lock);
+        assert!(!letter.press.repeat);
+        assert!(keys.feed(30).unwrap().press.repeat);
+        keys.feed(30 | 128);
+        keys.french = true;
+        let other = keys.feed(30).unwrap();
+        assert_eq!(other.press, letter.press);
+        assert_eq!(other.key, Key::Char('Q'));
+        assert!(!keys.feed(28).unwrap().press.repeat);
+        keys.feed(224);
+        let numpad = keys.feed(28).unwrap();
+        assert_eq!(numpad.press.scan, 156);
+        assert!(!numpad.press.repeat);
+        keys.feed(224);
+        keys.feed(156);
+        assert!(keys.feed(28).unwrap().press.repeat);
+        keys.feed(224);
+        assert!(!keys.feed(28).unwrap().press.repeat);
+        keys.feed(58 | 128);
+        keys.feed(58);
+        assert!(!keys.feed(31).unwrap().press.caps_lock);
     }
 
     #[test]

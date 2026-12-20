@@ -191,6 +191,10 @@ impl Desktop {
                 self.profile.preferences.french ^= true;
                 self.changed(now);
             }
+            Action::WebLanguage => {
+                self.profile.preferences.web_french ^= true;
+                self.changed(now);
+            }
             Action::Layout => {
                 self.profile.preferences.list_view ^= true;
                 self.files.refresh();

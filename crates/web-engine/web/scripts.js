@@ -1,5 +1,6 @@
     const handledScripts = new WeakSet();
     let scriptCount = 0;
+    let currentClassic = null;
 
     function connectedScript(el) {
         if (
@@ -74,6 +75,10 @@
             return;
         const external = src !== null;
         scriptCount++;
+        if (!external && trackerBootstrap(text)) {
+            stats.missing++;
+            return;
+        }
         const source = external ? resource('SCRIPT', src, el, integrity).catch(() => null) : text;
         scripts.push({
             el,
@@ -85,7 +90,8 @@
     }
 
     async function runScripts(scripts, { defer, initial = false }) {
-        for (const script of scripts) {
+        for (let index = 0; index < scripts.length; index++) {
+            const script = scripts[index];
             if (script.defer !== defer) continue;
             const el = script.el;
             let large = false;
@@ -108,12 +114,20 @@
                         port.now() - turnStarted >= turnLimit.scriptStart
                     )
                         await nextScriptTurn();
-                    const parent = document.currentScript || null;
-                    document.currentScript = el;
+                    const parent = currentClassic;
+                    const insertion = scriptInsertion;
+                    scriptInsertion =
+                        initial && !defer && !page.local && !el.hasAttribute('async')
+                            ? { tail: el, batch: [] }
+                            : null;
+                    currentClassic = el;
                     try {
                         if (text) port.execute(text, classicName(script));
                     } finally {
-                        document.currentScript = parent;
+                        const batch = scriptInsertion?.batch;
+                        scriptInsertion = insertion;
+                        currentClassic = parent;
+                        if (batch?.length) scripts.splice(index + 1, 0, ...batch);
                     }
                 }
                 stats.ready++;

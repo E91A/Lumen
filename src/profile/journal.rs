@@ -5,6 +5,7 @@ pub const SECTOR: usize = 512;
 pub const SLOT: usize = 32 * 1024;
 const BASE_VERSION: u32 = 1;
 const LIBRARY_VERSION: u32 = 2;
+const WEB_LANGUAGE: usize = 28;
 const _: () = assert!(SECTOR + 5 + MAX_NOTES * (48 + super::CAPACITY + 4) + library::SIZE <= SLOT);
 const MAGIC: &[u8; 8] = b"LUMENPF1";
 
@@ -21,6 +22,7 @@ pub fn encode(profile: &Profile, generation: u64, slot: &mut [u8; SLOT]) -> usiz
     slot[12..16].copy_from_slice(&version.to_le_bytes());
     slot[16..24].copy_from_slice(&generation.to_le_bytes());
     let p = profile.preferences;
+    slot[WEB_LANGUAGE] = p.web_french as u8;
     slot[SECTOR..SECTOR + 5].copy_from_slice(&[
         p.wallpaper,
         p.dark as u8,
@@ -75,6 +77,7 @@ pub fn decode(slot: &[u8; SLOT]) -> Option<(u64, Profile)> {
     if wallpaper > 2
         || dark > 1
         || french > 1
+        || slot[WEB_LANGUAGE] > 1
         || list_view > 1
         || !(1..=MAX_NOTES).contains(&(count as usize))
     {
@@ -85,6 +88,7 @@ pub fn decode(slot: &[u8; SLOT]) -> Option<(u64, Profile)> {
             wallpaper,
             dark: dark != 0,
             french: french != 0,
+            web_french: slot[WEB_LANGUAGE] != 0,
             list_view: list_view != 0,
         },
         count: count as usize,
@@ -135,6 +139,17 @@ mod tests {
         }
         b[..SECTOR].fill(0);
         assert_eq!(latest(&a, &b).unwrap().0, 1);
+    }
+
+    #[test]
+    fn web_language_is_independent_of_keyboard_and_checked_by_the_journal() {
+        let mut slot = [0; SLOT];
+        let mut profile = Profile::default();
+        profile.preferences.web_french = true;
+        encode(&profile, 1, &mut slot);
+        assert_eq!(decode(&slot), Some((1, profile)));
+        slot[WEB_LANGUAGE] = 0;
+        assert!(decode(&slot).is_none());
     }
 
     #[test]

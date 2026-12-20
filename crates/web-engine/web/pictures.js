@@ -1,8 +1,39 @@
     const pictureNodes = new WeakMap();
     const pictureCache = new Map();
+    const iconCache = new Map();
     const vectorSources = new WeakMap();
 
     const smallVectors = new Map();
+    const invalidImages = new Set();
+    let cachedMarkup = 0;
+
+    function sizedImage(element, href) {
+        const w = element.getAttribute('width');
+        const h = element.getAttribute('height');
+        if (w !== null || h !== null)
+            return [Number(w), Number(h)].every(px => Number.isInteger(px) && px >= 16 && px <= 8192);
+        const alt = element.getAttribute('alt')?.trim();
+        if (
+            !href.endsWith('.svg') ||
+            !alt ||
+            alt.length > 64 ||
+            !/^object-fit\s*:\s*(cover|contain);?$/.test(element.getAttribute('style')?.trim() || '')
+        )
+            return false;
+        let parent = element.parentElement;
+        for (let i = 0; i < 4 && parent; ++i, parent = parent.parentElement) {
+            if (!['picture', 'div', 'span'].includes(parent.localName)) break;
+            const style = parent.getAttribute('style');
+            if (!style || style.length > 96) continue;
+            const size =
+                /^(width|height)\s*:\s*(\d{2,3})px\s*;\s*(width|height)\s*:\s*(\d{2,3})px;?$/.exec(
+                    style.trim()
+                );
+            if (size && size[1] !== size[3] && size[2] === size[4] && size[2] >= 16 && size[2] <= 128)
+                return true;
+        }
+        return false;
+    }
 
     function pictureURL(src, element) {
         if (!page.images || !src || src.length > 163900) return '';
@@ -24,12 +55,13 @@
                 String(element.crossOrigin).toLowerCase() === 'use-credentials'
             )
                 return '';
-            for (const axis of ['width', 'height']) {
-                const px = Number(element.getAttribute(axis));
-                if (!Number.isInteger(px) || px < 16 || px > 8192) return '';
-            }
+            if (!sizedImage(element, url.href)) return '';
         } else if (!permitNetwork('IMAGE')) return '';
         return url.href.split('#')[0];
+    }
+
+    function imageElement(node) {
+        return node.localName === 'img' || (node.localName === 'video' && node.hasAttribute('poster'));
     }
 
     function imageCount() {
@@ -37,7 +69,7 @@
         let count = 0;
         const seen = new Set();
         walkTree(document, node => {
-            if (node.localName === 'img') {
+            if (imageElement(node)) {
                 const url = pictureNodes.get(node)?.url ?? pictureURL(imageChoice(node).src, node);
                 if (!url || seen.has(url)) return;
                 seen.add(url);
@@ -52,14 +84,15 @@
         return page.pictureCount;
     }
 
-    function decodeImage(encoded, vector = false, lookupOnly = false) {
+    function decodeImage(encoded, vector = false, lookupOnly = false, edge = 0) {
         const value = port.image(
             encoded,
             vector,
-            lookupOnly ? 0 : Math.max(imageCount(), page.imageBatch || 1)
+            lookupOnly ? 0 : Math.max(imageCount(), page.imageBatch || 1),
+            edge
         );
         if (!value) return null;
-        return { id: value >>> 22, width: 1 + ((value >>> 11) & 2047), height: 1 + (value & 2047) };
+        return { id: value >>> 24, width: 1 + ((value >>> 12) & 4095), height: 1 + (value & 4095) };
     }
 
     const decodedObjects = new Set();
@@ -74,12 +107,19 @@
             const record = objectImage(src);
             if (!record) return null;
             if (record.picture !== undefined) return record.picture;
-            record.picture = decodeImage(record.bytes.buffer, false, decodedObjects.size >= 12);
+            record.picture = decodeImage(
+                blobBytes(record.content).buffer,
+                false,
+                decodedObjects.size >= 12
+            );
             if (record.picture) decodedObjects.add(record.picture.id);
             return record.picture;
         }
         if (pictureCache.has(src)) return pictureCache.get(src);
-        if (pictureCache.size >= 12) return null;
+        if (invalidImages.has(src)) return null;
+        if (iconCache.has(src)) return iconCache.get(src);
+        const icon = !element && src.startsWith('https:') && src.endsWith('.svg') && !/[?#%]/.test(src);
+        if (icon ? iconCache.size >= LIMIT.smallAssets : pictureCache.size >= 12) return null;
         const match = /^data:image\/(?:jpeg|png|webp|gif|svg\+xml);base64,/i.exec(src);
         let value = null;
         if (match && page.dataImages) {
@@ -88,11 +128,13 @@
             const raw = attempt(() => decodeURIComponent(src.slice(src.indexOf(',') + 1)));
             if (raw) value = decodeImage(raw, true);
         } else if (src.startsWith('https:')) {
-            value = resource('IMAGE', src, element, '')
+            value = resource(icon ? 'ICON' : 'IMAGE', src, element, '')
                 .then(decodeImage)
                 .catch(() => null);
         }
-        if (value) pictureCache.set(src, value);
+        if (value) (icon ? iconCache : pictureCache).set(src, value);
+        else if (src.length <= 256 && src.startsWith('data:') && invalidImages.size < 8)
+            invalidImages.add(src);
         return value;
     }
 
@@ -126,7 +168,10 @@
     function inlineVector(markup) {
         if (smallVectors.has(markup)) return smallVectors.get(markup);
         const picture = decodeImage(markup, true);
-        if (markup.length <= 2048 && smallVectors.size < 32) smallVectors.set(markup, picture);
+        if (markup.length <= 8192 && cachedMarkup + markup.length <= 49152 && smallVectors.size < 32) {
+            smallVectors.set(markup, picture);
+            cachedMarkup += markup.length;
+        }
         return picture;
     }
 
@@ -149,7 +194,13 @@
         const source = vectorSources.get(element);
         let raw = source;
         if (!raw) {
-            if (!page.scripts || !element.firstElementChild || element.ownerSVGElement) return;
+            if (
+                !page.scripts ||
+                parsedVectors.has(element) ||
+                !element.firstElementChild ||
+                element.ownerSVGElement
+            )
+                return;
             raw = attempt(() => vectorMarkup(element));
         }
         if (!raw) return;
@@ -172,9 +223,12 @@
             (!page.scripts || page.layoutReady) &&
             page.parsed &&
             !page.dirty &&
-            (activeResource?.kind === 'IMAGE' || activeResource?.kind === 'XIMAGE')
+            activeResource &&
+            ['IMAGE', 'XIMAGE', 'XTHUMB', 'ICON', 'MODULE', 'XMODULE', 'STYLE'].includes(
+                activeResource.kind
+            )
         )
-            deferPaint(90);
+            deferPaint(lastId > 2048 ? 180 : 90);
         dirty();
     }
 
@@ -201,10 +255,12 @@
                     height: scaled(picture.height),
                 };
             } else state.picture = picture;
-            if (picture || page.scripts) imageChanged();
-            element.dispatchEvent(new Event(picture ? 'load' : 'error'));
+            if ((picture || old?.picture) && element.isConnected) imageChanged();
+            if (element.localName === 'img')
+                element.dispatchEvent(new Event(picture ? 'load' : 'error'));
         }
 
+        if (!url && deferThumbnail(element, state, complete)) return;
         const value = requestImage(url, element);
         if (value instanceof Promise) {
             const pending = value.then(complete);
@@ -222,9 +278,15 @@
 
     function imageMetrics(element, box) {
         const state = pictureNodes.get(element);
-        const picture = state?.picture;
+        const picture =
+            element.localName === 'canvas'
+                ? (canvasPicture(element) ?? {
+                      width: Math.min(element.width, 8192),
+                      height: Math.min(element.height, 8192),
+                  })
+                : state?.picture;
         if (!picture) return;
-        if (state.monochrome) box.tint = element._computed.ink;
+        if (state?.monochrome) box.tint = element._computed.ink;
         const css = box.css;
         const raw = element._computed.raw;
         const size = css.size || [null, null];
@@ -236,12 +298,22 @@
         };
         let w = size[0] ?? dimension('width');
         const h = size[1] ?? dimension('height');
-        if (!css.aspect) css.aspect = picture.width / picture.height;
+        if (!css.aspect && picture.height && picture.width) css.aspect = picture.width / picture.height;
         if (w == null && h == null) w = picture.width;
-        else if (w == null && typeof h === 'number' && h >= 0) w = h * css.aspect;
+        else if (w == null && typeof h === 'number' && h >= 0 && css.aspect) w = h * css.aspect;
         css.size = [w, h];
-        if (!css.max) css.max = ['100%', null];
+        if (!css.max && !raw['max-width'] && raw.position !== 'absolute' && raw.position !== 'fixed')
+            css.max = ['100%', null];
         box.picture = picture.id;
+        const fit = raw['object-fit'];
+        if (['contain', 'cover', 'none', 'scale-down'].includes(fit) || raw['object-position']) {
+            const position = splitOutside(raw['object-position'] || 'center', /\s/);
+            box.object = {
+                fit: fit || 'fill',
+                natural: [picture.width, picture.height],
+                position: backgroundPosition(position, element._computed.font),
+            };
+        }
         if (typeof w === 'string' && w.endsWith('%')) box.natural = picture.width;
     }
 

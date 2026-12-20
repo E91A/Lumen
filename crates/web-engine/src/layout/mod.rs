@@ -1,13 +1,16 @@
 mod anchor;
 mod background;
+mod display;
 mod field;
 mod flow;
 mod font;
 mod gradient;
 mod grid;
 mod intrinsic;
+mod keywords;
 mod labels;
 mod layers;
+mod length;
 mod math;
 mod stacking;
 mod style;
@@ -16,7 +19,7 @@ mod tests;
 mod tree;
 mod update;
 
-use crate::pictures::Pictures;
+use crate::pictures::{FrameImages, Pictures};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use flow::Flow;
 use lumen_page_wire::{Bounds, Builder, Item};
@@ -24,9 +27,11 @@ use serde::Deserialize;
 use taffy::prelude::*;
 use update::{Layer, Retained, Target};
 
-const MAX_NODES: usize = 736;
+const MAX_NODES: usize = 1280;
 const MAX_DEPTH: usize = 46;
 const MAX_TEXT: usize = 64 * 1024;
+const MAX_SCENE: usize = 512 * 1024;
+const SCENE_HEADER: usize = 1024;
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -53,6 +58,8 @@ struct Span {
     text: String,
     color: u32,
     font: u8,
+    spacing: i8,
+    concealed: bool,
     underline: bool,
     left: u8,
     right: u8,
@@ -62,17 +69,27 @@ struct Span {
     url: String,
 }
 
+#[derive(Deserialize)]
+struct BoxShadow {
+    color: u32,
+    offset: [i8; 2],
+    blur: u8,
+    spread: i8,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Node {
     parent: usize,
     element: u16,
     picture: u8,
+    object: Option<Box<background::Texture>>,
     tint: Option<u32>,
     natural: u16,
     invert: u8,
     textures: Box<[background::Texture]>,
     gradients: Box<[gradient::Layer]>,
+    shadows: Box<[BoxShadow]>,
     placement: Option<Box<anchor::Placement>>,
     stack: Option<i32>,
     css: style::Css,
@@ -82,11 +99,12 @@ struct Node {
     strokes: Option<[u32; 4]>,
     shield: bool,
     transparent: bool,
+    concealed: bool,
     runs: Vec<Span>,
     field: Option<field::Field>,
     choice: u8,
     ring: bool,
-    align: String,
+    align: keywords::TextAlign,
     line: u8,
     middle: bool,
     nowrap: bool,
@@ -99,6 +117,7 @@ struct Measured {
     area: Bounds,
     inner: Bounds,
     parent: Option<usize>,
+    clip_radius: u8,
     right: i32,
     bottom: i32,
 }
@@ -132,6 +151,7 @@ fn bounds(
         area,
         inner,
         parent,
+        clip_radius: 0,
         right: area.x + area.w,
         bottom: area.y + area.h,
     }
@@ -143,7 +163,8 @@ impl Node {
         out: &mut Builder,
         layout: &Measured,
         flow: &Flow,
-        images: &Pictures,
+        view: layers::View,
+        images: &mut FrameImages<'_>,
         active: Option<&mut Option<Target>>,
     ) -> Option<()> {
         let r = layout.area;
@@ -154,9 +175,34 @@ impl Node {
         {
             return Some(());
         }
-        let radius = self.radius.min(64);
+        if self.concealed {
+            return if self.field.is_some() {
+                Some(())
+            } else {
+                flow.paint(out, self, layout.inner)
+            };
+        }
+        let radius = self.radius.max(layout.clip_radius).min(64);
         if self.shield {
             out.push(Item::Shield { area: r })?;
+        }
+        for layer in self.shadows.iter().take(3).rev() {
+            if layer.color >> 24 == 0 {
+                continue;
+            }
+            let shadow = lumen_page_wire::Shadow {
+                color: layer.color,
+                radius,
+                offset: layer.offset,
+                blur: layer.blur,
+                spread: layer.spread,
+            };
+            if view.overlaps(shadow.extent(r)) {
+                out.push(Item::Shadow { area: r, shadow })?;
+            }
+        }
+        if !view.overlaps(r) && self.runs.is_empty() && self.field.is_none() {
+            return Some(());
         }
         let fill = self.fill(out, r, radius)?;
         background::paint(self, fill, radius, images, out)?;
@@ -170,17 +216,34 @@ impl Node {
                 url: &self.url,
             })?;
         }
-        if self.picture != 0
-            && images.crop(
+        if self.picture != 0 {
+            let target = self
+                .object
+                .as_ref()
+                .and_then(|object| object.tile(layout.inner))
+                .unwrap_or(layout.inner);
+            if images.crop(
                 self.picture,
-                layout.inner,
-                layout.inner,
+                target,
+                layout.inner.rounded(
+                    radius.saturating_sub(
+                        (layout.inner.x - r.x)
+                            .max(layout.inner.y - r.y)
+                            .clamp(0, 64) as u8,
+                    ),
+                ),
                 self.invert,
                 self.tint,
                 out,
-            )?
-        {
-            return labels::paint(out, layout.inner, images.labels(self.picture), self.invert);
+            )? {
+                return labels::paint(
+                    out,
+                    target,
+                    layout.inner,
+                    images.labels(self.picture),
+                    self.invert,
+                );
+            }
         }
         if let Some(field) = &self.field {
             let start = out.mark();
@@ -207,6 +270,7 @@ impl Node {
                 out.push(Item::Text {
                     area: arrow,
                     font: 8,
+                    spacing: 0,
                     color: self.runs.first().map_or(0xff20242a, |run| run.color),
                     label: if self.choice == 2 { "▴" } else { "▾" },
                 })?;
@@ -308,109 +372,36 @@ fn layout(
         if let Some(placement) = &node.placement {
             placement.apply(&boxes, &mut m)?;
         }
+        if let Some(parent) = m.parent {
+            let outer = &boxes[parent];
+            if m.area == outer.area {
+                m.clip_radius = outer.clip_radius;
+                let ancestor = nodes[parent];
+                if ancestor.css.overflow.iter().all(|&mode| mode != 0) {
+                    m.clip_radius = m.clip_radius.max(ancestor.radius.min(64));
+                }
+            }
+        }
         boxes.push(m);
     }
     drop(tree);
     let (width, height) = layers::extents(scene, nodes, &mut boxes);
-    let mut out = Builder::new(
-        width.min(4096) as u16,
-        height.min(lumen_page_wire::MAX_HEIGHT as i32) as u32,
-        scene.background,
-        scene.editing,
-        &scene.title,
-    )?;
-    out.set_focus(scene.focus);
-    if scene.password {
-        out.block_password();
+    display::Display {
+        scene,
+        nodes,
+        boxes: &boxes,
+        flows: &flows,
+        size: (width, height),
+        limited: limited_flow,
     }
-    if scene.partial || limited_flow {
-        out.mark_partial();
-    }
-    let mut target = None;
-    let mut layers = layers::Layers::new(n);
-    let mut bottom = i32::from(scene.height);
-    let order = stacking::paint_order(nodes);
-    for (step, &index) in order.iter().enumerate() {
-        let i = usize::from(index);
-        let node = nodes[i];
-        let mut extent = bottom;
-        let complete = out.try_segment(|out| {
-            let Some(view) = layers.select(out, &boxes[i], node)? else {
-                return Some(());
-            };
-            if scene.anchor == Some(i) {
-                let area = boxes[i].area;
-                if (-8192..=8192).contains(&area.x) && (-8192..=119800).contains(&area.y) {
-                    out.push(Item::Anchor {
-                        area: Bounds {
-                            w: area.w.max(1),
-                            h: area.h.max(1),
-                            ..area
-                        },
-                    })?;
-                }
-            }
-            let edit = scene.anchor.is_none()
-                && scene.retain
-                && scene.editing
-                && scene.focus != 0
-                && scene.focus == node.node;
-            node.paint(
-                out,
-                &boxes[i],
-                &flows[i],
-                images,
-                edit.then_some(&mut target),
-            )?;
-            layers.children(out, view, i, &boxes[i], node)?;
-            if !node.runs.is_empty() || node.picture != 0 || node.field.is_some() {
-                let area = boxes[i].area;
-                extent = extent.max(area.y + area.h);
-            }
-            Some(())
-        })?;
-        if !complete {
-            if i == 0
-                || order[step..]
-                    .iter()
-                    .map(|&index| nodes[usize::from(index)])
-                    .any(|n| n.shield || scene.editing && n.node == scene.focus)
-            {
-                return None;
-            }
-            out.limit_height(bottom as u32);
-            break;
-        }
-        bottom = extent;
-        if node.element != 0 {
-            let layout = &boxes[i];
-            let a = layout.area;
-            let c = layout.inner;
-            geometry.push((
-                node.element,
-                [
-                    a.x,
-                    a.y,
-                    a.w,
-                    a.h,
-                    c.x - a.x,
-                    c.y - a.y,
-                    c.w.max(0),
-                    c.h.max(0),
-                    (layout.right - a.x).max(a.w),
-                    (layout.bottom - a.y).max(a.h),
-                ],
-            ));
-        }
-    }
-    Some((out, target))
+    .paint(images, geometry)
 }
 
 #[derive(Default)]
 pub(super) struct Stream {
     bytes: usize,
     count: usize,
-    groups: Vec<Vec<Node>>,
+    groups: Vec<Box<[Node]>>,
     geometry: Vec<(u16, [i32; 10])>,
     retained: Option<Retained>,
 }
@@ -430,21 +421,28 @@ impl Stream {
     }
 
     fn account(&mut self, len: usize) -> Option<()> {
-        self.bytes = self.bytes.checked_add(len)?;
-        (self.bytes <= 512 * 1024).then_some(())
+        let total = self.bytes.checked_add(len)?;
+        if total > MAX_SCENE {
+            return None;
+        }
+        self.bytes = total;
+        Some(())
     }
 
-    pub fn append(&mut self, bytes: &[u8]) -> Option<()> {
-        self.retained = None;
-        self.account(bytes.len())?;
-        let batch: Vec<Node> = serde_json::from_slice(bytes).ok()?;
+    pub fn append(&mut self, bytes: &[u8]) -> Option<bool> {
+        if self.bytes.checked_add(bytes.len())? > MAX_SCENE - SCENE_HEADER {
+            return (self.count != 0).then_some(false);
+        }
+        let batch: Box<[Node]> = serde_json::from_slice(bytes).ok()?;
         if batch.is_empty() || batch.len() > 32 || self.count + batch.len() > MAX_NODES {
             return None;
         }
 
+        self.account(bytes.len())?;
+        self.retained = None;
         self.count += batch.len();
         self.groups.push(batch);
-        Some(())
+        Some(true)
     }
 
     pub fn present<T>(

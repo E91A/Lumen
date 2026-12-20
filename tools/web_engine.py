@@ -12,7 +12,11 @@ from compiler import path_flags, check_paths
 from samples import WindowsTools
 from character_references import build_references
 from script_text import share_sources
+from script_modules import defer_module_links, reserve_module_flag
 from script_policy import add_compilation_policy
+from script_proxy import preserve_proxy_accessors
+from script_storage import compact_properties
+from web_features import source as web_source, write_bootstrap
 
 ENGINE = ROOT / "crates/web-engine"
 BUILD = ROOT / "target/page"
@@ -25,18 +29,20 @@ SCRIPTS = (
     "start",
     "encoding",
     "data",
-    "locale",
-    "numbers",
-    "dates",
-    "intl_text",
-    "intl",
+    "features",
+    "formats",
     "policy",
     "events",
+    "keyboard",
     "scheduler",
+    "declarations",
     "dom",
+    "pointer",
+    "traversal",
     "character_data",
     "select",
     "dialogs",
+    "collections",
     "elements",
     "documents",
     "registry",
@@ -44,42 +50,58 @@ SCRIPTS = (
     "popovers",
     "anchors",
     "geometry",
+    "geometry_globals",
     "scroll",
     "observations",
     "intersection",
     "resize",
     "mutations",
+    "queries",
+    "relative_selectors",
     "selectors",
     "table",
     "grid",
     "html",
     "calc",
     "colors",
+    "drawing",
     "custom",
     "values",
     "supports",
     "media",
+    "containers",
     "responsive",
     "boxes",
     "nesting",
+    "style_inventory",
+    "style_cache",
     "style",
+    "keyframes",
+    "animations",
     "imports",
     "sheets",
     "component_styles",
     "url",
     "hyperlinks",
+    "catalog",
     "requests",
     "blob",
-    "headers",
-    "request",
     "image_objects",
-    "response",
+    "network_api",
+    "clone",
     "history",
+    "navigator",
+    "performance_observer",
+    "performance",
+    "channels",
     "storage",
+    "component_modules",
     "modules",
+    "fallback_scripts",
     "scripts",
     "vector",
     "image_candidates",
+    "thumbnails",
     "pictures",
     "gradient",
     "background",
@@ -92,6 +114,7 @@ SCRIPTS = (
     "rows",
     "runs",
     "style_tree",
+    "layers",
     "paint",
     "computed",
     "loop",
@@ -179,18 +202,7 @@ def compile_bootstrap(work, sdk, compiler, script):
         cwd=work,
         check=True,
     )
-    bytecode = subprocess.check_output([target], input=script, cwd=work, timeout=30)
-    if not 0 < len(bytecode) <= 512 * 1024:
-        raise ValueError("Invalid browser bootstrap length.")
-    print(
-        f"Browser bootstrap  {len(script):,} source bytes  {len(bytecode):,} compiled bytes",
-        flush=True,
-    )
-    header = "static const unsigned char bootstrap[] = {\n"
-    header += "\n".join(
-        ",".join(map(str, bytecode[n : n + 48])) + "," for n in range(0, len(bytecode), 48)
-    )
-    (work / "bootstrap.h").write_text(header + "\n};\n", encoding="ascii")
+    write_bootstrap(work, target, script)
 
 def interpreter_compiler(sdk, compiler):
     llvm = sdk.msvc.parent.parent / "Llvm"
@@ -200,6 +212,7 @@ def interpreter_compiler(sdk, compiler):
                 path,
                 "--target=x86_64-pc-windows-msvc",
                 "/clang:-ffreestanding",
+                f"/FI{ENGINE / 'port' / 'intrinsics.h'}",
                 *[flag for flag in compiler[1:] if flag != "/experimental:c11atomics"],
                 "/O2",
             ]
@@ -228,17 +241,20 @@ def build(*, fetch=False):
     toolchain = sdk.msvc / "bin/Hostx64/x64"
     includes = sdk.sdk / "Include" / sdk.version
     port = ENGINE / "port"
-    inputs = [ENGINE / "web" / f"{name}.js" for name in SCRIPTS]
-    script = b"\n".join(p.read_bytes().replace(b"\r\n", b"\n") for p in inputs)
+    script = web_source(SCRIPTS).encode()
     with tempfile.TemporaryDirectory(dir=OUT) as directory:
         work = Path(directory)
         for name, body in source.items():
+            body = reserve_module_flag(body)
             if name == "quickjs-amalgam.c":
                 option = b"#define CONFIG_ATOMICS\n"
                 if body.count(option) != 1:
                     raise ValueError("Check QuickJS atomic support after an engine update")
                 body = share_sources(body.replace(option, b"\n"))
                 body = add_compilation_policy(body)
+                body = preserve_proxy_accessors(body)
+                body = compact_properties(body)
+                body = defer_module_links(body)
             (work / name).write_bytes(body)
         compiler = [
             toolchain / "cl.exe",

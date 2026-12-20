@@ -80,7 +80,7 @@
                     throw new TypeError('Invalid element construction');
                 definedNodes.set(el, def);
             } catch {
-                attempt(() => Object.setPrototypeOf(el, Element.prototype));
+                attempt(() => Object.setPrototypeOf(el, HTMLElement.prototype));
                 return el;
             } finally {
                 def.frame = previous;

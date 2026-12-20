@@ -9,10 +9,10 @@ pub(super) fn container(nodes: &[&Node], i: usize) -> Option<usize> {
     if i == 0 {
         return None;
     }
-    if !matches!(node.css.position.as_str(), "fixed" | "absolute") {
+    if !node.css.out_of_flow() {
         return Some(node.parent);
     }
-    let fixed = node.css.position == "fixed";
+    let fixed = node.css.fixed();
     let mut p = node.parent;
     while p != 0 {
         if if fixed {
@@ -42,7 +42,7 @@ pub(super) fn extents(scene: &Scene, nodes: &[&Node], boxes: &mut [Measured]) ->
         if let Some(p) = b.parent {
             boxes[p].right = boxes[p].right.max(right);
             boxes[p].bottom = boxes[p].bottom.max(bottom);
-        } else if nodes[i].css.position != "fixed" {
+        } else if !nodes[i].css.fixed() {
             width = width.max(right);
             height = height.max(bottom);
         }
@@ -61,6 +61,15 @@ impl View {
         layer: DOCUMENT,
         clip: None,
     };
+
+    pub(super) fn overlaps(self, area: Bounds) -> bool {
+        self.clip.is_none_or(|clip| {
+            area.x < clip.x + clip.w
+                && clip.x < area.x + area.w
+                && area.y < clip.y + clip.h
+                && clip.y < area.y + area.h
+        })
+    }
 
     fn intersect(self, area: Bounds, axes: [u8; 2]) -> Option<Self> {
         let old = self.clip.unwrap_or(Bounds {
@@ -103,7 +112,7 @@ impl Layers {
     pub fn select(&mut self, out: &mut Builder, b: &Measured, node: &Node) -> Option<Option<View>> {
         let inherited = match b.parent {
             Some(index) => self.views[index],
-            None if node.css.position == "fixed" => Some(View {
+            None if node.css.fixed() => Some(View {
                 layer: FIXED,
                 clip: None,
             }),

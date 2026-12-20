@@ -121,15 +121,27 @@ impl<'a> Rules<'a> {
             .ok()?
             .trim_start_matches('\u{feff}');
         let selector = text.trim();
-        let group = selector.starts_with('@');
-        if group {
+        let property = selector.starts_with('@')
+            && selector
+                .split_once(char::is_whitespace)
+                .is_some_and(|(key, value)| {
+                    key.eq_ignore_ascii_case("@property") && value.trim_start().starts_with("--")
+                });
+        let group = selector.starts_with('@') && !property;
+        if property {
+            if !last || self.start != self.result.len() {
+                return Some(false);
+            }
+        } else if group {
             if !last
                 || self.start != self.result.len()
-                || !["@media", "@layer", "@supports"].iter().any(|rule| {
-                    selector
-                        .get(..rule.len())
-                        .is_some_and(|s| s.eq_ignore_ascii_case(rule))
-                })
+                || !["@media", "@layer", "@supports", "@container"]
+                    .iter()
+                    .any(|rule| {
+                        selector
+                            .get(..rule.len())
+                            .is_some_and(|s| s.eq_ignore_ascii_case(rule))
+                    })
             {
                 return Some(false);
             }
@@ -338,6 +350,13 @@ pub fn filter(source: &str, keys: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registrations_are_declarations_and_follow_their_conditional_group() {
+        let css = "@layer ui{@property --hue{syntax:'*';inherits:false;initial-value:teal}.unused{x:y}}p{color:var(--hue)}";
+        let result = filter(css, "p").unwrap();
+        assert_eq!(result, css.replace(".unused{x:y}", ""));
+    }
 
     #[test]
     fn imports_stay_at_the_start_of_filtered_style_sheets() {

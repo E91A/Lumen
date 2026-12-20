@@ -42,6 +42,19 @@
         page.handlers = !proof && !!(allowed & rights.inlineScript);
     }
 
+    function trackerBootstrap(text) {
+        if (page.local || text.length > 8192) return false;
+        return (
+            (text.includes('go-mpulse.net') &&
+                text.includes('BOOMR') &&
+                text.includes('_boomrl') &&
+                text.includes('.contentWindow')) ||
+            (text.includes('googletagmanager.com/gtm.js') &&
+                text.includes('gtm.start') &&
+                text.includes('dataLayer'))
+        );
+    }
+
     function readNonce(el, invalid) {
         if (invalid && nonce && el.localName === 'script') invalidNonces.add(el);
         const value = el._attributes.nonce;

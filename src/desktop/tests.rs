@@ -19,7 +19,7 @@ const APPS: &[compat::App] = &[
 
 fn snapshot(clock: &Clock) -> Context<'_> {
     Context {
-        web_frame: &[],
+        web_frame: None,
         apps: APPS,
         media: MediaView::default(),
         details: &[Ok(compat::pe::Description {
@@ -38,6 +38,7 @@ fn snapshot(clock: &Clock) -> Context<'_> {
 fn key(d: &mut Desktop, ctx: &Context<'_>, k: Key, ctrl: bool) {
     d.keystroke(
         Stroke {
+            press: Default::default(),
             key: k,
             ctrl,
             shift: false,

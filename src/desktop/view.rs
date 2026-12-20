@@ -22,6 +22,7 @@ pub enum Action {
     Theme,
     Layout,
     Keyboard,
+    WebLanguage,
     Wallpaper(u8),
     ProgramClick(usize),
     Game(super::games::Client),

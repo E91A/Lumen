@@ -2,6 +2,7 @@ use super::*;
 
 fn key(s: &mut Setup, key: Key) -> Option<Request> {
     s.key(Stroke {
+        press: Default::default(),
         key,
         ctrl: false,
         shift: false,

@@ -11,7 +11,7 @@
         const stack = [root];
         let count = 0;
         while (stack.length) {
-            if (++count > LIMIT.nodes + textLeaves) throw new RangeError('Node adoption limit');
+            if (++count > nodeLimit()) throw new RangeError('Node adoption limit');
             const node = stack.pop();
             if (adopted && definedNodes.get(node)?.adoptedCallback) adopted.push(node);
             if (owner === document) detachedOwners.delete(node);
@@ -62,7 +62,7 @@
     }
 
     function inactiveDocument(doctype) {
-        const doc = new Document();
+        const doc = new HTMLDocument();
         doc.readyState = 'complete';
         if (doctype) doc.doctype = doc.insertBefore(new DocumentType(), doc.documentElement);
         return doc;
@@ -107,4 +107,4 @@
         configurable: true,
     });
 
-    for (const cls of [DocumentType, DOMImplementation, DOMParser]) define(cls.name, cls);
+    for (const cls of [DocumentType, DOMImplementation, DOMParser]) defineInterface(cls);

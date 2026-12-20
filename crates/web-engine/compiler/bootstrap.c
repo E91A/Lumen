@@ -6,7 +6,7 @@
 #include "quickjs.h"
 #include "policy.h"
 
-static uint8_t input[512 * 1024 + 1];
+static uint8_t input[1024 * 1024 + 1];
 
 static int report(JSContext *ctx) {
     JSValue error = JS_GetException(ctx);

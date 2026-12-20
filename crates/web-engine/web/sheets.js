@@ -41,11 +41,6 @@
         return text;
     }
 
-    function styleKeysChanged() {
-        staticNames = undefined;
-        if (retainedCSS || page.reduceStyles) page.checkKeys = true;
-    }
-
     function rulesOf(text) {
         const parts = [];
         let start = 0,
@@ -188,12 +183,13 @@
 
     function sheetChanged(el) {
         if (page.noStyle || !el.isConnected) return;
-        invalidateSheets();
         if (el.localName === 'style') {
+            invalidateSheets();
             if (page.inlineStyle) installSheet(el, el.textContent);
             return;
         }
         const next = linkedSheet(el);
+        if (sheets.has(el)) invalidateSheets();
         if (!next) {
             detachSheet(el);
             return;
@@ -236,9 +232,12 @@
         if (!page.sheetsChanged && !update) return;
         page.sheetsChanged = false;
         page.filteredMedia = false;
-        styleReads = null;
+        styleReads = readRules = null;
+        const previous = page.reduceStyles && lastStyles ? new Map(propertyRules) : null;
+        if (!previous) lastStyles = null;
         page.stylesDirty = true;
         pendingAttributes.clear();
+        propertyRules.clear();
         styleIndex.clear();
         mediaCache.clear();
         styles.length = 0;
@@ -253,11 +252,18 @@
                 !el.disabled &&
                 (el.localName !== 'style' || page.inlineStyle)
             )
-                applySheet(sheet._source(), el.media, sheet.href, importedSheets.get(sheet));
+                applySheet(
+                    sheet._source(),
+                    el.media,
+                    sheet.href,
+                    importedSheets.get(sheet),
+                    !sheet._rules && packedSheets.has(el)
+                );
         }
         if (page.inlineStyle)
             for (const sheet of adopted) if (!sheet.disabled) addStyle(sheet._source());
         if (shadowCount) refreshComponents();
+        if (previous && !sameRegisteredProperties(previous)) lastStyles = null;
     }
 
     let adopted = [];

@@ -23,6 +23,10 @@ pub(super) const FACES: [Font; lumen_page_wire::FONTS] = [
     Font::Code,
     Font::Reading,
     Font::Lead,
+    Font::Subheading,
+    Font::Headline,
+    Font::Banner,
+    Font::Showcase,
 ];
 
 pub(super) fn content(area: Rect) -> Rect {
@@ -152,6 +156,7 @@ impl Browser {
                     continue;
                 }
                 c.clipped(space.clip, |c| match item {
+                    Item::Shadow { area, shadow } => c.box_shadow(space.map(area), shadow),
                     Item::Outline {
                         area,
                         color,
@@ -178,17 +183,24 @@ impl Browser {
                     }
                     Item::Raster {
                         area,
+                        radius,
                         width,
                         height,
                         rgba,
                     } => {
-                        c.rgba(space.map(area), width, height, rgba);
+                        c.rgba(space.map(area), width, height, rgba, radius);
                     }
+                    Item::Photo {
+                        area,
+                        radius,
+                        image,
+                    } => c.photo(space.map(area), image, radius),
                     Item::Text {
                         area,
                         color,
                         font,
                         label,
+                        ..
                     }
                     | Item::Field {
                         area,
@@ -199,13 +211,23 @@ impl Browser {
                     } if color >> 24 != 0 => {
                         let r = space.map(area);
                         let f = FACES[font as usize];
+                        let baseline = if f.size() <= 18 {
+                            1
+                        } else {
+                            (f.size() + 4) / 8
+                        };
+                        let spacing = match item {
+                            Item::Text { spacing, .. } => spacing,
+                            _ => 0,
+                        };
                         c.clipped(r, |c| {
-                            c.text(
+                            c.spaced_text(
                                 r.x,
-                                r.y + (r.h - f.size()) / 2 - 1,
+                                r.y + (r.h - f.size()) / 2 - baseline,
                                 label,
                                 f,
                                 color & 0xffffff,
+                                spacing,
                             )
                         });
                     }
@@ -216,7 +238,7 @@ impl Browser {
         self.paint_bars(v, area);
     }
 
-    pub fn draw(&self, v: &mut View<'_, '_>, area: Rect, frame_data: &[u8]) {
+    pub fn draw(&self, v: &mut View<'_, '_>, area: Rect, frame: Option<Frame<'_>>) {
         self.toolbar(v, area);
         let t = v.theme;
         let bounds = content(area);
@@ -276,12 +298,7 @@ impl Browser {
             let view = interactive::surface(area);
             if self.interactive.painted && !v.c.visible(view) && !v.c.visible(foot) {
                 v.bind(view, Action::Web(Web::Page));
-            } else if let Some(frame) = self
-                .interactive
-                .painted
-                .then(|| Frame::parse(frame_data))
-                .flatten()
-            {
+            } else if let Some(frame) = frame.filter(|_| self.interactive.painted) {
                 self.paint_frame(v, area, frame);
                 target = interactive::hovered_url(frame, self.interactive.hovered)
                     .or_else(|| interactive::hovered_url(frame, self.interactive.keyboard))

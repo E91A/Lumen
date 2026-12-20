@@ -269,12 +269,13 @@ mod tests {
     fn key(b: &mut Browser, key: Key, ctrl: bool, shift: bool) -> Option<Rect> {
         b.page_key(
             Stroke {
+                press: Default::default(),
                 key,
                 ctrl,
                 shift,
                 alt: false,
             },
-            &[],
+            None,
             WINDOW,
         )
     }
@@ -293,7 +294,7 @@ mod tests {
         b.interactive.height = 2000;
         b.wheel(WINDOW, Point::new(74, 180), 200);
         assert_eq!(b.scroll, 0);
-        b.click_page(&[], WINDOW, Point::new(45, 76));
+        b.click_page(None, WINDOW, Point::new(45, 76));
         assert!(b.interactive.controls.is_none());
         assert_eq!(b.interactive.revision, rev);
         b.act(Web::Site, WINDOW);

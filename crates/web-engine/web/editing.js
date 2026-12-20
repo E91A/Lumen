@@ -48,8 +48,13 @@
         );
     }
 
+    function concealed(style) {
+        const visibility = style?.raw.visibility;
+        return visibility === 'hidden' || visibility === 'collapse';
+    }
+
     function rendered(e) {
-        if (!e?.isConnected || !e._computed) return false;
+        if (!e?.isConnected || !e._computed || concealed(e._computed)) return false;
         let depth = 0;
         for (let at = flatParent(e); at; at = flatParent(at))
             if (!at._computed || ++depth > LIMIT.depth) return false;
@@ -71,13 +76,23 @@
         typeAhead = null;
         focusTarget = element;
         if (interactions.focus) restyle(previous, element);
+        const related =
+            !shadowCount ||
+            (previous && treeRoot(previous) === document && treeRoot(element) === document);
         if (previous) {
-            previous.dispatchEvent(new Event('blur', { composed: true }));
+            const options = { composed: true, relatedTarget: related ? element : null };
+            previous.dispatchEvent(new FocusEvent('blur', options));
+            previous.dispatchEvent(new FocusEvent('focusout', { ...options, bubbles: true }));
             if (editable(previous) && previous._entryValue !== previous.value)
                 previous.dispatchEvent(new Event('change', { bubbles: true }));
         }
         if (editable(element)) element._entryValue = element.value;
-        if (element === focusTarget) element.dispatchEvent(new Event('focus', { composed: true }));
+        if (element === focusTarget) {
+            const options = { composed: true, relatedTarget: related ? previous : null };
+            element.dispatchEvent(new FocusEvent('focus', options));
+            if (element === focusTarget)
+                element.dispatchEvent(new FocusEvent('focusin', { ...options, bubbles: true }));
+        }
         dirty();
         if (jump) page.moveLink = element;
     }
@@ -89,11 +104,12 @@
             items = [];
             let sort = false;
             walkTree(
-                page.modal || document,
+                page.modal && !page.menu ? page.modal : document,
                 n => {
                     if (
                         n.nodeType !== 1 ||
                         !n._computed ||
+                        (page.menu && !insideModal(n)) ||
                         controlDisabled(n) ||
                         (page.drawn && !page.drawn[n._id])
                     )
@@ -207,24 +223,35 @@
             return;
         e.value = s.slice(0, a) + insert + s.slice(b);
         selectRange(e, a + insert.length, a + insert.length);
+        if (lastId > 1024 && e === page.retained) page.typed = e;
         e.dispatchEvent(new InputEvent('input', options));
     }
 
-    function keyInput(key, mods) {
+    function keyInput(key, mods, scan) {
         let e = focusTarget || document.body;
-        if (page.modal && !page.modal.contains(e)) e = page.modal;
+        if (!insideModal(e)) e = page.modal;
         if (['Left', 'Right', 'Up', 'Down'].includes(key)) key = 'Arrow' + key;
         const shift = !!(mods & 1),
             ctrl = !!(mods & 2);
+        const code = keyPosition(key, scan);
+        const keyCode = legacyCode(key, code);
         const options = {
             key,
+            code,
+            keyCode,
+            which: keyCode,
+            modifierCapsLock: !!(mods & 8),
+            location: code.startsWith('Numpad') ? KeyboardEvent.DOM_KEY_LOCATION_NUMPAD : 0,
+            view: globalThis,
             composed: true,
             bubbles: true,
             cancelable: true,
             shiftKey: shift,
             ctrlKey: ctrl,
         };
-        if (e.dispatchEvent(new KeyboardEvent('keydown', options))) {
+        const down = new KeyboardEvent('keydown', options);
+        down.repeat = !!(mods & 4);
+        if (e.dispatchEvent(down)) {
             if (pickerKey(e, key, ctrl)) {
                 e.dispatchEvent(new KeyboardEvent('keyup', options));
                 return;

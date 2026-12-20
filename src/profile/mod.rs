@@ -32,6 +32,7 @@ pub struct Preferences {
     pub wallpaper: u8,
     pub dark: bool,
     pub french: bool,
+    pub web_french: bool,
     pub list_view: bool,
 }
 
@@ -41,6 +42,7 @@ impl Default for Preferences {
             wallpaper: 0,
             dark: true,
             french: false,
+            web_french: false,
             list_view: false,
         }
     }

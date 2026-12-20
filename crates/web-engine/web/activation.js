@@ -70,7 +70,7 @@
             parent = parent.parentElement
         ) {
             if (parent.localName !== 'fieldset' || !parent.disabled) continue;
-            const legend = parent.children.find(n => n.localName === 'legend');
+            const legend = parent.childNodes.find(n => n.localName === 'legend');
             if (!legend?.contains(e)) return true;
         }
         return false;
@@ -130,27 +130,30 @@
         activate(control, undefined, byKey, trusted && visible && control.localName === 'select');
     }
 
-    function activate(e, at, byKey = false, trusted = false) {
+    function activate(e, at, byKey = false, trusted = false, pointer = null) {
         if (!e || !e.isConnected || clicking.has(e) || controlDisabled(e)) return;
         if (trusted && activeDialog() && !activeDialog().contains(e)) return;
         clicking.add(e);
         try {
-            activateElement(e, at, byKey, trusted);
+            activateElement(e, at, byKey, trusted, pointer);
         } finally {
             clicking.delete(e);
         }
     }
 
-    function activateElement(e, at, byKey, trusted) {
+    function activateElement(e, at, byKey, trusted, pointer) {
         if (trusted && openPopovers.size) dismissPopovers(e, 'outside');
-        if (e.localName !== 'label' && (trusted || rendered(e))) focus(e, byKey);
-        if (at !== undefined && editable(e)) selectRange(e, at, at);
+
+        function focusControl() {
+            if (e.localName !== 'label' && (trusted || rendered(e))) focus(e, byKey);
+            if (at !== undefined && editable(e)) selectRange(e, at, at);
+        }
+
+        if (pointer) pressPointer(e, pointer, focusControl);
+        else focusControl();
+        if (!e.isConnected || controlDisabled(e)) return;
         const undo = precheck(e);
-        if (
-            !e.dispatchEvent(
-                new MouseEvent('click', { composed: true, bubbles: true, cancelable: true })
-            )
-        ) {
+        if (!e.dispatchEvent(clickEvent(pointer))) {
             if (undo) undo();
             return;
         }
@@ -178,7 +181,7 @@
         if (
             e.localName === 'summary' &&
             details?.localName === 'details' &&
-            details.children.find(n => n.localName === 'summary') === e
+            details.childNodes.find(n => n.localName === 'summary') === e
         ) {
             details.open = !details.open;
             const name = details.getAttribute('name');

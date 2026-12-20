@@ -67,7 +67,7 @@
             return box;
         };
         let notify = false;
-        const time = port.now();
+        const time = documentTime();
         for (const observer of renderObservers) {
             const info = observerInfo.get(observer);
             for (const [element, link] of info.targets) {

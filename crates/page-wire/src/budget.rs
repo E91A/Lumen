@@ -1,4 +1,4 @@
-use super::{Bounds, DOCUMENT, MAX_HEIGHT};
+use super::{Bounds, Item, DOCUMENT, MAX_HEIGHT};
 
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
@@ -6,6 +6,84 @@ const STEP: u32 = 360;
 const SPAN: u32 = HEIGHT + STEP - 1;
 const WINDOWS: usize = (MAX_HEIGHT / STEP) as usize + 1;
 const LIMIT: u32 = 2_400_000;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct PaintCost {
+    pixels: u64,
+    text: usize,
+}
+
+fn corner_work(radius: u8) -> u64 {
+    4 * u64::from(radius).pow(2)
+}
+
+fn shadow_work(area: Bounds, shadow: super::Shadow, limit: u32) -> u64 {
+    let pad = i64::from(shadow.padding());
+    let extent =
+        |size: i32, bound: u32| (i64::from(size) + 2 * pad).clamp(0, i64::from(bound)) as u64;
+    let outer = |offset: i8, length: u64| {
+        let d = i64::from(offset);
+        (((pad - d).max(0) + (pad + d).max(0)) as u64).min(length)
+    };
+    let w = extent(area.w, limit);
+    let h = extent(area.h, HEIGHT);
+    let columns = outer(shadow.offset[0], w);
+    let rows = outer(shadow.offset[1], h);
+    let corners = corner_work(shadow.radius);
+    let band = w * rows + columns * (h - rows) + corners;
+    let samples = 8 * (band + h);
+    (2 * w * h).min(samples) + corners
+}
+
+impl PaintCost {
+    pub fn add(&mut self, width: u16, item: &Item<'_>) {
+        let limit = u32::from(width).max(WIDTH);
+        match *item {
+            Item::Box { area, radius, .. } => {
+                let w = area.w.clamp(0, limit as i32) as u64;
+                let h = area.h.clamp(0, HEIGHT as i32) as u64;
+                self.pixels += w * h + corner_work(radius);
+            }
+            Item::Outline {
+                area,
+                radius,
+                width,
+                ..
+            } => {
+                let w = area.w.clamp(0, limit as i32) as u64;
+                let h = area.h.clamp(0, HEIGHT as i32) as u64;
+                let edges = 2 * u64::from(width) * (w + h);
+                self.pixels += edges.min(w * h) + corner_work(radius.max(width));
+            }
+            Item::Shadow { area, shadow } => {
+                self.pixels += shadow_work(area, shadow, limit);
+            }
+            Item::Text { label, .. } | Item::Field { label, .. } => {
+                self.text = self.text.saturating_add(label.len());
+            }
+            _ => (),
+        }
+    }
+
+    pub fn fits(self) -> bool {
+        self.pixels <= 24_000_000 && self.text <= 49_152
+    }
+
+    #[cfg(any(feature = "encode", test))]
+    pub fn replace(self, start: Self, end: Self, payload: Self) -> Option<Self> {
+        let cost = Self {
+            pixels: self
+                .pixels
+                .checked_sub(end.pixels.checked_sub(start.pixels)?)?
+                + payload.pixels,
+            text: self
+                .text
+                .checked_sub(end.text.checked_sub(start.text)?)?
+                .checked_add(payload.text)?,
+        };
+        cost.fits().then_some(cost)
+    }
+}
 
 pub(super) struct RasterBudget {
     windows: [u32; WINDOWS],
@@ -81,6 +159,44 @@ mod tests {
         w: 1920,
         h: 1080,
     };
+
+    #[test]
+    fn shifted_outer_shadows_cover_every_exposed_pixel_when_clipped() {
+        let area = Bounds {
+            x: 25,
+            y: 120,
+            w: 2400,
+            h: 1500,
+        };
+        let overlap = |a: i32, b: i32, lo: i32, hi: i32| (b.min(hi) - a.max(lo)).max(0) as u64;
+        for spread in [-32, -4, 0, 4, 32] {
+            for blur in [0, 1, 13, 48] {
+                for offset in [[-128, -60], [-1, 1], [0, 0], [92, 127]] {
+                    let shadow = super::super::Shadow {
+                        color: u32::MAX,
+                        radius: 0,
+                        offset,
+                        blur,
+                        spread,
+                    };
+                    let estimate = shadow_work(area, shadow, WIDTH);
+                    let extent = shadow.extent(area);
+                    for y in [-240, 0, 240, 540, 1024, 1520] {
+                        for x in [-512, 0, 512, 1700] {
+                            let l = extent.x.max(x);
+                            let r = (extent.x + extent.w).min(x + WIDTH as i32);
+                            let t = extent.y.max(y);
+                            let b = (extent.y + extent.h).min(y + HEIGHT as i32);
+                            let full = (r - l).max(0) as u64 * (b - t).max(0) as u64;
+                            let inside = overlap(l, r, area.x, area.x + area.w)
+                                * overlap(t, b, area.y, area.y + area.h);
+                            assert!(estimate >= 2 * (full - inside));
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn unrelated_screenfuls_can_each_have_a_large_image() {

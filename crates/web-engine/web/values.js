@@ -1,11 +1,32 @@
     function resolveVars(value, vars) {
         const input = String(value);
         if (!input.includes('var(')) return input;
-        const state = { vars, seen: new Set(), remaining: 64 };
-        return resolveTokens(input, state, 0) ?? '';
+        if (input.length <= 128 && input.startsWith('var(')) {
+            const simple = /^var\(\s*(--[-\w]+)\s*\)$/.exec(input);
+            if (simple) {
+                const token = customValue(vars, simple[1]);
+                return token != null && token.length <= 4096 ? token : '';
+            }
+        }
+        return resolveTokens(input, vars, { remaining: 64 }, 0) ?? '';
     }
 
-    function resolveTokens(text, state, depth) {
+    function resolveProperty(scope, name, text, state, depth) {
+        state ??= { remaining: 64 };
+        const parent = state.active;
+        for (let at = parent; at && at.scope === scope; at = at.parent) {
+            if (at.name !== name) continue;
+            for (let item = parent; item !== at.parent; item = item.parent) item.invalid = true;
+            return null;
+        }
+        const current = { scope, name, parent, invalid: false };
+        state.active = current;
+        const value = resolveTokens(text, scope, state, depth + 1);
+        state.active = parent;
+        return current.invalid ? null : value;
+    }
+
+    function resolveTokens(text, vars, state, depth) {
         if (depth > 12 || text.length > 4096 || --state.remaining < 0) return null;
         let at = 0,
             result = '';
@@ -24,20 +45,13 @@
             if (level !== 0) return null;
             const name = text.slice(open + 4, comma < 0 ? end - 1 : comma).trim();
             if (!/^--[-\w]+$/.test(name)) return null;
-            let token = null;
-            const property = customValue(state.vars, name);
-            if (property != null && !state.seen.has(name)) {
-                const value = String(property);
-                if (!value.includes('var(')) token = value;
-                else {
-                    state.seen.add(name);
-                    token = resolveTokens(value, state, depth + 1);
-                    state.seen.delete(name);
-                }
+            let token = customValue(vars, name, state, depth);
+            if (comma >= 0 && (token == null || state.active)) {
+                const fallback = text.slice(comma + 1, end - 1).trim();
+                if (token == null) token = resolveTokens(fallback, vars, state, depth + 1);
+                else if (fallback.includes('var(')) resolveTokens(fallback, vars, state, depth + 1);
             }
-            if (token == null && comma >= 0)
-                token = resolveTokens(text.slice(comma + 1, end - 1).trim(), state, depth + 1);
-            if (token == null) return null;
+            if (token == null || state.remaining < 0) return null;
             result += text.slice(at, open) + token;
             if (result.length > 4096) return null;
             at = end;
@@ -52,11 +66,12 @@
         if (/^(?:calc|min|max|clamp)\(/.test(v))
             return expression(v, fontSize, base ?? page.width, false, rootFont);
         const match =
-            /^(-?(?:\d+(?:\.\d*)?|\.\d+))(px|pt|pc|in|cm|mm|q|em|rem|ch|ex|[lsd]?vw|[lsd]?vh|vmin|vmax|%)?$/.exec(
+            /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(px|pt|pc|in|cm|mm|q|em|rem|ch|ex|[lsd]?vw|[lsd]?vh|vmin|vmax|%)?$/.exec(
                 v
             );
         if (!match) return null;
         const n = Number(match[1]);
+        if (!Number.isFinite(n)) return null;
         if (match[2] === '%') return base == null ? v : (base * n) / 100;
         const scale = {
             em: fontSize,
@@ -99,9 +114,10 @@
         if (font < 17 && !bold) return 15;
         if (font < 18 && bold) return 8;
         if (font < 21) return bold ? 9 : 16;
-        if (font < 26) return 10;
-        if (font < 33) return 11;
-        return 12;
+        if (font < 26) return bold ? 10 : 17;
+        if (font < 33) return bold ? 11 : 18;
+        if (font < 42) return !bold && font < 35 ? 18 : 12;
+        return font < 54 ? 19 : 20;
     }
 
     function tracks(value, font) {

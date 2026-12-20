@@ -1,4 +1,5 @@
 mod fallback;
+mod mask;
 use super::{
     type_metrics::{self, Face},
     Canvas, Color, Rect,
@@ -30,6 +31,10 @@ pub enum Font {
     Code,
     Reading,
     Lead,
+    Subheading,
+    Headline,
+    Banner,
+    Showcase,
     Clock,
     Date,
     Light,
@@ -39,6 +44,7 @@ pub enum Font {
 #[derive(Clone, Copy)]
 enum Coverage {
     Primary,
+    Packed,
     Bitmap,
     Extended(u8, u8),
 }
@@ -56,7 +62,8 @@ struct Glyph {
 impl Font {
     pub fn size(self) -> i32 {
         [
-            11, 12, 12, 13, 13, 14, 14, 15, 16, 18, 22, 28, 36, 14, 13, 16, 18, 108, 19, 14, 11,
+            11, 12, 12, 13, 13, 14, 14, 15, 16, 18, 22, 28, 36, 14, 13, 16, 18, 24, 32, 48, 60,
+            108, 19, 14, 11,
         ][self as usize]
     }
 
@@ -72,9 +79,14 @@ impl Font {
         };
         let idx = (self as usize * COUNT + id) * RECORD;
         let r = &ATLAS[idx..idx + RECORD];
+        let address = u32::from_le_bytes([r[0], r[1], r[2], r[3]]);
         Glyph {
-            coverage: Coverage::Primary,
-            offset: COUNT * FACES * RECORD + u32::from_le_bytes([r[0], r[1], r[2], r[3]]) as usize,
+            coverage: if address >> 31 == 0 {
+                Coverage::Primary
+            } else {
+                Coverage::Packed
+            },
+            offset: COUNT * FACES * RECORD + (address & 0x7fff_ffff) as usize,
             advance: u16::from_le_bytes([r[4], r[5]]) as i32,
             left: r[6] as i8 as i32,
             top: r[7] as i8 as i32,
@@ -164,7 +176,23 @@ impl Font {
 
 impl Canvas<'_> {
     pub fn text(&mut self, x: i32, y: i32, s: &str, font: Font, color: Color) {
-        if self.clip.empty() || y > self.clip.bottom() + 5 || y + font.size() + 12 < self.clip.y {
+        self.spaced_text(x, y, s, font, color, 0)
+    }
+
+    pub(crate) fn spaced_text(
+        &mut self,
+        x: i32,
+        y: i32,
+        s: &str,
+        font: Font,
+        color: Color,
+        spacing: i8,
+    ) {
+        let extra = (font.size() / 3).max(12);
+        if self.clip.empty()
+            || y > self.clip.bottom() + extra
+            || y + font.size() + extra < self.clip.y
+        {
             return;
         }
         let mut advance = 0;
@@ -176,20 +204,15 @@ impl Canvas<'_> {
                 break;
             }
             let bounds = Rect::new(left, top, g.width, g.height).intersect(self.clip);
-            if !bounds.empty() && !matches!(g.coverage, Coverage::Primary) {
-                fallback::draw(self, &g, left, top, bounds, color);
-            } else if !bounds.empty() {
-                for py in bounds.y..bounds.bottom() {
-                    let idx = g.offset + ((py - top) * g.width) as usize;
-                    for px in bounds.x..bounds.right() {
-                        let alpha = ATLAS[idx + (px - left) as usize];
-                        if alpha != 0 {
-                            self.pixel(px, py, color, alpha);
-                        }
+            if !bounds.empty() {
+                match g.coverage {
+                    Coverage::Primary | Coverage::Packed => {
+                        mask::draw(self, &g, left, top, bounds, color)
                     }
+                    _ => fallback::draw(self, &g, left, top, bounds, color),
                 }
             }
-            advance += g.advance;
+            advance += type_metrics::spaced(g.advance, spacing);
         }
     }
 

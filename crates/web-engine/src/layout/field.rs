@@ -162,6 +162,7 @@ impl Field {
                     out.push(Item::Text {
                         area: bounds,
                         font,
+                        spacing: 0,
                         color: s.color,
                         label: span.label,
                     })?;

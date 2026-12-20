@@ -90,7 +90,7 @@
         }
     }
 
-    class HTMLDialogElement extends Element {
+    class HTMLDialogElement extends HTMLElement {
         get returnValue() {
             return this._returnValue ?? '';
         }

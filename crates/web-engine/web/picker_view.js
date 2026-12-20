@@ -7,7 +7,7 @@
             el.disabled ||
             !rendered(el) ||
             el !== focusTarget ||
-            (page.modal && !page.modal.contains(el)) ||
+            !insideModal(el) ||
             available < 4
         ) {
             closePicker();

@@ -95,7 +95,7 @@ impl App {
             Self::Terminal => (720, 436),
             Self::Calculator => (344, 466),
             Self::Activity => (674, 464),
-            Self::Settings => (710, 494),
+            Self::Settings => (710, 540),
             Self::Security => (678, 494),
             Self::Devices => (690, 520),
             Self::Browser => (884, 600),

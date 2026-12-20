@@ -12,7 +12,7 @@
         if (c.background)
             for (let i = begin; i <= end; i++) {
                 const item = runs[i];
-                if (item.background) continue;
+                if (item.background || item.concealed || concealed(c)) continue;
                 item.background = c.background;
                 if (radius) item.radius = radius;
             }
@@ -31,8 +31,12 @@
             if (!value) return;
             runs.push({
                 text: value,
+                concealed: concealed(c) || undefined,
                 color: c.ink,
                 font: c.fontIndex,
+                spacing: c.raw['letter-spacing']
+                    ? Math.round(clamp(px(c.raw['letter-spacing'], c.font), -4, 16) * 4) || undefined
+                    : undefined,
                 underline:
                     c.raw['text-decoration']?.includes('underline') ||
                     (!page.keepLinks && page.keyboard && action.node === focusTarget?._id) ||
@@ -44,6 +48,7 @@
         const add = function appendInline(el, c, action, level) {
             if (level > LIMIT.depth) return;
             const tag = el.localName;
+            if (tag === 'video') return;
             if (tag === 'br') {
                 runs.push({ text: '\n', color: c.ink, font: c.fontIndex });
                 return;

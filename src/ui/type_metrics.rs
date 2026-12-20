@@ -22,6 +22,11 @@ pub fn scale(value: i32, size: i32) -> i32 {
     (value * size + value.signum() * 7) / 14
 }
 
+#[inline]
+pub fn spaced(advance: i32, quarters: i8) -> i32 {
+    (advance + i32::from(quarters) * 16).max(64)
+}
+
 pub fn face(ch: char, size: i32) -> Face {
     let code = ch as usize;
     match code {

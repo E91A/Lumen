@@ -263,11 +263,11 @@ impl Browser {
 mod tests {
     use super::*;
     use crate::input::Key;
-    use lumen_page_wire::{Bounds, Builder, Item};
+    use lumen_page_wire::{Bounds, Builder, Frame, Item};
 
     #[test]
     fn in_page_anchors_align_nested_content_without_becoming_links() {
-        use lumen_page_wire::{Frame, FIRST_REGION};
+        use lumen_page_wire::FIRST_REGION;
         let mut b = Browser::default();
         let mut list = Builder::new(480, 1600, 0xffffffff, false, "Guide").unwrap();
         let window = Bounds {
@@ -329,9 +329,10 @@ mod tests {
             url: "https://example.org/",
         })
         .unwrap();
-        let frame = p.finish().unwrap();
+        let bytes = p.finish().unwrap();
+        let frame = Frame::parse(&bytes).unwrap();
         let link = Point::new(view.right() - 80, view.bottom() - 80);
-        assert!(b.target(&frame, area, link).is_none());
+        assert!(b.target(Some(frame), area, link).is_none());
         for bar in b.bars(area).into_iter().flatten() {
             let grab = bar.thumb.center();
             assert!(b.begin_scroll(area, grab));
@@ -340,20 +341,20 @@ mod tests {
             assert!(b.dragging.is_none());
         }
         assert_eq!(
-            b.target(&frame, area, link),
+            b.target(Some(frame), area, link),
             Some((21, "https://example.org/"))
         );
         b.key(Key::Left, area);
-        assert!(b.target(&frame, area, link).is_none());
+        assert!(b.target(Some(frame), area, link).is_none());
         b.key(Key::Right, area);
-        assert_eq!(b.target(&frame, area, link).map(|h| h.0), Some(21));
+        assert_eq!(b.target(Some(frame), area, link).map(|h| h.0), Some(21));
         b.key(Key::Home, area);
         assert_eq!((b.interactive.left, b.scroll), (0, 0));
     }
 
     #[test]
     fn clipped_modal_owns_pointer_drag_wheel_and_keyboard_focus() {
-        use lumen_page_wire::{Frame, FIRST_REGION, FIXED};
+        use lumen_page_wire::{FIRST_REGION, FIXED};
         let area = Rect::new(52, 36, 560, 400);
         let v = interactive::surface(area);
         let mut b = Browser::default();
@@ -419,19 +420,21 @@ mod tests {
         let frame = Frame::parse(&bytes).unwrap();
         assert!(b.interactive.regions.sync(frame, v.w, v.h));
         let p = Point::new(v.x + 64, v.y + 108);
-        assert!(b.target(&bytes, area, p).is_none());
+        assert!(b.target(Some(frame), area, p).is_none());
         b.wheel(area, p, 400);
         assert_eq!(b.scroll, 86);
         assert_eq!(
-            b.target(&bytes, area, p),
+            b.target(Some(frame), area, p),
             Some((31, "https://example.org/next"))
         );
-        assert!(b.target(&bytes, area, Point::new(v.x + 36, p.y)).is_none());
+        assert!(b
+            .target(Some(frame), area, Point::new(v.x + 36, p.y))
+            .is_none());
         assert!(!b.interactive.regions.sync(frame, v.w, v.h));
         let grip = b.region_bars(area).next().unwrap().thumb.center();
         assert!(b.begin_scroll(area, grip));
         assert!(b.drag_scroll(area, Point::new(grip.x, 20), false));
-        assert!(b.target(&bytes, area, p).is_none());
+        assert!(b.target(Some(frame), area, p).is_none());
         assert!(b.interactive.regions.reveal(frame).is_none());
         let projection = b.interactive.regions.project(v, 0, b.scroll);
         let (r, _) = projection.focus(frame).unwrap();

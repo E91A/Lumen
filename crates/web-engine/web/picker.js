@@ -2,7 +2,7 @@
     let typeAhead = null;
 
     function visibleChoices(e) {
-        return e.options.filter(
+        return collectionItems(e.options).filter(
             o => !o.hidden && !(o.parentElement?.localName === 'optgroup' && o.parentElement.hidden)
         );
     }
@@ -28,7 +28,7 @@
             !e.isConnected ||
             e.disabled ||
             !option ||
-            !e.options.includes(option) ||
+            !collectionItems(e.options).includes(option) ||
             inactiveOption(option)
         )
             return;
@@ -145,7 +145,7 @@
         box.choice = picker?.owner === el ? 2 : 1;
         const css = box.css;
         if (!css.size?.[0]) {
-            const n = el.options.reduce((n, opt) => Math.max(n, opt.label.length), 0);
+            const n = collectionItems(el.options).reduce((n, opt) => Math.max(n, opt.label.length), 0);
             const width = clamp(Math.round(n * style.font * 0.57) + 52, 100, 340);
             box.css = { ...css, size: [width, css.size?.[1]], max: css.max || ['100%', null] };
         }

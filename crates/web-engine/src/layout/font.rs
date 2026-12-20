@@ -6,11 +6,15 @@ const WIDTHS: &[u8; FONTS * 210 * 2] = include_bytes!(concat!(env!("OUT_DIR"), "
 mod type_metrics;
 use type_metrics::Face;
 const SIZES: [i32; FONTS] = [
-    11, 12, 12, 13, 13, 14, 14, 15, 16, 18, 22, 28, 36, 14, 13, 16, 18,
+    11, 12, 12, 13, 13, 14, 14, 15, 16, 18, 22, 28, 36, 14, 13, 16, 18, 24, 32, 48, 60,
 ];
 
 pub fn size(font: u8) -> i32 {
     SIZES[usize::from(font.min(LAST))]
+}
+
+pub fn spaced(font: u8, c: char, spacing: i8) -> i32 {
+    type_metrics::spaced(advance(font, c), spacing)
 }
 
 pub fn advance(font: u8, c: char) -> i32 {

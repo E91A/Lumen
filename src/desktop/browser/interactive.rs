@@ -21,14 +21,15 @@ pub struct Viewport {
     pub width: i32,
     pub height: i32,
     pub dark: bool,
+    pub web_french: bool,
     pub visible: bool,
     pub external: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageInput {
-    Click(u16, Option<u16>),
-    Hover(u16),
+    Click(u16, Option<u16>, Point),
+    Hover(u16, Point),
     Key(Stroke),
     Blur,
 }
@@ -127,6 +128,13 @@ impl Interactive {
         true
     }
 
+    fn has_action(&self) -> bool {
+        self.events[..self.count]
+            .iter()
+            .flatten()
+            .any(|event| !matches!(event.input, PageInput::Hover(..)))
+    }
+
     fn moving_focus(&self) -> bool {
         self.tab_pending
             || self.events[..self.count].iter().flatten().any(|entry| {
@@ -143,7 +151,7 @@ impl Interactive {
         if self.source.is_none() {
             return;
         }
-        if !matches!(event, PageInput::Hover(_)) {
+        if !matches!(event, PageInput::Hover(..)) {
             self.form_blocked = false;
         }
         if matches!(event, PageInput::Blur | PageInput::Click(..)) {
@@ -151,12 +159,12 @@ impl Interactive {
             self.edit_pending = false;
             self.keyboard = 0;
         }
-        if matches!(event, PageInput::Hover(_))
+        if matches!(event, PageInput::Hover(..))
             && self.count > 0
             && matches!(
                 self.events[self.count - 1],
                 Some(Queued {
-                    input: PageInput::Hover(_),
+                    input: PageInput::Hover(..),
                     ..
                 })
             )
@@ -234,7 +242,7 @@ pub(super) fn surface(area: Rect) -> Rect {
 impl Browser {
     pub(super) fn target<'a>(
         &self,
-        page: &'a [u8],
+        page: Option<Frame<'a>>,
         area: Rect,
         p: Point,
     ) -> Option<(u16, &'a str)> {
@@ -254,7 +262,7 @@ impl Browser {
             .left
             .min((self.interactive.width - r.w).max(0));
         let y = self.scroll.min((self.interactive.height - r.h).max(0));
-        let frame = Frame::parse(page)?;
+        let frame = page?;
         if !frame.layered {
             return frame.target(p.x - r.x + x, p.y - r.y + y);
         }
@@ -274,7 +282,7 @@ impl Browser {
     pub(in crate::desktop) fn page_key(
         &mut self,
         s: Stroke,
-        page: &[u8],
+        page: Option<Frame<'_>>,
         area: Rect,
     ) -> Option<Rect> {
         if let Some(changed) = self.control_key(s, area) {
@@ -311,7 +319,13 @@ impl Browser {
         if s.ctrl && !(editing && matches!(key, Key::Char('a' | 'A'))) {
             return None;
         }
-        let to_page = key == Key::Tab
+        let search = key == Key::Char('/')
+            && matches!(
+                self.interactive.source,
+                Some(PageSource::Remote { scripts: true })
+            );
+        let to_page = search
+            || key == Key::Tab
             || key == Key::Escape && !self.loading()
             || (editing || moving)
                 && matches!(
@@ -352,11 +366,11 @@ impl Browser {
         })
     }
 
-    fn follow_key(&mut self, page: &[u8], area: Rect) -> bool {
+    fn follow_key(&mut self, page: Option<Frame<'_>>, area: Rect) -> bool {
         if self.interactive.editing || self.interactive.keyboard == 0 {
             return false;
         }
-        let Some(frame) = Frame::parse(page) else {
+        let Some(frame) = page else {
             return true;
         };
         let projected =
@@ -381,7 +395,7 @@ impl Browser {
         true
     }
 
-    fn dequeue(&mut self, page: &[u8], area: Rect, active: bool) -> Option<PageInput> {
+    fn dequeue(&mut self, page: Option<Frame<'_>>, area: Rect, active: bool) -> Option<PageInput> {
         let entry = self.interactive.next()?;
         if entry.after_focus
             && (!active
@@ -395,13 +409,13 @@ impl Browser {
         Some(entry.input)
     }
 
-    fn insertion(&self, page: &[u8], view: Rect, point: Point, id: u16) -> Option<u16> {
+    fn insertion(&self, page: Option<Frame<'_>>, view: Rect, point: Point, id: u16) -> Option<u16> {
         let projection = self
             .interactive
             .regions
             .project(view, self.interactive.left, self.scroll);
         let (r, start, font, label) = projection
-            .items(Frame::parse(page)?)
+            .items(page?)
             .filter_map(|(space, item)| {
                 if let Item::Field {
                     area,
@@ -423,7 +437,7 @@ impl Browser {
         start.checked_add(u16::try_from(label[..i].encode_utf16().count()).ok()?)
     }
 
-    pub(in crate::desktop) fn click_page(&mut self, page: &[u8], area: Rect, p: Point) {
+    pub(in crate::desktop) fn click_page(&mut self, page: Option<Frame<'_>>, area: Rect, p: Point) {
         if self.dismiss_controls() {
             return;
         }
@@ -435,8 +449,10 @@ impl Browser {
             if !url.is_empty() {
                 self.follow(url);
             } else {
-                let caret = self.insertion(page, surface(area), p, id);
-                self.interactive.send(PageInput::Click(id, caret));
+                let view = surface(area);
+                let caret = self.insertion(page, view, p, id);
+                let client = Point::new(p.x - view.x, p.y - view.y);
+                self.interactive.send(PageInput::Click(id, caret, client));
             }
         } else {
             self.interactive.send(PageInput::Blur);
@@ -445,7 +461,7 @@ impl Browser {
 
     pub(in crate::desktop) fn page_hover(
         &mut self,
-        page: &[u8],
+        page: Option<Frame<'_>>,
         area: Rect,
         p: Option<Point>,
     ) -> bool {
@@ -456,7 +472,11 @@ impl Browser {
             return false;
         }
         self.interactive.hovered = node;
-        self.interactive.send(PageInput::Hover(node));
+        let view = surface(area);
+        let client = p
+            .filter(|_| node != 0)
+            .map_or(Point::new(0, 0), |p| Point::new(p.x - view.x, p.y - view.y));
+        self.interactive.send(PageInput::Hover(node, client));
         true
     }
 }
@@ -475,6 +495,7 @@ impl Desktop {
             width: r.w,
             height: r.h,
             dark: self.profile.preferences.dark,
+            web_french: self.profile.preferences.web_french,
             visible: w.visible(self.workspace()),
             external: state.external == Some(true),
         })
@@ -550,7 +571,11 @@ impl Desktop {
             .update(Point::new(state.left, self.reader.scroll), &state.regions)
     }
 
-    pub fn web_input(&mut self, page: &[u8]) -> Option<PageInput> {
+    pub fn web_input_pending(&self) -> bool {
+        self.reader.interactive.has_action()
+    }
+
+    pub fn web_input(&mut self, page: Option<Frame<'_>>) -> Option<PageInput> {
         if self.reader.interactive.count == 0 {
             self.reader.interactive.tab_pending = false;
             self.reader.interactive.edit_pending = false;
@@ -615,6 +640,7 @@ mod tests {
 
     fn stroke(key: Key, shift: bool) -> Stroke {
         Stroke {
+            press: Default::default(),
             key,
             ctrl: false,
             shift,
@@ -630,16 +656,57 @@ mod tests {
         b.response(&body);
         for (shift, index) in [(false, 1), (false, 5), (false, 1), (true, 5)] {
             assert_eq!(
-                b.page_key(stroke(Key::Tab, shift), &[], WINDOW),
+                b.page_key(stroke(Key::Tab, shift), None, WINDOW),
                 Some(WINDOW)
             );
             assert_eq!(b.selected_link, Some(index));
             assert_eq!(b.scroll > 0, index == 5);
             assert!(b.request.is_none());
         }
-        b.page_key(stroke(Key::Enter, false), &[], WINDOW);
+        b.page_key(stroke(Key::Enter, false), None, WINDOW);
         assert!(b.selected_link.is_none());
         assert_eq!(b.request.unwrap().as_str(), "GET https://two.example/");
+    }
+
+    #[test]
+    fn search_shortcut_reaches_scripts_but_never_steals_address_input() {
+        let mut b = Browser::default();
+        b.entry.focused = false;
+        b.interactive
+            .reset(Some(PageSource::Remote { scripts: true }));
+        b.interactive.painted = true;
+        let slash = stroke(Key::Char('/'), false);
+        assert!(b
+            .page_key(stroke(Key::Char('x'), false), None, WINDOW)
+            .is_none());
+        assert!(b.page_key(slash, None, WINDOW).is_some());
+        assert_eq!(b.dequeue(None, WINDOW, true), Some(PageInput::Key(slash)));
+        b.entry.focus();
+        assert!(b.page_key(slash, None, WINDOW).is_none());
+        b.entry.focused = false;
+        b.interactive.source = Some(PageSource::Remote { scripts: false });
+        assert!(b.page_key(slash, None, WINDOW).is_none());
+        assert_eq!(b.dequeue(None, WINDOW, true), None);
+    }
+
+    #[test]
+    fn only_queued_actions_take_priority_over_page_downloads() {
+        let mut state = Interactive::default();
+        let hover = PageInput::Hover(3, Point::new(4, 5));
+        let click = PageInput::Click(3, None, Point::new(4, 5));
+        assert!(!state.has_action());
+        state.send(hover);
+        assert!(!state.has_action());
+        state.send(click);
+        assert!(state.has_action());
+        assert_eq!(state.next().unwrap().input, hover);
+        assert!(state.has_action());
+        assert_eq!(state.next().unwrap().input, click);
+        assert!(!state.has_action());
+        state.send(PageInput::Key(stroke(Key::Char('x'), false)));
+        assert!(state.has_action());
+        state.reset(Some(PageSource::Home));
+        assert!(!state.has_action());
     }
 
     #[test]
@@ -700,15 +767,19 @@ mod tests {
         let data = p.finish().unwrap();
         let view = surface(WINDOW);
         let point = Point::new(view.x + 30 + Font::Text.width("é🪴"), view.y + 26);
-        b.click_page(&data, WINDOW, point);
+        b.click_page(Frame::parse(&data), WINDOW, point);
         assert_eq!(
             b.interactive.next().map(|q| q.input),
-            Some(PageInput::Click(17, Some(10)))
+            Some(PageInput::Click(
+                17,
+                Some(10),
+                Point::new(point.x - view.x, 26)
+            ))
         );
         b.interactive.editing = true;
         b.entry.focus();
         assert!(b
-            .page_key(stroke(Key::Char('x'), false), &data, WINDOW)
+            .page_key(stroke(Key::Char('x'), false), Frame::parse(&data), WINDOW)
             .is_none());
         assert_eq!(b.interactive.next(), None);
     }
@@ -731,7 +802,7 @@ mod tests {
             state.remote(false, true, true);
             state.external = external;
             let revision = state.revision;
-            state.send(PageInput::Click(1, None));
+            state.send(PageInput::Click(1, None, Point::default()));
             assert!(!state.retry_without_scripts(revision - 1));
             assert_eq!(state.count, 1);
             assert!(state.retry_without_scripts(revision));
@@ -754,11 +825,11 @@ mod tests {
         b.interactive.form_blocked = true;
         let s = stroke(Key::Char('x'), false);
         assert_eq!(
-            b.page_key(s, &[], WINDOW),
+            b.page_key(s, None, WINDOW),
             Some(super::super::footer(WINDOW))
         );
         assert!(!b.interactive.form_blocked);
-        assert_eq!(b.page_key(s, &[], WINDOW), Some(Rect::default()));
+        assert_eq!(b.page_key(s, None, WINDOW), Some(Rect::default()));
     }
 
     #[test]
@@ -790,12 +861,14 @@ mod tests {
             b.interactive.keyboard = 5;
             b.interactive.focus = 5;
             for key in [Key::Tab, Key::Tab, Key::Enter] {
-                assert!(b.page_key(stroke(key, false), &first, WINDOW).is_some());
+                assert!(b
+                    .page_key(stroke(key, false), Frame::parse(&first), WINDOW)
+                    .is_some());
             }
             assert!(b.request.is_none());
             for _ in 0..2 {
                 assert_eq!(
-                    b.dequeue(&first, WINDOW, true),
+                    b.dequeue(Frame::parse(&first), WINDOW, true),
                     Some(PageInput::Key(stroke(Key::Tab, false)))
                 );
                 assert!(b.interactive.tab_pending);
@@ -803,7 +876,7 @@ mod tests {
             }
             b.interactive.keyboard = 9;
             b.interactive.focus = 9;
-            assert_eq!(b.dequeue(&final_frame, WINDOW, active), None);
+            assert_eq!(b.dequeue(Frame::parse(&final_frame), WINDOW, active), None);
             assert_eq!(
                 b.request.as_ref().map(|r| r.as_str()),
                 active.then_some("GET https://current.example/")
@@ -816,12 +889,12 @@ mod tests {
         let mut b = Browser::default();
         b.interactive.painted = true;
         let tab = stroke(Key::Tab, false);
-        b.page_key(tab, &[], WINDOW).unwrap();
-        assert_eq!(b.dequeue(&[], WINDOW, true), Some(PageInput::Key(tab)));
+        b.page_key(tab, None, WINDOW).unwrap();
+        assert_eq!(b.dequeue(None, WINDOW, true), Some(PageInput::Key(tab)));
         let letter = stroke(Key::Char('u'), false);
-        b.page_key(letter, &[], WINDOW).unwrap();
+        b.page_key(letter, None, WINDOW).unwrap();
         b.interactive.editing = true;
-        assert_eq!(b.dequeue(&[], WINDOW, true), Some(PageInput::Key(letter)));
+        assert_eq!(b.dequeue(None, WINDOW, true), Some(PageInput::Key(letter)));
     }
 
     #[test]
@@ -848,7 +921,7 @@ mod tests {
         })
         .unwrap();
         let data = p.finish().unwrap();
-        b.page_key(stroke(Key::Enter, false), &data, WINDOW);
+        b.page_key(stroke(Key::Enter, false), Frame::parse(&data), WINDOW);
         assert!(b.request.is_none());
         b.follow("lumen://convert");
         assert_eq!(
@@ -856,7 +929,7 @@ mod tests {
             Some(PageSource::Remote { scripts: true })
         );
         b.scroll = 725;
-        b.page_key(stroke(Key::Enter, false), &data, WINDOW);
+        b.page_key(stroke(Key::Enter, false), Frame::parse(&data), WINDOW);
         assert_eq!(b.request.unwrap().as_str(), "GET https://other.example/");
     }
 }

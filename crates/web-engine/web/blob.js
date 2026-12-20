@@ -7,14 +7,20 @@
 
     function blobPart(part, native, remaining) {
         const data = blobData.get(part);
-        if (data) return data.bytes;
+        if (data) return data.content;
         if (part instanceof ArrayBuffer) return new Uint8Array(part);
         if (ArrayBuffer.isView(part))
             return new Uint8Array(part.buffer, part.byteOffset, part.byteLength);
         let text = String(part);
         if (native) text = text.replace(/\r\n?/g, '\n');
+        if (text.length >= 1024 && text.length <= LIMIT.objectBytes && !/[^\x00-\x7f]/.test(text))
+            return text;
         if (text.length > remaining) throw new RangeError('Blob exceeds size limit');
         return new TextEncoder().encode(text);
+    }
+
+    function blobBytes(content) {
+        return typeof content === 'string' ? new TextEncoder().encode(content) : content;
     }
 
     class Blob {
@@ -28,27 +34,29 @@
             let size = 0;
             for (const part of parts) {
                 if (chunks.length >= 1024) throw new RangeError('Too many blob parts');
-                const bytes = blobPart(part, endings === 'native', LIMIT.inline - size);
-                size += bytes.length;
-                if (size > LIMIT.inline) throw new RangeError('Blob exceeds size limit');
+                const value = blobPart(part, endings === 'native', LIMIT.inline - size);
+                const singleText = !chunks.length && typeof value === 'string';
+                size += value.length;
+                if (size > (singleText ? LIMIT.objectBytes : LIMIT.inline))
+                    throw new RangeError('Blob exceeds size limit');
                 chunks.push(
-                    ArrayBuffer.isView(part) || part instanceof ArrayBuffer ? bytes.slice() : bytes
+                    ArrayBuffer.isView(part) || part instanceof ArrayBuffer ? value.slice() : value
                 );
             }
-            let bytes = chunks[0];
+            let content = chunks[0];
             if (chunks.length !== 1) {
-                bytes = new Uint8Array(size);
+                content = new Uint8Array(size);
                 let offset = 0;
                 for (const chunk of chunks) {
-                    bytes.set(chunk, offset);
+                    content.set(blobBytes(chunk), offset);
                     offset += chunk.length;
                 }
             }
-            blobData.set(this, { bytes, type: mimeType(options?.type) });
+            blobData.set(this, { content, type: mimeType(options?.type) });
         }
 
         get size() {
-            return blobData.get(this).bytes.length;
+            return blobData.get(this).content.length;
         }
 
         get type() {
@@ -62,20 +70,27 @@
         slice(start = 0, end = this.size, type = '') {
             const data = blobData.get(this);
             const result = Object.create(Blob.prototype);
-            blobData.set(result, { bytes: data.bytes.subarray(start, end), type: mimeType(type) });
+            const content =
+                typeof data.content === 'string'
+                    ? data.content.slice(start, end)
+                    : data.content.subarray(start, end);
+            blobData.set(result, { content, type: mimeType(type) });
             return result;
         }
 
         async bytes() {
-            return blobData.get(this).bytes.slice();
+            const { content } = blobData.get(this);
+            return typeof content === 'string' ? blobBytes(content) : content.slice();
         }
 
         async arrayBuffer() {
-            return blobData.get(this).bytes.slice().buffer;
+            const { content } = blobData.get(this);
+            return (typeof content === 'string' ? blobBytes(content) : content.slice()).buffer;
         }
 
         async text() {
-            return new TextDecoder().decode(blobData.get(this).bytes);
+            const { content } = blobData.get(this);
+            return typeof content === 'string' ? content : new TextDecoder().decode(content);
         }
     }
 
@@ -105,7 +120,7 @@
     function copyBlob(data) {
         const file = data.name !== undefined;
         const result = Object.create(file ? File.prototype : Blob.prototype);
-        blobData.set(result, { ...data, bytes: data.bytes.slice() });
+        blobData.set(result, { ...data, content: data.content.slice() });
         return result;
     }
 

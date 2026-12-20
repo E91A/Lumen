@@ -189,7 +189,7 @@ impl Network {
         self.deadline = Some(timer::ticks() + timer::HZ * 2);
     }
 
-    pub fn request(&mut self, message: &str, arena: &mut Arena) -> bool {
+    pub fn request(&mut self, message: &str, arena: &mut Arena, french: bool) -> bool {
         if !(1..=MAX_REQUEST).contains(&message.len()) || !message.is_ascii() {
             return false;
         }
@@ -220,6 +220,7 @@ impl Network {
             self.disabled_report = false;
             let random = entropy::random::<8>().map(u64::from_le_bytes);
             let time = if message.starts_with("GET ") {
+                client.prefer_french(french);
                 rtc::utc()
             } else {
                 None
@@ -260,24 +261,25 @@ impl Network {
         page: lumen_internet::Page<'_>,
         message: &str,
         arena: &mut Arena,
-    ) -> bool {
+    ) -> Option<usize> {
         if !self.heap.active() {
-            return false;
+            return None;
         }
-        let Some(client) = self.client.as_mut() else {
-            return false;
-        };
+        let client = self.client.as_mut()?;
         let random = entropy::random::<8>().map(u64::from_le_bytes);
-        let accepted = client.resource(page, message, milliseconds(), rtc::utc(), random)
-            && self.heap.prepare(client, arena);
-        if accepted && cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
+        let slot = client.resource(page, message, milliseconds(), rtc::utc(), random)?;
+        if !self.heap.prepare(client, arena) {
+            return None;
+        }
+        if cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
             crate::log!(
-                "NETWORK resource reused={} dns_hits={}",
+                "NETWORK resource reused={} dns_hits={} slot={}",
                 client.reused_connection(),
-                client.cached_lookups()
+                client.cached_lookups(),
+                slot
             );
         }
-        accepted
+        Some(slot)
     }
 
     pub fn poll(&mut self) -> Option<lumen_internet::Packet<'_>> {

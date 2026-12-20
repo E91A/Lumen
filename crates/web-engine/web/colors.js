@@ -175,7 +175,7 @@
             const cached = parsedColors.get(s);
             if (cached !== undefined) return cached;
         }
-        const match = /^(rgba?|hsla?|hwb|oklab|oklch|color|color-mix)\(([\s\S]+)\)$/.exec(s);
+        const match = /^(rgba?|hsla?|hwb|(?:ok)?l(?:ab|ch)|color|color-mix)\(([\s\S]+)\)$/.exec(s);
         if (!match) return fallback;
         let [, space, body] = match;
         if (space === 'rgba' || space === 'hsla') space = space.slice(0, 3);
@@ -230,17 +230,96 @@
         return 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
     }
 
-    function oklab(light, a, b, alpha) {
-        const l = clamp(light, 0, 1);
-        const red = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3;
-        const green = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3;
-        const blue = (l - 0.0894841775 * a - 1.291485548 * b) ** 3;
-        return rgba(
-            linearChannel(4.0767416621 * red - 3.3077115913 * green + 0.2309699292 * blue),
-            linearChannel(-1.2684380046 * red + 2.6097574011 * green - 0.3413193965 * blue),
-            linearChannel(-0.0041960863 * red - 0.7034186147 * green + 1.707614701 * blue),
+    function linearRGB(r, g, b, alpha) {
+        return rgba(linearChannel(r), linearChannel(g), linearChannel(b), alpha);
+    }
+
+    function fromLMS(l, m, s, alpha) {
+        const red = l ** 3,
+            green = m ** 3,
+            blue = s ** 3;
+        return linearRGB(
+            4.0767416621 * red - 3.3077115913 * green + 0.2309699292 * blue,
+            -1.2684380046 * red + 2.6097574011 * green - 0.3413193965 * blue,
+            -0.0041960863 * red - 0.7034186147 * green + 1.707614701 * blue,
             alpha
         );
+    }
+
+    function oklab(light, a, b, alpha) {
+        const l = clamp(light, 0, 1);
+        return fromLMS(
+            l + 0.3963377774 * a + 0.2158037573 * b,
+            l - 0.1055613458 * a - 0.0638541728 * b,
+            l - 0.0894841775 * a - 1.291485548 * b,
+            alpha
+        );
+    }
+
+    const labAxis = n => (n > (6 / 29) ** 3 ? Math.cbrt(n) : n * (841 / 108) + 4 / 29);
+    const xyzAxis = n => (n > 6 / 29 ? n ** 3 : (n - 4 / 29) * (108 / 841));
+
+    function fromLabAxes(fx, fy, fz, alpha) {
+        const x = xyzAxis(fx),
+            y = xyzAxis(fy),
+            z = xyzAxis(fz);
+        return linearRGB(
+            3.0222336522 * x - 1.617385998 * y - 0.4048476542 * z,
+            -0.9438482461 * x + 1.9162543774 * y + 0.0275938687 * z,
+            0.0693862739 * x - 0.2289767598 * y + 1.1595904859 * z,
+            alpha
+        );
+    }
+
+    function linearize(byte) {
+        const c = byte / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    }
+
+    function interpolationAxes(space, ink) {
+        const r = linearize((ink >>> 16) & 255),
+            g = linearize((ink >>> 8) & 255),
+            b = linearize(ink & 255);
+        if (space === 'srgb-linear') return [r, g, b];
+        if (space === 'lab')
+            return [
+                labAxis(0.4522116582 * r + 0.3994122539 * g + 0.1483760878 * b),
+                labAxis(0.2224931771 * r + 0.7168870131 * g + 0.0606198098 * b),
+                labAxis(0.0168753409 * r + 0.1176594143 * g + 0.8654652448 * b),
+            ];
+        return [
+            Math.cbrt(0.4122214695 * r + 0.5363325372 * g + 0.0514459933 * b),
+            Math.cbrt(0.2119034958 * r + 0.6806995506 * g + 0.1073969535 * b),
+            Math.cbrt(0.0883024592 * r + 0.2817188391 * g + 0.6299787017 * b),
+        ];
+    }
+
+    function interpolate(space, left, right, t, alpha) {
+        const a = interpolationAxes(space, left);
+        const b = interpolationAxes(space, right);
+        const mix = i => a[i] + (b[i] - a[i]) * t;
+        const convert = space === 'lab' ? fromLabAxes : space === 'oklab' ? fromLMS : linearRGB;
+        return convert(mix(0), mix(1), mix(2), alpha);
+    }
+
+    function polarColor(space, x, y, z, alpha) {
+        const ok = space.startsWith('ok');
+        const polar = space.endsWith('ch');
+        const light = component(x, ok ? 1 : 100);
+        let a = component(y, ok ? 0.4 : polar ? 150 : 125),
+            b;
+        if (polar) {
+            const angle = (hueDegrees(z) * Math.PI) / 180;
+            const chroma = Math.max(0, a);
+            a = chroma * Math.cos(angle);
+            b = chroma * Math.sin(angle);
+        } else b = component(z, ok ? 0.4 : 125);
+        const limit = ok ? 10 : 2048;
+        if (![light, a, b].every(Number.isFinite) || Math.abs(a) > limit || Math.abs(b) > limit)
+            return null;
+        if (ok) return oklab(light, a, b, alpha);
+        const fy = (clamp(light, 0, 100) + 16) / 116;
+        return fromLabAxes(fy + a / 500, fy, fy - b / 200, alpha);
     }
 
     function colorChannels(space, text) {
@@ -279,20 +358,7 @@
             const channels = [hueDegrees(x), component(y), component(z)];
             return channels.every(Number.isFinite) ? cylindrical(space, ...channels, alpha) : null;
         }
-        if (space === 'oklab' || space === 'oklch') {
-            const light = component(x);
-            let a = component(y, 0.4),
-                b;
-            if (space === 'oklch') {
-                const angle = (hueDegrees(z) * Math.PI) / 180;
-                const chroma = Math.max(0, a);
-                a = chroma * Math.cos(angle);
-                b = chroma * Math.sin(angle);
-            } else b = component(z, 0.4);
-            if (![light, a, b].every(Number.isFinite) || Math.abs(a) > 10 || Math.abs(b) > 10)
-                return null;
-            return oklab(light, a, b, alpha);
-        }
+        if (/^(?:ok)?l(?:ab|ch)$/.test(space)) return polarColor(space, x, y, z, alpha);
         const channels = [x, y, z].map(v => component(v, space === 'rgb' ? 255 : 1));
         if (!channels.every(Number.isFinite)) return null;
         if (space === 'rgb') return rgba(...channels, alpha);
@@ -302,7 +368,8 @@
     function mixColors(text, current, depth) {
         if (depth >= 4) return null;
         const parts = splitOutside(text, ',');
-        if (parts.length !== 3 || !/^in\s+srgb$/.test(parts[0]) || text.endsWith(',')) return null;
+        const space = /^in\s+(srgb(?:-linear)?|lab|oklab)$/.exec(parts[0])?.[1];
+        if (parts.length !== 3 || !space || text.endsWith(',')) return null;
         const side = s => {
             const words = splitOutside(s, /\s/);
             if (words.length === 2 && words[0].endsWith('%')) words.reverse();
@@ -325,6 +392,12 @@
         const p = (a.ink >>> 24) * left,
             q = (b.ink >>> 24) * right;
         if (!p && !q) return 0;
+        const alpha = (p + q) / (255 * Math.max(1, sum));
+        if (!p || !q || a.ink === b.ink) {
+            const ink = p ? a.ink : b.ink;
+            return ((Math.round(alpha * 255) << 24) | (ink & 0xffffff)) >>> 0;
+        }
+        if (space !== 'srgb') return interpolate(space, a.ink, b.ink, q / (p + q), alpha);
         const channel = k => (((a.ink >>> k) & 255) * p + ((b.ink >>> k) & 255) * q) / (p + q);
-        return rgba(channel(16), channel(8), channel(0), (p + q) / (255 * Math.max(1, sum)));
+        return rgba(channel(16), channel(8), channel(0), alpha);
     }

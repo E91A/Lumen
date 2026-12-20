@@ -1,5 +1,5 @@
 use super::{math::Calculations, Flow, Node};
-use alloc::{string::String, vec::Vec};
+use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::slice;
 use taffy::{
     compute::{
@@ -14,22 +14,20 @@ use taffy::{
 };
 
 struct Entry {
-    style: Style,
+    style: Rc<Style>,
     children: Vec<NodeId>,
     positioned: Vec<NodeId>,
-    cache: Cache,
-    unrounded: Layout,
+    cache: Option<Box<Cache>>,
     layout: Layout,
 }
 
 impl Entry {
-    fn new(style: Style) -> Self {
+    fn new(style: Rc<Style>) -> Self {
         Self {
             style,
             children: Vec::new(),
             positioned: Vec::new(),
-            cache: Cache::default(),
-            unrounded: Layout::with_order(0),
+            cache: None,
             layout: Layout::with_order(0),
         }
     }
@@ -45,7 +43,7 @@ pub(super) struct Tree<'a> {
 impl<'a> Tree<'a> {
     pub fn new(nodes: &'a [&'a Node], flows: &'a [Flow], root: Style) -> Self {
         let mut entries = Vec::with_capacity(nodes.len() + 1);
-        entries.push(Entry::new(root));
+        entries.push(Entry::new(Rc::new(root)));
         Self {
             entries,
             nodes,
@@ -58,7 +56,14 @@ impl<'a> Tree<'a> {
         let target = parent.map_or(0, |p| p + 1);
         let id = self.entries.len();
         self.entries[target].children.push(NodeId::from(id));
-        self.entries.push(Entry::new(style));
+        let shared = self
+            .entries
+            .iter()
+            .rev()
+            .take(16)
+            .find(|other| other.style.as_ref() == &style)
+            .map_or_else(|| Rc::new(style), |other| Rc::clone(&other.style));
+        self.entries.push(Entry::new(shared));
     }
 
     pub fn measure(&mut self, viewport: Size<AvailableSpace>) {
@@ -83,12 +88,28 @@ impl<'a> Tree<'a> {
         compute_cached_layout(self, id, input, |tree, id, params| {
             let index = usize::from(id);
             let current = &tree.entries[index];
+            let mut params = params;
+            if index != 0
+                && tree.nodes[index - 1].css.contain_size
+                && current.style.display != Display::None
+            {
+                let empty = compute_leaf_layout(
+                    params,
+                    current.style.as_ref(),
+                    |token, base| tree.math.resolve(token, base),
+                    |_, _| Size::ZERO,
+                );
+                if params.run_mode == RunMode::ComputeSize {
+                    return empty;
+                }
+                params.known_dimensions = empty.size.map(Some);
+            }
             let mut output = if current.style.display == Display::None {
                 compute_hidden_layout(tree, id)
             } else if current.children.is_empty() {
                 compute_leaf_layout(
                     params,
-                    &current.style,
+                    current.style.as_ref(),
                     |token, base| tree.math.resolve(token, base),
                     |known, available| {
                         if index == 0 {
@@ -137,15 +158,23 @@ impl TraverseTree for Tree<'_> {}
 
 impl CacheTree for Tree<'_> {
     fn cache_get(&self, id: NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
-        self.entries[usize::from(id)].cache.get(input)
+        self.entries[usize::from(id)].cache.as_ref()?.get(input)
     }
 
     fn cache_store(&mut self, id: NodeId, input: &LayoutInput, result: LayoutOutput) {
-        self.entries[usize::from(id)].cache.store(input, result);
+        let entry = &mut self.entries[usize::from(id)];
+        if !entry.children.is_empty() {
+            entry
+                .cache
+                .get_or_insert_with(Box::default)
+                .store(input, result);
+        }
     }
 
     fn cache_clear(&mut self, id: NodeId) {
-        self.entries[usize::from(id)].cache.clear();
+        if let Some(cache) = &mut self.entries[usize::from(id)].cache {
+            cache.clear();
+        }
     }
 }
 
@@ -161,7 +190,7 @@ impl LayoutPartialTree for Tree<'_> {
     }
 
     fn set_unrounded_layout(&mut self, id: NodeId, layout: &Layout) {
-        self.entries[usize::from(id)].unrounded = *layout;
+        self.entries[usize::from(id)].layout = *layout;
     }
 
     fn resolve_calc_value(&self, token: CalcHandle, basis: f32) -> f32 {
@@ -196,7 +225,7 @@ impl LayoutContainingBlock for Tree<'_> {
 
 impl RoundTree for Tree<'_> {
     fn get_unrounded_layout(&self, id: NodeId) -> Layout {
-        self.entries[usize::from(id)].unrounded
+        self.entries[usize::from(id)].layout
     }
 
     fn set_final_layout(&mut self, id: NodeId, layout: &Layout) {
@@ -280,5 +309,43 @@ impl LayoutGridContainer for Tree<'_> {
 
     fn get_grid_child_style(&self, id: NodeId) -> &Style {
         self.get_core_container_style(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_equal_styles_share_storage_and_only_containers_keep_subtree_caches() {
+        let leaf = Node::default();
+        let nodes = [&leaf; 4];
+        let flows = core::array::from_fn::<_, 4, _>(|_| Flow::default());
+        let mut tree = Tree::new(&nodes, &flows, Style::DEFAULT);
+        let style = |width| Style {
+            display: Display::Block,
+            size: Size {
+                width: length(width),
+                height: length(24.),
+            },
+            ..Style::DEFAULT
+        };
+        tree.append(style(320.), None);
+        tree.append(style(150.), Some(0));
+        tree.append(style(151.), Some(0));
+        tree.append(style(150.), Some(0));
+        let entries = &tree.entries;
+        assert!(Rc::ptr_eq(&entries[2].style, &entries[4].style));
+        assert!(!Rc::ptr_eq(&entries[2].style, &entries[3].style));
+        assert!(core::mem::size_of::<Entry>() <= 192);
+        tree.measure(Size {
+            width: AvailableSpace::Definite(320.),
+            height: AvailableSpace::MaxContent,
+        });
+        assert!(tree.entries[1].cache.is_some());
+        assert!(tree.entries[2..].iter().all(|entry| entry.cache.is_none()));
+        assert_eq!(tree.layout(1).size.width, 150.);
+        assert_eq!(tree.layout(2).size.width, 151.);
+        assert_eq!(tree.layout(3).location.y, 48.);
     }
 }

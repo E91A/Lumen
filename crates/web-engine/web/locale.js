@@ -50,14 +50,14 @@
     function getCanonicalLocales(locales) {
         if (locales === undefined) return [];
         const list =
-            typeof locales === 'string' || locales instanceof Locale ? [locales] : Array.from(locales);
+            typeof locales === 'string' || locales instanceof Locale ? [locales] : arrayFrom(locales);
         const result = new Set();
         for (const tag of list) {
             if (typeof tag !== 'string' && (typeof tag !== 'object' || tag === null))
                 throw new TypeError('Expected language tag');
             result.add(String(new Locale(tag)));
         }
-        return Array.from(result);
+        return arrayFrom(result);
     }
 
     function supportedLocalesOf(locales) {
@@ -65,7 +65,7 @@
     }
 
     function resolveLanguage(locales) {
-        const tag = supportedLocalesOf(locales)[0] ?? 'en-US';
+        const tag = supportedLocalesOf(locales)[0] ?? language ?? 'en-US';
         const locale = new Locale(tag);
         const french = locale.language === 'fr';
         const british = locale.region === 'GB' && !french;

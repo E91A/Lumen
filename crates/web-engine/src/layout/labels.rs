@@ -17,7 +17,13 @@ fn nearest(size: f32) -> u8 {
     }
 }
 
-pub(super) fn paint(out: &mut Builder, area: Bounds, labels: &[Label], invert: u8) -> Option<()> {
+pub(super) fn paint(
+    out: &mut Builder,
+    area: Bounds,
+    clip: Bounds,
+    labels: &[Label],
+    invert: u8,
+) -> Option<()> {
     for label in labels {
         let size = area.h as f32 * label.size;
         if !(6.0..=128.0).contains(&size) {
@@ -39,6 +45,10 @@ pub(super) fn paint(out: &mut Builder, area: Bounds, labels: &[Label], invert: u
             || y < 0
             || y + height > area.h
             || x + width > area.w
+            || area.x + x < clip.x
+            || area.y + y < clip.y
+            || area.x + x + width > clip.x + clip.w
+            || area.y + y + height > clip.y + clip.h
             || !(-8192..=8192).contains(&(x + area.x))
             || !(-8192..=119800).contains(&(y + area.y))
         {
@@ -58,6 +68,7 @@ pub(super) fn paint(out: &mut Builder, area: Bounds, labels: &[Label], invert: u
                 h: height,
             },
             font,
+            spacing: 0,
             color: u32::from_be_bytes(color),
             label: &label.text,
         })?;
