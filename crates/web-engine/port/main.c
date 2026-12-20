@@ -4,6 +4,7 @@
 #include "quickjs.h"
 #include "modules.h"
 #include "characters.h"
+#include "workers.h"
 
 typedef struct {
     const char *name;
@@ -569,6 +570,10 @@ __declspec(noreturn) void browser_main(uintptr_t seed, uint64_t epoch_ms, void *
     bind(ctx, port, "character", page_character, 1);
     bind(ctx, port, "encodeUTF8", page_encode_utf8, 1);
     bind(ctx, port, "decodeUTF8", page_decode_utf8, 1);
+    worker_limits(check_time, limit);
+    bind(ctx, port, "workerOpen", worker_open, 5);
+    bind(ctx, port, "workerStep", worker_step, 1);
+    bind(ctx, port, "workerStop", worker_stop, 1);
     bind(ctx, port, "stage", page_stage, 1);
     bind(ctx, port, "collect", page_collect, 0);
     bind(ctx, port, "draw", page_draw, 2);

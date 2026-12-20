@@ -1973,6 +1973,122 @@ class DocumentPolicy(unittest.TestCase):
             document.title="Passed";
         </script>""")
 
+    def test_worker_permission_type_revocation_and_queue_limits(self):
+        html = """<title>Missing script</title><p>Workers</p>
+        <script nonce="allowed">
+        const make = type => URL.createObjectURL(new Blob(['postMessage(1)'],{type}));
+        const source = make('text/javascript;charset=utf-8');
+        const rejected = make('text/plain');
+        const revoked = make('application/javascript');
+        URL.revokeObjectURL(revoked);
+        let count = 0;
+        function refuse(callback, name='SecurityError'){
+            try{callback()}catch(e){if(e.name===name)count++}
+        }
+        for(const target of ['https://example.org/a.js','blob:https://example.org/1',
+            'data:text/javascript,close()',rejected,revoked])refuse(()=>new Worker(target));
+        if(count===5)document.title='Restricted';
+        const first=new Worker(source);
+        const second=new Worker(source);
+        refuse(()=>new Worker(source),'QuotaExceededError');
+        refuse(()=>new Worker(source,{type:'module'}),'NotSupportedError');
+        refuse(()=>first.postMessage({a:new Blob(['test'])}),'DataCloneError');
+        refuse(()=>first.postMessage(0,[new ArrayBuffer(8)]),'DataCloneError');
+        refuse(()=>structuredClone(first),'DataCloneError');
+        for(let i=0;i<8;i++)first.postMessage(i);
+        refuse(()=>first.postMessage(8),'QuotaExceededError');
+        first.terminate();
+        first.terminate();
+        second.terminate();
+        if(count===11)document.title='Allowed';
+        </script>"""
+        case = dict(mode="ACTIVE", mask=2, nonce="allowed", html=html, timeout=16)
+        locked, permitted, ordinary, disabled = evaluate(
+            [
+                case,
+                dict(case, mask=2050),
+                dict(case, unprotected=True),
+                dict(case, mode="READ", mask=2050),
+            ]
+        )
+        self.assertEqual(locked["title"], "Restricted", locked)
+        for page in [permitted, ordinary]:
+            self.assertEqual(page["title"], "Allowed", page)
+        self.assertEqual(disabled["title"], "Missing script", disabled)
+        for page in [locked, permitted, ordinary, disabled]:
+            self.assertEqual(page["requests"], [])
+
+    def test_ports_enable_delivery_in_order_and_copy_cyclic_values(self):
+        html = """<title>Waiting</title><p>Ports</p><script>
+        const {port1:a,port2:b}=new MessageChannel();
+        const data={label:'first'};data.ref=data;
+        let passed=0, failed=false;
+        try{new MessagePort();failed=true}catch(e){if(!(e instanceof TypeError))failed=true}
+        try{structuredClone(a);failed=true}catch(e){if(e.name!=='DataCloneError')failed=true}
+        a.postMessage(data);
+        data.label='second';
+        a.postMessage(data);
+        b.addEventListener('message',e=>{
+            if(e.target!==b || e.source!==null || e.origin!=='' || e.data.ref!==e.data)failed=true;
+            if(e.data.label!==['first','second'][passed])failed=true;
+            if(++passed===2)b.postMessage('done');
+        });
+        a.onmessage=({data})=>{
+            a.close();
+            b.postMessage('late');
+            b.close();
+            if(data==='done'&&passed===2&&!failed)document.title='Passed';
+            else document.title='Unexpected';
+        };
+        setTimeout(()=>{if(passed)failed=true;b.start();b.start()},5);
+        </script>"""
+        page = dict(html=html, mode="ACTIVE", mask=66, nonce="", steps=[{"advance": 16}] * 6)
+        result = evaluate([page])[0]
+        self.assertEqual(result["title"], "Passed", result)
+        self.assertEqual(result["requests"], [])
+        self.assertEqual(result["features"], ["ports"])
+
+    def test_ports_ignore_empty_handlers_and_release_closed_channels(self):
+        html = """<title>Start</title><p>Ports</p><script>
+        for(let i=0;i<48;i++){
+            const channel=new MessageChannel();
+            channel.port1.close();
+            channel.port2.close();
+        }
+        const {port1,port2}=new MessageChannel();
+        const seen=[];
+        port2.onmessage=null;
+        port2.addEventListener('message',e=>seen.push(e.data));
+        port1.postMessage(1);
+        setTimeout(()=>{
+            if(seen.length!==0)return;
+            port2.start();
+            setTimeout(()=>{
+                port1.close();
+                port1.postMessage(2);
+                setTimeout(()=>{if(seen.join()==='1')document.title='Passed'},1);
+            },4);
+        },4);
+        </script>"""
+        case = dict(html=html, mode="ACTIVE", mask=66, nonce="", steps=[dict(advance=10)] * 5)
+        result = evaluate([case])[0]
+        self.assertEqual(result["title"], "Passed", result)
+        self.assertEqual(result["requests"], [])
+
+    def test_ports_limit_pending_messages_and_reject_transfers(self):
+        html = """<title>Start</title><p>Ports</p><script>
+        let count=0;
+        const {port1,port2}=new MessageChannel();
+        try{port1.postMessage(1,{transfer:[port2]})}catch(e){if(e.name==='DataCloneError')count++}
+        for(let i=0;i<16;i++)port1.postMessage(i);
+        try{port1.postMessage(16)}catch(e){if(e.name==='QuotaExceededError')count++}
+        port2.onmessage=({data})=>{if(data===0&&count===2)document.title='Passed'};
+        </script>"""
+        page = dict(html=html, mode="ACTIVE", mask=66, nonce="", timeout=16)
+        result = evaluate([page])[0]
+        self.assertEqual(result["title"], "Passed", result)
+        self.assertEqual(result["requests"], [])
+
     def test_broadcasts_are_page_local_ordered_and_cloned_for_each_listener(self):
         html = """<title>Start</title><p>Channel</p><script>
         const writer=new BroadcastChannel("theme");

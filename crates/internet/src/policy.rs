@@ -12,7 +12,8 @@ const DATA_SCRIPT: u16 = 128;
 const FETCH: u16 = 256;
 const EVALUATE: u16 = 512;
 const HASH: u16 = 1024;
-const VALID: u16 = 2047;
+const WORKER_BLOB: u16 = 2048;
+const VALID: u16 = 4095;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Protection {
@@ -64,7 +65,8 @@ impl Protection {
         } else {
             ScriptProof::nonce(value)?
         };
-        Some(Self { flags, proof })
+        let policy = Self { flags, proof };
+        (flags & WORKER_BLOB == 0 || policy.scripts()).then_some(policy)
     }
 
     pub fn permits(&self, request: &str, enabled: bool) -> bool {
@@ -87,6 +89,7 @@ impl Protection {
         let (mut default, mut style, mut style_attr, mut style_elem) = (None, None, None, None);
         let (mut script, mut image, mut connect) = (None, None, None);
         let mut override_script = false;
+        let mut worker = None;
         for directive in header.split(';') {
             let mut tokens = directive.split_ascii_whitespace();
             let Some(name) = tokens.next() else {
@@ -104,6 +107,20 @@ impl Protection {
                 }
                 "img-src" => &mut image,
                 "connect-src" => &mut connect,
+                "worker-src" => {
+                    let mut allow = false;
+                    for token in tokens {
+                        if token.eq_ignore_ascii_case("'none'") {
+                            allow = false;
+                            break;
+                        }
+                        allow |= token.eq_ignore_ascii_case("blob:");
+                    }
+                    if worker.replace(allow).is_some() {
+                        return None;
+                    }
+                    continue;
+                }
 
                 "form-action"
                 | "upgrade-insecure-requests"
@@ -112,7 +129,6 @@ impl Protection {
                 | "frame-src"
                 | "child-src"
                 | "media-src"
-                | "worker-src"
                 | "manifest-src"
                 | "font-src"
                 | "frame-ancestors"
@@ -171,7 +187,11 @@ impl Protection {
             }
             proof = scripts.proof;
         }
-        Some(Self { flags, proof })
+        let mut policy = Self { flags, proof };
+        if worker == Some(true) && policy.scripts() {
+            policy.flags |= WORKER_BLOB;
+        }
+        Some(policy)
     }
 }
 
@@ -182,6 +202,30 @@ mod tests {
 
     fn policy(header: &str) -> Protection {
         Protection::compile(HOST, header).unwrap()
+    }
+
+    #[test]
+    fn local_workers_need_script_authority_and_explicit_blob_permission() {
+        let p = policy("default-src 'none'; script-src 'nonce-abc'; worker-src 'self' BLOB:");
+        assert_eq!(p.flags(), WORKER_BLOB);
+        assert!(p.scripts());
+        assert_eq!(Protection::decode("2048\tabc"), Some(p));
+        assert_eq!(p.without_scripts().flags() & WORKER_BLOB, 0);
+        assert!(!p.permits("WORKER https://www.example.org/w.js", true));
+        assert!(!p.permits("FETCH /api", true));
+        for header in [
+            "script-src 'none'; worker-src blob:",
+            "default-src *; worker-src 'none'",
+            "worker-src blob: 'none'",
+            "worker-src 'self' https:",
+            "worker-src blob:other",
+            "child-src blob:",
+            "default-src blob: https:",
+        ] {
+            assert_eq!(policy(header).flags() & WORKER_BLOB, 0);
+        }
+        assert!(Protection::compile(HOST, "worker-src blob:; worker-src 'none'").is_none());
+        assert!(Protection::decode("4096\tabc").is_none());
     }
 
     #[test]

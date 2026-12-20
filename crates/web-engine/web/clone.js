@@ -1,4 +1,6 @@
-    function cloneData(input, budget = 32768) {
+    const noncopyable = new WeakSet();
+
+    function cloneData(input, budget = 32768, blobs = true) {
         const seen = new Map();
 
         function charge(bytes) {
@@ -20,6 +22,7 @@
                 throw new DOMException('The data is too complex', 'QuotaExceededError');
             if (
                 typeof value !== 'object' ||
+                noncopyable.has(value) ||
                 value instanceof Node ||
                 value instanceof Promise ||
                 value instanceof WeakMap ||
@@ -28,6 +31,7 @@
                 throw new DOMException('Unsupported value', 'DataCloneError');
             let out;
             if (blobData.has(value)) {
+                if (!blobs) throw new DOMException('Unsupported blob', 'DataCloneError');
                 const data = blobData.get(value);
                 charge(data.content.length + 2 * data.type.length + 2 * (data.name?.length ?? 0));
                 out = copyBlob(data);

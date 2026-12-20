@@ -10,6 +10,7 @@
         fetch: 256,
         evaluate: 512,
         hash: 1024,
+        workerBlob: 2048,
     };
     let allowed = 0,
         nonce = '',
@@ -21,7 +22,7 @@
     function permissions(mode, fields) {
         const protectedPage = fields[6] === '1';
         page.protected = protectedPage;
-        allowed = protectedPage ? Number(fields[7]) & 2047 : 1023;
+        allowed = protectedPage ? Number(fields[7]) & 4095 : 1023 | rights.workerBlob;
         const proof = protectedPage ? fields[8] || '' : '';
         digest = allowed & rights.hash ? proof : '';
         nonce = allowed & rights.hash ? '' : proof;

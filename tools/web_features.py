@@ -21,6 +21,17 @@ class Feature:
         )
 
 FEATURES = {
+    "ports": Feature(
+        ("message_ports",),
+        "DOMException, EventTarget, MessageEvent, cloneData, later, noncopyable",
+        "MessageChannel, MessagePort",
+    ),
+    "workers": Feature(
+        ("workers",),
+        "DOMException, Event, EventTarget, MessageEvent, TextDecoder, cloneData, later, "
+        "objectURLs, noncopyable, page, timers, permitted, open, step, stop",
+        "Worker",
+    ),
     "drawing": Feature(
         ("canvas_pixels", "canvas"),
         "DOMException, color, dirty, submit",
@@ -69,6 +80,11 @@ def write_bootstrap(work, target, script):
         header += body
         total += size
         table.append(f'    {{"{name}", {symbol}, sizeof({symbol})}},')
+    scope = (WEB.parent / "worker/scope.js").read_text(encoding="utf-8")
+    script = f"'use strict';\n(port => {{\n{source(('encoding',))}\n{scope}\n}})"
+    worker, size = compile_script(work, target, "worker_scope", script.encode(), 32 * 1024)
+    (work / "worker_scope.h").write_text(worker, encoding="ascii")
+    total += size
     if total > 512 * 1024:
         raise ValueError("Combined browser scripts exceed the build budget.")
     header += "static const PageFeature features[] = {\n" + "\n".join(table) + "\n};\n"

@@ -13,7 +13,7 @@ from optical import ISO
 from paths import OUT
 from vm import Guest
 from web_expect import HOME_FOCUS, pixel
-from web.fixtures import ENCODING
+from web.fixtures import ENCODING, WORKERS
 from volume_fixture import prepare
 from volume_test import open_tools
 
@@ -729,6 +729,8 @@ def local(g, p, total):
     )
     check_labels(g, p)
     check_imports(g, p)
+    next_document(g)
+    check_workers(g, p)
     check_watchdog(g, p, background_app=False)
     check_watchdog(g, p, background_app=True)
 
@@ -773,6 +775,20 @@ def check_imports(g, p):
         raise AssertionError("A local dynamic import reached the network")
     print(
         "PASS  cached integrity, cyclic modules, live exports, proxy accessors, microtasks and canvas",
+        flush=True,
+    )
+
+def check_workers(g, p):
+    pixel(g, "web-worker-disabled", (618, 238), (169, 33, 36))
+    mark = len(g.log())
+    p.click(895, 649)
+    g.wait("WEB frame=1 ", after=mark, timeout=30)
+    for index, name in enumerate(("copy", "realm", "timer", "stop", "guard", "reuse")):
+        pixel(g, "web-worker-" + name, (618, 238 + 71 * index), (32, 135, 96))
+    if "WEB subresource=" in g.log()[mark:] or "WEB page stopped" in g.log()[mark:]:
+        raise AssertionError("A local worker requested a resource or stopped its parent page")
+    print(
+        "PASS  worker isolation, ordering, message snapshots, timers, memory limits and watchdog",
         flush=True,
     )
 
@@ -836,6 +852,7 @@ def run():
             (b"OBSERVE HTM", "Measured elements.html", OBSERVE),
             (b"LABELS  HTM", None, LABELS),
             (b"IMPORTS HTM", None, IMPORTS),
+            (b"WORKERS HTM", None, WORKERS),
             (b"DELAY   HTM", None, TIMER_LOOP),
             (b"LOOP    HTM", None, LOOP),
         ]
