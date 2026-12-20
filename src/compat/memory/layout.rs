@@ -1,4 +1,4 @@
-use super::{HEAP, HEAP_SIZE, IMAGE_LIMIT, INITIAL_STACK, PAGE, SIZE, STACK};
+use super::{SharedImage, HEAP, HEAP_SIZE, IMAGE_LIMIT, INITIAL_STACK, PAGE, SIZE, STACK};
 use core::ops::Range;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -144,7 +144,7 @@ impl Layout {
         })
     }
 
-    pub fn offset(self, at: usize) -> Option<usize> {
+    pub fn offset(self, at: usize, source: &SharedImage) -> Option<usize> {
         if at >= SIZE {
             return None;
         }
@@ -158,14 +158,12 @@ impl Layout {
         else {
             return Some(at);
         };
-        if at < PAGE {
-            return Some(at);
-        }
-        if at < PAGE + shared {
-            return None;
-        }
         if at < image {
-            Some(at - shared)
+            if shared == 0 {
+                Some(at)
+            } else {
+                source.private_offset(at)
+            }
         } else if at >= IMAGE_LIMIT && at < IMAGE_LIMIT + records {
             Some(image - shared + (at - IMAGE_LIMIT))
         } else if at >= SIZE - stack {
@@ -177,15 +175,15 @@ impl Layout {
         }
     }
 
-    pub fn range(self, from: usize, to: usize) -> Option<Range<usize>> {
+    pub fn range(self, from: usize, to: usize, source: &SharedImage) -> Option<Range<usize>> {
         if from >= SIZE || to > SIZE || from > to {
             return None;
         }
         if from == to {
             return Some(0..0);
         }
-        let start = self.offset(from)?;
-        let end = self.offset(to - 1)? + 1;
+        let start = self.offset(from, source)?;
+        let end = self.offset(to - 1, source)? + 1;
         if end != start + (to - from) {
             return None;
         }
@@ -210,6 +208,7 @@ mod tests {
 
     #[test]
     fn disjoint_frames_keep_all_guard_ranges_unbacked() {
+        let private = SharedImage::default();
         for n in [1, 32, 1024] {
             let l = Layout::new(n * PAGE, 19 * PAGE)
                 .unwrap()
@@ -217,18 +216,18 @@ mod tests {
                 .unwrap();
             let mut used = vec![false; l.required() / PAGE];
             for va in (0..SIZE).step_by(PAGE) {
-                if let Some(frame) = l.offset(va) {
+                if let Some(frame) = l.offset(va, &private) {
                     assert!(frame.is_multiple_of(PAGE));
                     assert!(!used[frame / PAGE]);
                     used[frame / PAGE] = true;
                 }
             }
             assert!(used.into_iter().all(|u| u));
-            assert_eq!(l.offset(HEAP - 1), None);
-            assert_eq!(l.offset(STACK - 1), None);
-            assert_eq!(l.range(HEAP, SIZE), None);
-            assert_eq!(l.range(0, usize::MAX), None);
-            assert_eq!(l.range(SIZE, SIZE), None);
+            assert_eq!(l.offset(HEAP - 1, &private), None);
+            assert_eq!(l.offset(STACK - 1, &private), None);
+            assert_eq!(l.range(HEAP, SIZE, &private), None);
+            assert_eq!(l.range(0, usize::MAX, &private), None);
+            assert_eq!(l.range(SIZE, SIZE, &private), None);
             assert!(l.grow(HEAP_SIZE + 1).is_none());
         }
     }

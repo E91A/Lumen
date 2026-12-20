@@ -100,9 +100,9 @@ impl Worker {
             return Err(Failure::Protocol);
         }
         self.mem.reserve_browser_stack();
-        let shared = self.mem.share_code(&RENDERER.0);
+        let shared = self.mem.share_image(&RENDERER.0);
         if cfg!(any(feature = "trace-apps", feature = "diagnostics")) {
-            crate::log!("WEB shared_code_kib={}", shared / 1024);
+            crate::log!("WEB shared_image_kib={}", shared / 1024);
         }
 
         arena.release(self.mem.trim());
@@ -157,12 +157,7 @@ impl Worker {
         if let Some(at) = self.heap.offset(address, target.len()) {
             self.heap.read(at, target)
         } else {
-            let data = self
-                .mem
-                .read(address, target.len())
-                .ok_or(Failure::Protocol)?;
-            target.copy_from_slice(data);
-            Ok(())
+            self.mem.read_into(address, target).ok_or(Failure::Protocol)
         }
     }
 
@@ -176,18 +171,17 @@ impl Worker {
         if length == 0 || length > MAX_FRAME {
             return Err(Failure::Protocol);
         }
-        let Some(at) = self.heap.offset(address, length) else {
-            let data = self.mem.read(address, length).ok_or(Failure::Protocol)?;
-            return present(data, arena);
+        let view = match self.heap.offset(address, length) {
+            Some(at) => self.heap.view(at, length),
+            None => self.mem.read(address, length),
         };
-        if let Some(data) = self.heap.view(at, length) {
+        if let Some(data) = view {
             return present(data, arena);
         }
         let size = length.next_multiple_of(crate::hal::arena::PAGE);
         let stage = arena.scratch(size).ok_or(Failure::Memory)?;
         let result = self
-            .heap
-            .read(at, &mut stage[..length])
+            .read_into(address, &mut stage[..length])
             .and_then(|_| present(&stage[..length], arena));
         arena.release(stage);
         result

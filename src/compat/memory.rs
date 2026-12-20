@@ -4,6 +4,7 @@ mod stack;
 use core::ops::Range;
 use layout::Layout;
 pub use shared::Backing;
+use shared::SharedImage;
 
 pub const PAGE: usize = 4096;
 pub const MIB: usize = 1024 * 1024;
@@ -41,7 +42,7 @@ pub enum Access {
 
 pub struct Space<'a> {
     bytes: &'a mut [u8],
-    shared: &'static [u8],
+    shared: SharedImage,
     pages: [Access; SLOTS],
     base: u64,
     layout: Layout,
@@ -56,7 +57,7 @@ impl<'a> Space<'a> {
         assert!((WORKING..=SIZE).contains(&storage.len()) && storage.len().is_multiple_of(PAGE));
         Self {
             bytes: storage,
-            shared: &[],
+            shared: SharedImage::default(),
             pages: [Access::None; SLOTS],
             base: 0,
             layout: Layout::Linear,
@@ -70,7 +71,7 @@ impl<'a> Space<'a> {
     pub fn dormant() -> Self {
         Self {
             bytes: &mut [],
-            shared: &[],
+            shared: SharedImage::default(),
             pages: [Access::None; SLOTS],
             base: 0,
             layout: Layout::Linear,
@@ -103,7 +104,7 @@ impl<'a> Space<'a> {
     }
 
     pub(super) fn reset(&mut self, base: u64) {
-        self.shared = &[];
+        self.shared = SharedImage::default();
         self.pages.fill(Access::None);
         self.base = base;
         self.layout = Layout::Linear;
@@ -123,7 +124,7 @@ impl<'a> Space<'a> {
             return false;
         }
 
-        let Some(range) = self.layout.range(start, end) else {
+        let Some(range) = self.layout.range(start, end, &self.shared) else {
             return false;
         };
         let Some(bytes) = self.bytes.get_mut(range) else {
@@ -230,7 +231,7 @@ impl<'a> Space<'a> {
         impl Iterator<Item = (usize, Backing, Access)> + '_,
     ) {
         let layout = self.layout;
-        let code = self.shared;
+        let shared = &self.shared;
         (
             self.bytes,
             self.pages
@@ -242,12 +243,12 @@ impl<'a> Space<'a> {
                         return None;
                     }
                     let va = i * PAGE;
-                    let backing = if va >= PAGE && va - PAGE < code.len() {
-                        Backing::SharedCode(&code[va - PAGE..va])
+                    let backing = if let Some(page) = shared.page(va) {
+                        Backing::SharedImage(page)
                     } else {
                         Backing::Private(
                             layout
-                                .offset(va)
+                                .offset(va, shared)
                                 .expect("mapped virtual page missing backing"),
                         )
                     };
@@ -263,7 +264,7 @@ impl<'a> Space<'a> {
             .unwrap_or(Access::None)
     }
 
-    fn range(&self, va: u64, len: usize, write: bool) -> Option<Range<usize>> {
+    fn permitted(&self, va: u64, len: usize, write: bool) -> Option<Range<usize>> {
         let start = usize::try_from(va.checked_sub(self.base)?).ok()?;
         let end = start.checked_add(len)?;
         if end > SIZE || start >= SIZE || self.bytes.is_empty() {
@@ -276,8 +277,13 @@ impl<'a> Space<'a> {
         {
             return None;
         }
+        Some(start..end)
+    }
+
+    fn range(&self, va: u64, len: usize, write: bool) -> Option<Range<usize>> {
+        let span = self.permitted(va, len, write)?;
         self.layout
-            .range(start, end)
+            .range(span.start, span.end, &self.shared)
             .filter(|r| r.end <= self.bytes.len())
     }
 
@@ -290,11 +296,31 @@ impl<'a> Space<'a> {
     pub fn read(&self, va: u64, len: usize) -> Option<&[u8]> {
         if !self.shared.is_empty() && len != 0 {
             let offset = usize::try_from(va.checked_sub(self.base)?).ok()?;
-            if let Some(i) = offset.checked_sub(PAGE).filter(|i| *i < self.shared.len()) {
-                return self.shared.get(i..i.checked_add(len)?);
+            if let Some(bytes) = self.shared.read(offset, len) {
+                return Some(bytes);
             }
         }
         self.bytes.get(self.range(va, len, false)?)
+    }
+
+    pub fn read_into(&self, va: u64, target: &mut [u8]) -> Option<()> {
+        if let Some(data) = self.read(va, target.len()) {
+            target.copy_from_slice(data);
+            return Some(());
+        }
+        if self.shared.is_empty() {
+            return None;
+        }
+        let span = self.permitted(va, target.len(), false)?;
+        let mut filled = 0;
+        while filled < target.len() {
+            let at = span.start + filled;
+            let len = (PAGE - at % PAGE).min(target.len() - filled);
+            let data = self.read(self.at(at), len)?;
+            target[filled..filled + len].copy_from_slice(data);
+            filled += len;
+        }
+        Some(())
     }
 
     pub fn writable(&self, va: u64, len: usize) -> bool {

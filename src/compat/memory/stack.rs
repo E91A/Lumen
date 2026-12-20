@@ -38,7 +38,7 @@ impl<'a> Space<'a> {
         let start = plan.stack_start();
         let previous = self.layout.stack_start();
         let added = previous - start;
-        let Some(split) = self.layout.offset(previous) else {
+        let Some(split) = self.layout.offset(previous, &self.shared) else {
             return Err(next);
         };
         let limit = self.at(start);

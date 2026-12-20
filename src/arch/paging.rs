@@ -399,8 +399,11 @@ impl ProcessMap {
                     }
                     region.as_ptr() as usize + n
                 }
-                Backing::SharedCode(bytes) => {
-                    if is_low || access != Access::Code || bytes.len() != PAGE {
+                Backing::SharedImage(bytes) => {
+                    if is_low
+                        || !matches!(access, Access::Code | Access::Read)
+                        || bytes.len() != PAGE
+                    {
                         return false;
                     }
                     bytes.as_ptr() as usize
