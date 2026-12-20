@@ -801,27 +801,7 @@
             },
         });
     }
-    for (const k of [
-        'hidden',
-        'open',
-        'disabled',
-        'readOnly',
-        'required',
-        'multiple',
-        'async',
-        'defer',
-        'noModule',
-    ]) {
-        const attr = k.toLowerCase();
-        Object.defineProperty(Element.prototype, k, {
-            get() {
-                return this._attributes[attr] !== undefined;
-            },
-            set(v) {
-                this.toggleAttribute(k, !!v);
-            },
-        });
-    }
+
     class HTMLElement extends Element {}
 
     class Document extends Node {

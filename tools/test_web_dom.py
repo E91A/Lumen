@@ -910,6 +910,41 @@ class DocumentPolicy(unittest.TestCase):
             document.title='Passed';
         </script>""")
 
+    def test_framework_boolean_setters_are_on_the_matching_html_interfaces(self):
+        self.check_script("""
+        <button disabled=false>Save</button>
+        <input required readonly>
+        <textarea disabled></textarea>
+        <select multiple><optgroup disabled><option>Item</option></optgroup></select>
+        <script>
+        function apply(el,key,value) {
+            for(let p=el;p&&p!==Element.prototype;p=Object.getPrototypeOf(p)) {
+                if(Object.getOwnPropertyDescriptor(p,key)?.set){el[key]=value;return;}
+            }
+            el.setAttribute(key,value);
+        }
+        const button=document.querySelector('button'), input=document.querySelector('input');
+        const textarea=document.querySelector('textarea'), select=document.querySelector('select');
+        const group=document.querySelector('optgroup');
+        let count=0;
+        button.onclick=()=>count++;
+        button.click();
+        const blocked=button.disabled && button.matches(':disabled') && count===0;
+        apply(button,'disabled',false);
+        apply(input,'readOnly',false);
+        apply(textarea,'disabled',false);
+        apply(select,'multiple',false);
+        apply(group,'disabled',false);
+        button.click();
+        const enabled=button.matches(':enabled') && !button.hasAttribute('disabled');
+        apply(button,'disabled',true);
+        button.click();
+        if(blocked && enabled && count===1 && button.disabled && !textarea.disabled &&
+            !group.disabled && !input.readOnly && input.required && !select.multiple &&
+            group instanceof HTMLOptGroupElement && !('disabled' in document.body) &&
+            !('defer' in select) && !('required' in button)) document.title='Passed';
+        </script>""")
+
     def test_labels_do_not_submit_search_forms_or_accept_private_input(self):
         html = """
         <form action=/find><input type=search name=q value=abc>
@@ -2270,6 +2305,62 @@ class DocumentPolicy(unittest.TestCase):
            new Intl.ListFormat('en').format(['A','B','C'])==='A, B, and C')document.title='Passed';
         </script>
         """)
+
+    def test_caption_metadata_and_disabled_cues_are_live_and_inert(self):
+        html = """
+        <p>Film</p><video><track id=fr src=/captions.vtt srclang=fr label=French kind=CAPTIONS></video>
+        <script>
+        const video=document.querySelector('video'), element=document.querySelector('track');
+        const tracks=video.textTracks, track=element.track;
+        const initial=tracks instanceof TextTrackList && tracks.length===1 && tracks[0]===track &&
+            tracks.getTrackById('fr')===track && track===element.track &&
+            element instanceof HTMLTrackElement && track instanceof TextTrack &&
+            element.readyState===HTMLTrackElement.NONE && track.kind==='captions' &&
+            track.label==='French' && track.language==='fr' && track.id==='fr' &&
+            element.src==='https://example.org/captions.vtt' &&
+            track.mode==='disabled' && track.cues===null && track.activeCues===null;
+        element.remove();
+        const removed=tracks.length===0 && tracks.getTrackById('fr')===null;
+        video.append(element);
+        element.label='Test';
+        element.kind='unknown';
+        element.default=true;
+        const next=document.createElement('track');
+        video.append(next);
+        if(initial&&removed&&track.label==='Test'&&track.kind==='metadata'&&
+           next.kind==='subtitles'&&next.track===tracks[1]&&element.hasAttribute('default')&&
+           tracks.length===2&&tracks===video.textTracks&&Array.from(tracks)[0]===track)
+            document.title='Passed';
+        </script>"""
+        result = evaluate([dict(mode="ACTIVE", mask=66, nonce="", html=html)])[0]
+        self.assertEqual(result["title"], "Passed")
+        self.assertEqual(result["requests"], [])
+        self.assertEqual(result["features"].count("tracks"), 1)
+
+    def test_caption_changes_preserve_the_media_network_boundary(self):
+        html = """
+        <p>Film</p><video><track src=https://media.example.net/transcript.vtt></video>
+        <script>
+        const element=document.querySelector('track'), track=element.track;
+        const tracks=document.querySelector('video').textTracks;
+        let changes=0, failures=0;
+        tracks.addEventListener('change',()=>changes++);
+        element.addEventListener('error',()=>failures++);
+        track.mode='hidden';
+        const list=track.cues;
+        track.mode='showing';
+        track.mode='unknown';
+        setTimeout(()=>{
+            if(changes===1 && failures===1 && track.mode==='showing' && track.cues===list &&
+                list instanceof TextTrackCueList && list.length===0 && list.getCueById('a')===null &&
+                element.readyState===HTMLTrackElement.ERROR && track.activeCues.length===0)
+                document.title='Passed';
+        },5);
+        </script>"""
+        case = dict(mode="ACTIVE", mask=66, nonce="", html=html, steps=[dict(advance=20)])
+        result = evaluate([case])[0]
+        self.assertEqual(result["title"], "Passed")
+        self.assertEqual(result["requests"], [])
 
     def test_token_lists_and_cookie_disabled_documents(self):
         self.check_script("""

@@ -74,6 +74,9 @@
     class HTMLStyleElement extends HTMLElement {}
     class HTMLLinkElement extends HTMLElement {}
     class HTMLFormElement extends HTMLElement {}
+    class HTMLFieldSetElement extends HTMLElement {}
+    class HTMLOptGroupElement extends HTMLElement {}
+    class HTMLDetailsElement extends HTMLElement {}
     class HTMLIFrameElement extends HTMLElement {
         get contentWindow() {
             return null;
@@ -88,6 +91,10 @@
     class HTMLTextAreaElement extends HTMLElement {}
     class HTMLImageElement extends HTMLElement {}
     class HTMLMediaElement extends HTMLElement {
+        get textTracks() {
+            return captionAPI().tracksFor(this);
+        }
+
         get paused() {
             return true;
         }
@@ -252,11 +259,48 @@
             parseHTML(String(value), this.content, true);
         }
     }
+
+    function reflectFlag(key, types) {
+        const name = key.toLowerCase();
+        const descriptor = {
+            enumerable: true,
+            configurable: true,
+            get() {
+                return this.hasAttribute(name);
+            },
+            set(value) {
+                this.toggleAttribute(name, !!value);
+            },
+        };
+        for (const type of types) Object.defineProperty(type.prototype, key, descriptor);
+    }
+
+    reflectFlag('disabled', [
+        HTMLButtonElement,
+        HTMLFieldSetElement,
+        HTMLInputElement,
+        HTMLLinkElement,
+        HTMLOptGroupElement,
+        HTMLOptionElement,
+        HTMLSelectElement,
+        HTMLStyleElement,
+        HTMLTextAreaElement,
+    ]);
+    reflectFlag('multiple', [HTMLInputElement, HTMLSelectElement]);
+    reflectFlag('required', [HTMLInputElement, HTMLSelectElement, HTMLTextAreaElement]);
+    reflectFlag('readOnly', [HTMLInputElement, HTMLTextAreaElement]);
+    reflectFlag('open', [HTMLDetailsElement, HTMLDialogElement]);
+    reflectFlag('hidden', [HTMLElement]);
+    for (const key of ['async', 'defer', 'noModule']) reflectFlag(key, [HTMLScriptElement]);
+
     const constructors = Object.assign(Object.create(null), {
         script: HTMLScriptElement,
         link: HTMLLinkElement,
         dialog: HTMLDialogElement,
         form: HTMLFormElement,
+        fieldset: HTMLFieldSetElement,
+        optgroup: HTMLOptGroupElement,
+        details: HTMLDetailsElement,
         button: HTMLButtonElement,
         style: HTMLStyleElement,
         input: HTMLInputElement,
@@ -270,6 +314,7 @@
         img: HTMLImageElement,
         audio: HTMLAudioElement,
         video: HTMLVideoElement,
+        track: HTMLTrackElement,
         canvas: HTMLCanvasElement,
         svg: SVGSVGElement,
         a: HTMLAnchorElement,

@@ -21,6 +21,11 @@ class Feature:
         )
 
 FEATURES = {
+    "tracks": Feature(
+        ("text_tracks",),
+        "Event, EventTarget, HTMLMediaElement, HTMLTrackElement, later, liveCollection, noncopyable",
+        "TextTrack, TextTrackList, TextTrackCueList, trackFor, tracksFor, trackState",
+    ),
     "ports": Feature(
         ("message_ports",),
         "DOMException, EventTarget, MessageEvent, cloneData, later, noncopyable",

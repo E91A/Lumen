@@ -43,6 +43,7 @@ SCRIPTS = (
     "select",
     "dialogs",
     "collections",
+    "media_tracks",
     "elements",
     "documents",
     "registry",
