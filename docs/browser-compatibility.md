@@ -24,12 +24,18 @@ The review covered all 240 opening captures and 25 after-input captures. The [in
 | Site | Observed behavior |
 | --- | --- |
 | Facebook | The signed-out French cookie dialog rendered with three stylesheets, 68 scripts and 14 image draws. In a separate check, expanding a disclosure increased the number of interactive targets from 18 to 24 and showed more text. No consent selection, account login or feed was tested. |
-| G2G | Both hostnames reached the HTTPS marketplace. The 1920 × 1080 light view showed the logo, banner, gradient, search field, suggestions and four service icons. The search shortcut opened an editable dialog. Typing and five close and reopen cycles worked. The region menu filtered languages and displayed a French selection. The initial page remained English even with French requested. Cookies stayed disabled and the regional choice was never saved. The full page exceeded the layout budget. |
+| G2G | Both hostnames reached the HTTPS marketplace. The 1920 × 1080 light view showed the logo, banner, gradient, search field, suggestions and four service icons. The search shortcut opened an editable dialog. Typing and five close and reopen cycles worked. The region menu filtered languages and displayed a French selection. The initial page remained English even with French requested. This survey preceded the one-time language control. The full page exceeded the layout budget. |
 | Elitepvpers | Both hostnames returned a verification challenge. The keyword search returned links to the forum. The forum layout could not be evaluated. |
 | Smaller sites | Nexus Mods, Lutris, the RuneScape wikis, Godot Forum and Lobsters showed recognizable content. ModDB and Steam lacked important styling. Pouët presented a mostly empty initial viewport. Gameforge and GameBanana fell back to summaries. |
 | Other applications | Svelte’s homepage regressed to the site’s error view while the guide remained readable. GitHub showed a poorly laid out menu. OpenStreetMap lacked map tiles. A rendered error screen can still register as content. |
 
 The large application pages used more memory than the median. Facebook peaked at 46,080 KiB. G2G peaked at 58,684 KiB and its www address at 58,940 KiB, compared with 12,100 KiB for the earlier, less interactive www page. The earlier bare domain failed on a redirect. The updated browser retained up to 14 G2G modules and drew 41 images in the windowed view. The software emulator also rendered the www page, but a separate bare-domain run under load triggered the script watchdog and recovered in static mode. Repeating the bare-domain visit without other guests reached first content in 13.2 seconds and ran 14 modules without a script timeout.
+
+## Follow-up checks
+
+- G2G’s Save control now opens a Lumen confirmation for French with US and USD unchanged. A 1920 × 1080 QEMU guest completed the approved reload and a second ordinary refresh. Both showed the English homepage. G2G returned English in its page data even when sent the regional preference. The tests did not send a device or sign-in cookie.
+- Svelte’s homepage went from the application’s error screen with 16 targets to 120 targets and seven image draws after the browser exposed caption metadata. At an 882-pixel content width the illustration still overlapped some of the heading. The guide remained readable.
+- OpenStreetMap drew its navigation controls and scale after the message port and worker changes. Map tiles were still missing.
 
 ## Reproduction
 
