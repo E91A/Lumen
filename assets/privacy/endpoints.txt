@@ -1,10 +1,17 @@
+ac-analytics.js
 analytics.js
 analytics.min.js
 beacon.gif
+boomerang.js
+boomerang.min.js
 collect.gif
 fbevents.js
 ga.js
+gtag.js
+gtag.min.js
+gtm-snippet.js
 gtm.js
+gtm.min.js
 matomo.js
 matomo.php
 piwik.js

@@ -22,6 +22,8 @@ CASES = (
     "site.example/cdn-cgi/rum",
     "site.example/mp/collect",
     "site.example/_vercel/insights/script.js",
+    "site.example/gtm-snippet.abc12345.js",
+    "site.example/analytics.min.2d68c1af.js",
 )
 
 def isolated_link(card, trace):

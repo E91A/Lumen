@@ -52,6 +52,20 @@ fn campaign(field: &str) -> bool {
         .any(|id| id.as_bytes() == &name[..length])
 }
 
+fn tracker_file(name: &[u8]) -> Option<&'static str> {
+    let versioned = name.strip_suffix(b".js").and_then(|stem| {
+        let dot = stem.iter().rposition(|&b| b == b'.')?;
+        let hash = &stem[dot + 1..];
+        ((8..=64).contains(&hash.len()) && hash.iter().all(u8::is_ascii_hexdigit))
+            .then_some(&stem[..dot])
+    });
+    ENDPOINTS.lines().find(|rule| {
+        let expected = rule.as_bytes();
+        expected == name
+            || versioned.is_some_and(|stem| expected.strip_suffix(b".js") == Some(stem))
+    })
+}
+
 fn tracker_path(host: &str, path: &str) -> Option<&'static str> {
     let mut decoded = [0u8; crate::address::STYLE_URL];
     let count = lower_ascii(path, &mut decoded);
@@ -84,7 +98,7 @@ fn tracker_path(host: &str, path: &str) -> Option<&'static str> {
     let body = &decoded[..size];
     let route = body.strip_suffix(b"/").unwrap_or(body);
     let name = route.rsplit(|&c| c == b'/').next().unwrap_or_default();
-    if let Some(rule) = ENDPOINTS.lines().find(|id| id.as_bytes() == name) {
+    if let Some(rule) = tracker_file(name) {
         return Some(rule);
     }
     if route == b"tr" && (host == "facebook.com" || host.ends_with(".facebook.com")) {
@@ -167,6 +181,12 @@ mod tests {
     fn prevents_known_beacons_on_otherwise_allowed_sites() {
         for value in [
             "https://example.org/metrics/Analytics.JS?id=abc",
+            "https://example.org/static/%61nalytics.8Aa1A8B1.js?v=31",
+            "https://example.org/static/analytics.min.a1b2c3d4.js",
+            "https://example.org/gtm-snippet.CC9550E6B401.js",
+            "https://example.org/static/gtag.js",
+            "https://example.org/ac-analytics.js",
+            "https://example.org/static/boomerang.min.js",
             "https://example.org/abc/..//%67/collect?v=2",
             "https://example.org/a/%2e%2e/cdn-cgi/rum/",
             "https://example.org/api/telemetry",
@@ -202,6 +222,12 @@ mod tests {
             "https://example.org/_vercel/insights/",
             "https://example.org/_vercel/insights/view.js",
             "https://example.org/docs/analytics.js.html",
+            "https://example.org/assets/analytics.dashboard.js",
+            "https://example.org/my-analytics.a1b2c3d4.js",
+            "https://example.org/analytics.abcdefg1.js",
+            "https://example.org/analytics.abc.js",
+            "https://example.org/analytics.abcdefg1.css",
+            "https://example.org/ac-analytics.js/map",
             "https://example.org/sprite.png?key=gtm.js",
             "https://www.facebook.com/",
             "https://static.xx.fbcdn.net/app.js",
